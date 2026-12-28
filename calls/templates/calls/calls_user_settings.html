@@ -1,0 +1,65 @@
+{% extends "settings/my_settings.html" %}
+
+{% block my_settings %}
+    <div id="calls-user-settings-view">
+        {% include "messages.html" %}
+
+        <h3 class="text-md font-semibold">{% trans "Call Accounts" %}</h3>
+        <p class="text-xs text-gray-500 mb-4">{% trans "Manage the calling accounts connected to your profile." %}</p>
+
+        <div class="overflow-y-auto custom-scroll h-[calc(100vh-210px)]">
+            {% if not has_access %}
+                {% trans "Call integration is not currently enabled for your account. Please contact your administrator." as disabled_message %}
+                {% include "components/empty_state.html" with feature_disabled=True message=disabled_message %}
+            {% elif not provider_cards %}
+                {% trans "No calling provider is available yet. Please contact your administrator." as empty_state_message %}
+                {% include "components/empty_state.html" with message=empty_state_message %}
+            {% else %}
+                {% for card in provider_cards %}
+                    <div class="rounded-md mb-3 border border-primary-400">
+                        <h3 class="text-md font-semibold mb-0 border-b border-primary-400 p-2 bg-primary-100 text-primary-600 flex items-center justify-between">
+                            <span class="flex items-center gap-2">
+                                <svg class="w-4 h-4" fill="currentColor" viewBox="0 0 20 20">
+                                    <path d="M2 3a1 1 0 011-1h2.153a1 1 0 01.986.836l.74 4.435a1 1 0 01-.54 1.06l-1.548.773a11.037 11.037 0 006.105 6.105l.774-1.548a1 1 0 011.059-.54l4.435.74a1 1 0 01.836.986V17a1 1 0 01-1 1h-2C7.82 18 2 12.18 2 5V3z" />
+                                </svg>
+                                {{ card.provider.name }}
+                                <span class="text-xs text-gray-400 font-normal"
+                                >({{ card.provider.get_provider_type_display }})</span>
+                            </span>
+                            {% if card.mapping %}
+                                <span class="shrink-0 px-2 py-0.5 rounded-full border border-primary-500 text-[11px] font-normal bg-white text-primary-600">
+                                    {% trans "Configured" %}
+                                </span>
+                            {% else %}
+                                <span class="shrink-0 px-2 py-0.5 rounded-full text-[11px] font-normal border border-dark-50 bg-white text-gray-500">
+                                    {% trans "Not configured" %}
+                                </span>
+                            {% endif %}
+                        </h3>
+
+                        <div class="p-4 pt-3">
+                            {# The title shows the status; until a Caller ID is saved, a note says which number is used #}
+                            {% if not card.mapping %}
+                                <div class="mb-3 p-3 w-full bg-yellow-50 border border-[#f3edb0] rounded-lg text-yellow-800 text-xs flex items-start gap-2">
+                                    <svg
+                                        class="w-3.5 h-3.5 flex-shrink-0 mt-0.5"
+                                        viewBox="0 0 20 20"
+                                        aria-hidden="true"
+                                    >
+                                        <path
+                                            fill="currentColor"
+                                            d="M2.93 17.07A10 10 0 1 1 17.07 2.93A10 10 0 0 1 2.93 17.07m12.73-1.41A8 8 0 1 0 4.34 4.34a8 8 0 0 0 11.32 11.32M9 11V9h2v6H9zm0-6h2v2H9z"
+                                        />
+                                    </svg>
+                                    <span>{% trans "By default, the number set by your administrator is used." %}</span>
+                                </div>
+                                {% include "calls/_caller_id_help.html" with card=card %}
+                            {% endif %}
+                            {% include "calls/_provider_form.html" with card=card %}
+                        </div>
+                    </div>
+                {% endfor %}
+            {% endif %}
+        </div>
+    </div>
+{% endblock my_settings %}

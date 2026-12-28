@@ -2,17 +2,17 @@
 
 # Third-party imports (Django)
 from django.contrib import messages
-from django.contrib.auth.mixins import LoginRequiredMixin
-from django.views import View
-
-from horilla.http import HttpResponse
 
 # First party imports (Horilla)
+from horilla.auth.mixins import LoginRequiredMixin
 from horilla.shortcuts import render
 from horilla.utils.decorators import htmx_required, method_decorator
 from horilla.utils.translation import gettext_lazy as _
+from horilla.views.generic import View
+from horilla.web import HttpResponse, ScriptResponse
 
 # Local imports
+from ..methods import get_user_notifications
 from ..models import Notification, NotificationSoundPreference
 
 
@@ -33,11 +33,13 @@ class MarkNotificationReadView(LoginRequiredMixin, View):
             HttpResponse: HTTP 200 response on success.
         """
         try:
-            notif = Notification.objects.get(pk=pk, user=request.user)
+            notif = get_user_notifications(request.user).get(pk=pk)
             notif.read = True
             notif.save()
         except Notification.DoesNotExist:
-            pass
+            # The row is swapped out by the response; the script shows the message.
+            messages.error(request, _("The requested record does not exist."))
+            return ScriptResponse(msgs=True)
         return HttpResponse("", status=200)
 
 
@@ -56,16 +58,15 @@ class MarkAllNotificationsReadView(LoginRequiredMixin, View):
         Returns:
             HttpResponse: Rendered notification list template.
         """
-        Notification.objects.filter(user=request.user, read=False).update(read=True)
-        messages.success(request, "All notifications marked as read.")
-        unread_notifications = Notification.objects.filter(
-            user=request.user, read=False
-        )
+        get_user_notifications(request.user).filter(read=False).update(read=True)
+        messages.success(request, _("All notifications marked as read."))
+        unread_notifications = get_user_notifications(request.user).filter(read=False)
         return render(
             request,
             "notification_list.html",
             {
                 "unread_notifications": unread_notifications,
+                "keep_open": True,
             },
         )
 
@@ -87,11 +88,13 @@ class DeleteNotification(LoginRequiredMixin, View):
             HttpResponse: HTTP 200 response on success.
         """
         try:
-            notif = Notification.objects.get(pk=pk, user=request.user)
+            notif = get_user_notifications(request.user).get(pk=pk)
             notif.delete()
         except Notification.DoesNotExist:
-            pass
-        messages.success(request, "Notification Deleted.")
+            # The delete button reloads the messages after its click, which shows this.
+            messages.error(request, _("The requested record does not exist."))
+            return HttpResponse(status=200)
+        messages.success(request, _("Notification Deleted."))
         response = HttpResponse(status=200)
         return response
 
@@ -111,7 +114,7 @@ class DeleteAllNotification(LoginRequiredMixin, View):
         Returns:
             HttpResponse: Rendered sidebar list template.
         """
-        Notification.objects.filter(user=request.user).delete()
+        get_user_notifications(request.user).delete()
         messages.success(request, f"All notifications cleared.")
         return render(request, "sidebar_list.html", {"request": request})
 
@@ -126,7 +129,7 @@ class OpenNotificationView(LoginRequiredMixin, View):
         detail popup with the related object's details (or notification message only).
         """
         try:
-            notif = Notification.objects.get(pk=pk, user=request.user)
+            notif = get_user_notifications(request.user).get(pk=pk)
             notif.read = True
             notif.save()
 
@@ -147,12 +150,13 @@ class ToggleNotificationSoundView(LoginRequiredMixin, View):
         pref, _ = NotificationSoundPreference.objects.get_or_create(user=request.user)
         pref.sound_muted = not pref.sound_muted
         pref.save()
-        unread = Notification.objects.filter(user=request.user, read=False)
+        unread = get_user_notifications(request.user).filter(read=False)
         return render(
             request,
             "notification_list.html",
             {
                 "unread_notifications": unread,
                 "notification_sound_muted": pref.sound_muted,
+                "keep_open": True,
             },
         )

@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: PACKAGE VERSION\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-02-21 08:07+0000\n"
+"POT-Creation-Date: 2026-08-10 21:48+0530\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -20,6 +20,10 @@ msgstr ""
 "11) ? 2 : 3;\n"
 
 msgid "Contacts"
+msgstr ""
+
+msgid ""
+"Invalid parent contact. This relationship would create a circular hierarchy."
 msgstr ""
 
 msgid "Select Contact"
@@ -70,10 +74,10 @@ msgstr ""
 msgid "Email"
 msgstr ""
 
-msgid "Phone"
+msgid "Contact Number"
 msgstr ""
 
-msgid "Secondary Phone"
+msgid "Secondary Contact Number"
 msgstr ""
 
 msgid "City"
@@ -82,10 +86,10 @@ msgstr ""
 msgid "State"
 msgstr ""
 
-msgid "Zip"
+msgid "Country"
 msgstr ""
 
-msgid "Country"
+msgid "Zip"
 msgstr ""
 
 msgid "Parent Contact"
@@ -103,7 +107,7 @@ msgstr ""
 msgid "Assistant"
 msgstr ""
 
-msgid "Assistant Phone"
+msgid "Assistant Contact Number"
 msgstr ""
 
 msgid "Languages"
@@ -136,15 +140,6 @@ msgstr ""
 msgid "Close"
 msgstr ""
 
-msgid "Edit"
-msgstr ""
-
-msgid "Change Owner"
-msgstr ""
-
-msgid "Duplicate"
-msgstr ""
-
 msgid "Contact Information"
 msgstr ""
 
@@ -154,19 +149,7 @@ msgstr ""
 msgid "Additional Information"
 msgstr ""
 
-msgid "Related Campaigns"
-msgstr ""
-
-msgid "Related Opportunities"
-msgstr ""
-
-msgid "Related Accounts"
-msgstr ""
-
-msgid "Child Contacts"
-msgstr ""
-
-msgid "View Hierarchy"
+msgid "Change Owner"
 msgstr ""
 
 msgid "Add Account Contact Relationships"
@@ -187,13 +170,10 @@ msgstr ""
 msgid "This contact already has a parent contact."
 msgstr ""
 
-msgid "Child contact assigned successfully!"
+msgid "Child contact assigned successfully."
 msgstr ""
 
 msgid "Invalid parent contact ID format."
-msgstr ""
-
-msgid "An unexpected error occurred while assigning the child contact."
 msgstr ""
 
 msgid "You don't have permission to perform this action."
@@ -202,10 +182,26 @@ msgstr ""
 msgid "This contact doesn't have a parent contact."
 msgstr ""
 
-#, python-brace-format
-msgid ""
-"Successfully removed {child_contact} from {parent_contact}'s child contacts."
+msgid "An error occurred while removing the child contact."
 msgstr ""
 
-msgid "An error occurred while removing the child contact."
+msgid "Edit"
+msgstr ""
+
+msgid "Duplicate"
+msgstr ""
+
+msgid "Related Campaigns"
+msgstr ""
+
+msgid "Related Opportunities"
+msgstr ""
+
+msgid "Related Accounts"
+msgstr ""
+
+msgid "Child Contacts"
+msgstr ""
+
+msgid "View Hierarchy"
 msgstr ""

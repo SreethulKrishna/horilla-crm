@@ -1,17 +1,23 @@
 """Dashboard utilities for leads module."""
 
-# Third-party imports (Django)
-from django.utils.http import urlencode
+# Standard library imports
+import logging
+from datetime import timedelta
 
-from horilla.contrib.dashboard.utils import DefaultDashboardGenerator
+from horilla.contrib.dashboard.funnel import stage_reach_counts
+from horilla.contrib.dashboard.utils import SHARED_SCOPES, DefaultDashboardGenerator
 from horilla.contrib.utils.methods import get_section_info_for_model
 
-# First-party / Horilla imports
+# First party imports (Horilla)
 from horilla.db.models import Count
+from horilla.utils import timezone
 from horilla.utils.choices import TABLE_FALLBACK_FIELD_TYPES
+from horilla.utils.translation import gettext_lazy as _
 
-# Local application imports
+# Local imports
 from .models import Lead
+
+logger = logging.getLogger(__name__)
 
 
 def create_lead_source_charts(self, queryset, model_info):
@@ -28,33 +34,24 @@ def create_lead_source_charts(self, queryset, model_info):
             data = queryset.values(field).annotate(count=Count("id")).order_by("-count")
 
             if data.exists():
-                labels = [item[field] or "Unknown" for item in data]
+                labels = [item[field] or _("Unknown") for item in data]
                 values = [item["count"] for item in data]
 
-                section = get_section_info_for_model(queryset.model)
-                urls = []
-
-                for item in data:
-                    value = item[field] or "Unknown"
-                    query = urlencode(
-                        {
-                            "section": section["section"],
-                            "apply_filter": "true",
-                            "field": field,
-                            "operator": "exact",
-                            "value": value,
-                        }
+                urls = [
+                    self.list_url(
+                        queryset.model, [(field, "exact", item[field] or "Unknown")]
                     )
-                    urls.append(f"{section['url']}?{query}")
+                    for item in data
+                ]
 
                 return {
-                    "title": "Leads by Source",
-                    "type": "funnel",
+                    "title": _("Leads by Source"),
+                    "type": "donut",
                     "data": {
                         "labels": labels,
                         "data": values,
                         "urls": urls,
-                        "labelField": "Lead Source",
+                        "labelField": _("Lead Source"),
                     },
                 }
 
@@ -72,17 +69,17 @@ def create_lead_source_charts(self, queryset, model_info):
 
             if data.exists():
                 labels = [
-                    "Converted" if row[field] else "Not Converted" for row in data
+                    _("Converted") if row[field] else _("Not Converted") for row in data
                 ]
                 values = [row["count"] for row in data]
 
                 return {
-                    "title": "Lead Conversion Status",
+                    "title": _("Lead Conversion Status"),
                     "type": "column",
                     "data": {
                         "labels": labels,
                         "data": values,
-                        "labelField": "Status",
+                        "labelField": _("Status"),
                     },
                 }
 
@@ -93,21 +90,21 @@ def create_lead_source_charts(self, queryset, model_info):
             )
 
             if data.exists():
-                labels = [row["status"] or "No Status" for row in data]
+                labels = [row["status"] or _("No Status") for row in data]
                 values = [row["count"] for row in data]
 
                 return {
-                    "title": "Leads by Status",
+                    "title": _("Leads by Status"),
                     "type": "funnel",
                     "data": {
                         "labels": labels,
                         "data": values,
-                        "labelField": "Status",
+                        "labelField": _("Status"),
                     },
                 }
 
-    except Exception as e:
-        print("Lead chart error:", e)
+    except Exception:
+        logger.exception("Could not build the lead charts")
 
     return None
 
@@ -118,45 +115,29 @@ def create_lead_charts_by_stage(self, queryset, model_info):
         if not hasattr(queryset.model, "lead_status"):
             return None
 
-        data = (
-            queryset.values("lead_status_id", "lead_status__name")
-            .annotate(count=Count("id"))
-            .order_by("-count")
-        )
-
-        if not data.exists():
+        rows = [r for r in stage_reach_counts(queryset, "lead_status") if r["count"]]
+        if not rows:
             return None
 
-        labels = [row["lead_status__name"] or "No stage" for row in data]
-        values = [row["count"] for row in data]
-
-        section = get_section_info_for_model(queryset.model)
-        urls = []
-        for row in data:
-            pk = row["lead_status_id"]
-            query = urlencode(
-                {
-                    "section": section["section"],
-                    "apply_filter": "true",
-                    "field": "lead_status",
-                    "operator": "exact",
-                    "value": str(pk) if pk is not None else "",
-                }
+        urls = [
+            self.list_url(
+                queryset.model, [("lead_status", "exact", str(sorted(r["ids"])[0]))]
             )
-            urls.append(f"{section['url']}?{query}")
+            for r in rows
+        ]
 
         return {
-            "title": "Leads by Stage",
-            "type": "column",
+            "title": _("Leads by Stage"),
+            "type": "funnel",
             "data": {
-                "labels": labels,
-                "data": values,
+                "labels": [r["name"] for r in rows],
+                "data": [r["count"] for r in rows],
                 "urls": urls,
-                "labelField": "Lead Stage",
+                "labelField": _("Lead Stage"),
             },
         }
-    except Exception as e:
-        print("Lead stage chart error:", e)
+    except Exception:
+        logger.exception("Could not build the lead stage chart")
 
     return None
 
@@ -171,15 +152,28 @@ def lead_kpi_cards(generator, model_info):
     qs = generator.get_queryset(model_class)
     section_info = get_section_info_for_model(model_class)
     open_qs = qs.filter(is_convert=False) if hasattr(model_class, "is_convert") else qs
-    open_count = open_qs.count()
 
     return [
         {
-            "title": "Total Leads",
-            "value": open_count,
-            "icon": "fa-layer-group",
-            "color": "blue",
-            "url": section_info["url"],
+            "key": "kpi.new_leads",
+            "scopes": SHARED_SCOPES,
+            "title": _("New Leads (7 Days)"),
+            "value": open_qs.filter(
+                created_at__date__gte=timezone.localdate() - timedelta(days=7)
+            ).count(),
+            "icon": "fa-user-plus",
+            "color": "green",
+            "url": generator.list_url(
+                model_class,
+                [
+                    (
+                        "created_at",
+                        "between",
+                        (timezone.localdate() - timedelta(days=7)).isoformat(),
+                        timezone.localdate().isoformat(),
+                    ),
+                ],
+            ),
             "section": section_info["section"],
         },
     ]
@@ -219,45 +213,42 @@ def lead_table_fields(model_class):
     return fields
 
 
-def lead_convert_table_func(generator, model_info):
-    """Generate table context for won leads."""
-    filter_kwargs = (
-        {"is_convert": True} if hasattr(model_info["model"], "is_convert") else {}
-    )
-
+def lead_hot_table_func(generator, model_info):
+    """Open leads with the biggest annual revenue - the ones worth calling first."""
     return generator.build_table_context(
         model_info=model_info,
-        title="Won Leads",
-        filter_kwargs=filter_kwargs,
+        title=_("Hot Leads"),
+        description=_("Highest-revenue open leads that are still in play"),
+        filter_kwargs={"is_convert": False, "lead_status__probability__gt": 0},
         no_found_img="assets/img/not-found-list.svg",
-        no_record_msg="No won leads found.",
-        view_id="leads_dashboard_list",
-    )
-
-
-def lead_open_pipeline_table_func(generator, model_info):
-    """Generate table context for leads not yet converted (pipeline)."""
-    filter_kwargs = (
-        {"is_convert": False} if hasattr(model_info["model"], "is_convert") else {}
-    )
-
-    return generator.build_table_context(
-        model_info=model_info,
-        title="Open Leads (pipeline)",
-        filter_kwargs=filter_kwargs,
-        no_found_img="assets/img/not-found-list.svg",
-        no_record_msg="No open leads found.",
+        no_record_msg=_("No open leads found."),
         view_id="leads_dashboard_open_list",
+        order_by=["-annual_revenue"],
+        table_fields=[
+            {"name": "lead_company", "verbose_name": _("Company")},
+            {"name": "annual_revenue", "verbose_name": _("Annual Revenue")},
+            {"name": "lead_source", "verbose_name": _("Source")},
+            {"name": "lead_status", "verbose_name": _("Status")},
+            {"name": "lead_owner", "verbose_name": _("Owner")},
+        ],
     )
 
 
 DefaultDashboardGenerator.extra_models.append(
     {
         "model": Lead,
-        "name": "Leads",
+        "name": _("Leads"),
+        "order": 3,
         "kpi_func": lead_kpi_cards,
+        "chart_descriptions": [
+            _("Where your leads are coming from"),
+            _("How leads are spread across the pipeline"),
+        ],
         "chart_func": [create_lead_source_charts, create_lead_charts_by_stage],
-        "table_func": [lead_convert_table_func, lead_open_pipeline_table_func],
+        "chart_titles": [_("Leads by Source"), _("Leads by Stage")],
+        "chart_keys": ["chart.leads_by_source", "chart.leads_by_stage"],
+        "table_keys": ["table.hot_leads"],
+        "table_func": lead_hot_table_func,
         "table_fields_func": lead_table_fields,
     }
 )

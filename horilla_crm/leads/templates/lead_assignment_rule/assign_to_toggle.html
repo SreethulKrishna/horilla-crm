@@ -1,49 +1,78 @@
-{% load i18n static %}
-
-<div id="assign_to_users_container" class="flex flex-col" {% if assign_to_type != 'user' %}style="display:none"{% endif %}>
+{% get_user_model_meta as user_meta %}
+{% trans "Users on leave are skipped automatically when a lead is assigned." as leave_help %}
+<div
+    id="assign_to_users_container"
+    class="flex flex-col"
+    {% if assign_to_type != 'user' %}
+        style="display: none"
+    {% endif %}
+>
     <div class="flex justify-between items-center mb-2">
-        <label for="id_assign_to_users" class="text-xs text-color-600 flex-1 min-w-0">
+        <label for="id_assign_to_users" class="text-xs font-semibold text-color-600 flex-1 min-w-0">
             {% trans "Assign To Users" %}
+            <span class="text-red-500">*</span>
         </label>
         <button
             type="button"
-            class="user-picker-btn whitespace-nowrap flex items-center gap-1 text-xs text-primary-600 hover:text-primary-800 bg-primary-300 px-2 py-1 rounded transition-colors"
+            class="user-picker-btn whitespace-nowrap flex items-center gap-1 text-xs text-primary-600 hover:text-primary-800 bg-primary-300 px-2 py-1 -my-1.5 rounded transition-colors"
             data-field-id="id_assign_to_users"
-            hx-get="{% url 'generics:user_picker_modal' 'core' 'horillauser' %}?field_id=id_assign_to_users&field_label=Assign%20To%20Users&form_class=horilla_crm.leads.forms.AssignmentRuleConditionForm&field_name=assign_to_users"
+            hx-get="{% url 'generics:user_picker_modal' user_meta.app_label user_meta.model_class_name %}?field_id=id_assign_to_users&field_label=Assign%20To%20Users&form_class=horilla_crm.leads.forms.AssignmentRuleConditionForm&field_name=assign_to_users"
             hx-target="#horillaModalBox"
             hx-swap="innerHTML"
             hx-on:click="openhorillaModal()"
             hx-push-url="false"
         >
             <svg width="11" height="11" viewBox="0 0 20 20" fill="none" xmlns="http://www.w3.org/2000/svg">
-                <path d="M3 5h14M6 10h8M9 15h2" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+                <path d="M3 5h14M6 10h8M9 15h2" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
             </svg>
             {% trans "Filter" %}
         </button>
+        {# Help text, drawn like the (i) next to the other labels of the form. #}
+        <span
+            class="ms-1 inline-flex cursor-pointer text-[#a19e9e] flex-shrink-0"
+            title="{{ leave_help }}"
+            aria-label="{{ leave_help }}"
+        >
+            <svg xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 20 20">
+                <path
+                    fill="currentColor"
+                    d="M2.93 17.07A10 10 0 1 1 17.07 2.93A10 10 0 0 1 2.93 17.07m12.73-1.41A8 8 0 1 0 4.34 4.34a8 8 0 0 0 11.32 11.32M9 11V9h2v6H9zm0-6h2v2H9z"
+                />
+            </svg>
+        </span>
     </div>
     <div class="relative">
         <select
             name="assign_to_users"
             id="id_assign_to_users"
             class="select2-pagination w-full text-sm"
-            data-url="{% url 'generics:model_select2' 'core' 'horillauser' %}"
-            data-placeholder="{% trans 'Select Assign To Users' %}"
+            data-url="{% url 'generics:model_select2' user_meta.app_label user_meta.model_class_name %}"
+            data-placeholder="{% trans 'Select Assign to Users' %}"
             multiple="multiple"
             data-initial=""
             data-field-name="assign_to_users"
             data-form-class="horilla_crm.leads.forms.AssignmentRuleConditionForm"
-        ></select>
+        >
+        </select>
     </div>
 </div>
 
-<div id="assign_to_roles_container" class="flex flex-col" hx-swap-oob="outerHTML" {% if assign_to_type != 'role' %}style="display:none"{% endif %}>
+<div
+    id="assign_to_roles_container"
+    class="flex flex-col"
+    hx-swap-oob="outerHTML"
+    {% if assign_to_type != 'role' %}
+        style="display: none"
+    {% endif %}
+>
     <div class="flex justify-between items-center mb-2">
-        <label for="id_assign_to_roles" class="text-xs text-color-600 flex-1 min-w-0">
+        <label for="id_assign_to_roles" class="text-xs font-semibold text-color-600 flex-1 min-w-0">
             {% trans "Assign To Roles" %}
+            <span class="text-red-500">*</span>
         </label>
         <button
             type="button"
-            class="user-picker-btn whitespace-nowrap flex items-center gap-1 text-xs text-primary-600 hover:text-primary-800 bg-primary-300 px-2 py-1 rounded transition-colors"
+            class="user-picker-btn whitespace-nowrap flex items-center gap-1 text-xs text-primary-600 hover:text-primary-800 bg-primary-300 px-2 py-1 -my-1.5 rounded transition-colors"
             data-field-id="id_assign_to_roles"
             hx-get="{% url 'generics:user_picker_modal' 'core' 'role' %}?field_id=id_assign_to_roles&field_label=Assign%20To%20Roles&form_class=horilla_crm.leads.forms.AssignmentRuleConditionForm&field_name=assign_to_roles"
             hx-target="#horillaModalBox"
@@ -52,10 +81,23 @@
             hx-push-url="false"
         >
             <svg width="11" height="11" viewBox="0 0 20 20" fill="none" xmlns="http://www.w3.org/2000/svg">
-                <path d="M3 5h14M6 10h8M9 15h2" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+                <path d="M3 5h14M6 10h8M9 15h2" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
             </svg>
             {% trans "Filter" %}
         </button>
+        {# Help text, drawn like the (i) next to the other labels of the form. #}
+        <span
+            class="ms-1 inline-flex cursor-pointer text-[#a19e9e] flex-shrink-0"
+            title="{{ leave_help }}"
+            aria-label="{{ leave_help }}"
+        >
+            <svg xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 20 20">
+                <path
+                    fill="currentColor"
+                    d="M2.93 17.07A10 10 0 1 1 17.07 2.93A10 10 0 0 1 2.93 17.07m12.73-1.41A8 8 0 1 0 4.34 4.34a8 8 0 0 0 11.32 11.32M9 11V9h2v6H9zm0-6h2v2H9z"
+                />
+            </svg>
+        </span>
     </div>
     <div class="relative">
         <select
@@ -63,11 +105,12 @@
             id="id_assign_to_roles"
             class="select2-pagination w-full text-sm"
             data-url="{% url 'generics:model_select2' 'core' 'role' %}"
-            data-placeholder="{% trans 'Select Assign To Roles' %}"
+            data-placeholder="{% trans 'Select Assign to Roles' %}"
             multiple="multiple"
             data-initial=""
             data-field-name="assign_to_roles"
             data-form-class="horilla_crm.leads.forms.AssignmentRuleConditionForm"
-        ></select>
+        >
+        </select>
     </div>
 </div>

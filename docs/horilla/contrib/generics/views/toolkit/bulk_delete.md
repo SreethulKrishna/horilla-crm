@@ -66,6 +66,8 @@ This pattern keeps the list view thin while allowing rich action handling inside
 
 Important: even when `record_ids` is passed, branches still re-validate IDs against current queryset before critical operations.
 
+Permission and malformed input (`5d2c02c53`): every bulk delete form and action (mode picker, hard and soft forms, dependency actions, confirm) first checks `delete_<model>` or `delete_own_<model>`; without one it shows "You do not have permission to delete this data." and reloads. A malformed id payload (wrong shape, not a number, too large, nothing selected, nothing found) shows "The requested data does not exist." and reloads instead of a 500, a 400 or an empty form. The dependency actions show their success and error text as toasts through `_render_form` and close the modals on the next tick so the form's after-request handler does not reopen them.
+
 ---
 
 ## Request branches in `handle_bulk_delete_post`
@@ -261,6 +263,7 @@ Returns: number of deleted main rows.
 - `partials/delete_mode_form.html`
 - `partials/bulk_delete_form.html`
 - `partials/soft_delete_form.html`
+- `partials/_bulk_delete_confirm.html` (shared confirm form; `bulk_delete_form.html` and `soft_delete_form.html` only include it, hard or soft, plus `messages.html` so toasts show)
 
 Template responsibilities:
 
@@ -289,7 +292,7 @@ Critical protection:
 
 - selected IDs are always intersected with `self.get_queryset()`.
 
-So effective delete scope is constrained by all list-level permission and ownership filters already applied in queryset construction.
+So effective delete scope is constrained by all list-level permission and ownership filters already applied in queryset construction. For a `delete_own_<model>`-only user, the confirm-delete branch (`action == "bulk_delete"`) additionally narrows `record_ids` to rows matching `OWNER_FIELDS`, OR'd with `get_granted_access_filter(self.model, user, "delete")` when the model defines it — so a model opting into [granted access](../list.md#granted-access-per-model-opt-in-beyond-owner_fields) (e.g. `Opportunity` team members) is bulk-deletable even without an `OWNER_FIELDS` match.
 
 Additional notes:
 

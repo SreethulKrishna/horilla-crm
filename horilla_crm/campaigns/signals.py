@@ -4,19 +4,18 @@
 import logging
 
 # Third-party imports (Django)
-from django.db import transaction
-from django.db.models.signals import post_delete, post_save
 from django.dispatch import receiver
 
+# First party imports (Horilla)
 from horilla.auth.models import User
 from horilla.contrib.core.signals import company_currency_changed
 from horilla.contrib.keys.models import ShortcutKey
 from horilla.contrib.keys.utils import resolve_page_url
-
-# First-party / Horilla imports
+from horilla.db import transaction
 from horilla.db.models import Sum
+from horilla.db.models.signals import post_delete, post_save
 
-# First-party / Horilla apps
+# Local imports
 from horilla_crm.campaigns.models import Campaign, CampaignMember
 from horilla_crm.leads.models import Lead
 from horilla_crm.opportunities.models import Opportunity
@@ -111,14 +110,14 @@ def update_campaign_metrics(campaign):
             opportunities = campaign.opportunities.all()
             campaign.opportunities_in_campaign = opportunities.count()
 
-            won_opps_by_final = opportunities.filter(stage__is_final=True)
+            won_opps_by_final = opportunities.filter(stage__stage_type="won")
             campaign.won_opportunities_in_campaign = won_opps_by_final.count()
 
             # Opportunity values
             value_opps = opportunities.aggregate(total=Sum("amount"))["total"] or 0
 
             value_won_opps = (
-                opportunities.filter(stage__is_final=True).aggregate(
+                opportunities.filter(stage__stage_type="won").aggregate(
                     total=Sum("amount")
                 )["total"]
                 or 0

@@ -1,29 +1,34 @@
-{% load i18n %}
 <div class="flex-1" id="up-value-container-{{ row_id }}">
-    {% if operator == 'isnull' or operator == 'isnotnull' %}
+    {% if operator == 'isnull' or operator == 'isnotnull' or operator == 'today' or operator == 'yesterday' or operator == 'this_week' or operator == 'this_month' or operator == 'this_year' or operator == 'this_fiscal_period' or operator == 'this_fiscal_quarter' or operator == 'this_fiscal_year' %}
         <input type="hidden" name="value" value="">
-        <span class="text-xs text-color-600">{% trans 'No value needed' %}</span>
+        <span class="no-value-note flex items-center gap-2 w-full h-full min-h-[38px] px-3 text-sm text-dark-400 bg-gray-50 border border-dashed border-dark-50 rounded-md select-none">
+                <svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path stroke-linecap="round" d="M8 12h8"/></svg>
+                {% trans "No value needed" %}
+            </span>
     {% elif field_info.type == 'boolean' %}
-        <select name="value" class="text-color-600 px-2 py-1.5 w-full border border-dark-50 rounded-md focus-visible:outline-0 text-sm transition duration-300 focus:border-primary-600 bg-white">
-            <option value="">-</option>
-            <option value="True">{% trans 'Yes' %}</option>
-            <option value="False">{% trans 'No' %}</option>
+        <select name="value" class="js-example-basic-single w-full"
+        data-placeholder="{% trans "Select an Option" %}"
+        data-allow-clear="true"
+    >
+            <option value="" data-hide-in-list>---------</option>
+            <option value="True">{% trans "Yes" %}</option>
+            <option value="False">{% trans "No" %}</option>
         </select>
     {% elif field_info.type == 'choice' %}
-        <select name="value" class="text-color-600 px-2 py-1.5 w-full border border-dark-50 rounded-md focus-visible:outline-0 text-sm transition duration-300 focus:border-primary-600 bg-white">
-            <option value="">{% trans 'Select' %}</option>
+        <input type="hidden" name="value" class="filterValue" value="">
+        <select class="js-example-basic-multiple w-full filterMultiSelect" multiple>
             {% for choice in field_info.choices %}
                 <option value="{{ choice.value }}">{{ choice.label }}</option>
             {% endfor %}
         </select>
     {% elif field_info.type == 'foreignkey' %}
+        <input type="hidden" name="value" class="filterValue" value="">
         <select
-            name="value"
-            class="select2-pagination w-full"
+            class="select2-pagination w-full filterMultiSelect"
+            multiple
             data-url="{% url 'generics:model_select2' app_label field_info.model|lower %}"
             data-field-name="{{ field_info.name }}"
         >
-            <option value="">{% trans 'Select an option' %}</option>
         </select>
     {% elif field_info.type == 'date' %}
         <input
@@ -39,10 +44,18 @@
         >
     {% elif operator == 'between' %}
         <div class="flex gap-1">
-            <input type="text" name="start_value" placeholder="{% trans 'From' %}"
-                class="text-color-600 px-2 py-1.5 w-full border border-dark-50 rounded-md focus-visible:outline-0 placeholder:text-dark-100 placeholder:text-xs text-sm transition duration-300 focus:border-primary-600">
-            <input type="text" name="end_value" placeholder="{% trans 'To' %}"
-                class="text-color-600 px-2 py-1.5 w-full border border-dark-50 rounded-md focus-visible:outline-0 placeholder:text-dark-100 placeholder:text-xs text-sm transition duration-300 focus:border-primary-600">
+            <input
+                type="text"
+                name="start_value"
+                placeholder="{% trans 'From' %}"
+                class="text-color-600 px-2 py-1.5 w-full border border-dark-50 rounded-md focus-visible:outline-0 placeholder:text-dark-100 placeholder:text-xs text-sm transition duration-300 focus:border-primary-600"
+            >
+            <input
+                type="text"
+                name="end_value"
+                placeholder="{% trans 'To' %}"
+                class="text-color-600 px-2 py-1.5 w-full border border-dark-50 rounded-md focus-visible:outline-0 placeholder:text-dark-100 placeholder:text-xs text-sm transition duration-300 focus:border-primary-600"
+            >
         </div>
     {% else %}
         <input

@@ -6,33 +6,34 @@ from urllib.parse import urlencode, urlparse
 
 # Third-party imports (Django)
 from django.contrib import messages
-from django.contrib.auth.mixins import LoginRequiredMixin
-from django.contrib.auth.views import redirect_to_login
-from django.utils.functional import cached_property
-from django.views.generic import TemplateView
-
-from horilla.contrib.generics.mixins import RecentlyViewedMixin
-from horilla.contrib.generics.views import HorillaListView, HorillaNavView
-from horilla.db.models import Case, When
-from horilla.http import HttpNotFound, HttpResponse, RefreshResponse
-from horilla.shortcuts import get_object_or_404, redirect, render
 
 # First party imports (Horilla)
-from horilla.urls import reverse_lazy
+from horilla.auth.mixins import LoginRequiredMixin, login_redirect
+from horilla.contrib.generics.mixins import RecentlyViewedMixin
+from horilla.contrib.generics.views import HorillaListView, HorillaNavView
+from horilla.contrib.utils.middlewares import _thread_local
+from horilla.db.models import Case, When
+from horilla.shortcuts import get_object_or_404, redirect, render
+from horilla.urls import reverse, reverse_lazy
+from horilla.utils.date_ranges import get_date_range_choices
 from horilla.utils.decorators import (
     htmx_required,
     method_decorator,
     permission_required,
     permission_required_or_denied,
 )
+from horilla.utils.functional import cached_property
 from horilla.utils.translation import gettext_lazy as _
+from horilla.views.generic import TemplateView
+from horilla.web import HttpNotFound, HttpResponse, RefreshResponse
 
 # Local imports
-from ..filters import DashboardFilter
+from ..filters import DashboardFilter, DashboardFolderFilter
 from ..models import Dashboard, DashboardComponent, DefaultHomeLayoutOrder
 from ..utils import (
-    DATE_RANGE_CHOICES,
-    validate_custom_date_params,
+    DASHBOARD_ACTION_PERMS,
+    get_date_range_context,
+    user_can_add_component,
     validate_date_range_request,
 )
 from .dashboard_helper import get_chart_data, get_kpi_data, get_table_data
@@ -54,10 +55,33 @@ class DashboardNavbar(LoginRequiredMixin, HorillaNavView):
     one_view_only = True
     filter_option = False
     reload_option = False
-    gap_enabled = False
     model_name = "Dashboard"
     model_app_label = "dashboard"
-    search_option = False
+    search_option = True
+
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
+        request = getattr(_thread_local, "request", None)
+        title = request.GET.get("title")
+        # One navbar serves every dashboard page: search the list of the current page
+        pk = request.GET.get("pk")
+        if pk and pk.isdigit():
+            url = reverse(
+                "dashboard:dashboard_folder_detail_list", kwargs={"pk": int(pk)}
+            )
+            self.filterset_class = DashboardFolderFilter
+        elif title == "Favourite Dashboards":
+            url = reverse("dashboard:dashboard_favourite_list_view")
+        elif title == "Folders":
+            url = reverse("dashboard:dashboard_folder_list_view")
+            self.filterset_class = DashboardFolderFilter
+        elif title == "Favourite Folders":
+            url = reverse("dashboard:folder_favourite_list_view")
+            self.filterset_class = DashboardFolderFilter
+        else:
+            url = reverse("dashboard:dashboard_list_view")
+        self.search_url = url
+        self.main_url = url
 
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
@@ -73,7 +97,7 @@ class DashboardNavbar(LoginRequiredMixin, HorillaNavView):
         ) or self.request.user.has_perm("dashboard.add_own_dashboard"):
             return {
                 "title": _("New Dashboard"),
-                "url": f"""{ reverse_lazy('dashboard:dashboard_create')}""",
+                "url": f"""{reverse_lazy("dashboard:dashboard_create")}""",
                 "attrs": {"id": "dashboard-create"},
             }
         return None
@@ -92,6 +116,71 @@ class DashboardNavbar(LoginRequiredMixin, HorillaNavView):
         return None
 
 
+@method_decorator(htmx_required, name="dispatch")
+@method_decorator(
+    permission_required(["dashboard.view_dashboard", "dashboard.view_own_dashboard"]),
+    name="dispatch",
+)
+class DashboardDetailNavbar(LoginRequiredMixin, HorillaNavView):
+    """Navbar for dashboard detail (back, title, Add components, Reorder/Save/Cancel)."""
+
+    search_url = reverse_lazy("dashboard:dashboard_list_view")
+    main_url = reverse_lazy("dashboard:dashboard_list_view")
+    one_view_only = True
+    all_view_types = False
+    filter_option = False
+    reload_option = False
+    search_option = False
+    navbar_indication = True
+    model_name = "Dashboard"
+    model_app_label = "dashboard"
+    extra_actions_template = "dashboard_detail_nav_actions.html"
+
+    def _dashboard(self):
+        if not hasattr(self, "_dashboard_obj"):
+            try:
+                pk = int(self.request.GET.get("dashboard", ""))
+            except (TypeError, ValueError):
+                pk = None
+            self._dashboard_obj = Dashboard.objects.filter(pk=pk).first()
+        return self._dashboard_obj
+
+    def get_navbar_indication_attrs(self):
+        previous_url = self.request.GET.get("previous_url", "")
+        if not previous_url.startswith("/") or previous_url.startswith("//"):
+            previous_url = str(reverse_lazy("dashboard:dashboard_list_view"))
+        return {
+            "hx-get": previous_url,
+            "hx-target": "#mainContent",
+            "hx-select-oob": "#sideMenuContainer",
+            "hx-swap": "outerHTML",
+            "hx-select": "#mainContent",
+            "hx-push-url": "true",
+        }
+
+    def get_context_data(self, **kwargs):
+        context = super().get_context_data(**kwargs)
+        dashboard = self._dashboard()
+        if dashboard:
+            context["nav_title"] = dashboard.name
+            context["has_components"] = DashboardComponent.objects.filter(
+                dashboard=dashboard, is_active=True
+            ).exists()
+        return context
+
+    @cached_property
+    def new_button(self):
+        """Primary: add a component to the dashboard (opens modal)."""
+        dashboard = self._dashboard()
+        if not dashboard or not user_can_add_component(self.request.user, dashboard):
+            return None
+        return {
+            "title": _("Add Components"),
+            "url": reverse_lazy("dashboard:component_create"),
+            "attrs": {"id": "addComponentBtn"},
+        }
+
+
 @method_decorator(
     permission_required_or_denied(
         ["dashboard.view_dashboard", "dashboard.view_own_dashboard"]
@@ -104,31 +193,41 @@ class DashboardListView(LoginRequiredMixin, HorillaListView):
     model = Dashboard
     template_name = "dashboard_list_view.html"
     view_id = "dashboard-list"
+    filterset_class = DashboardFilter
     search_url = reverse_lazy("dashboard:dashboard_list_view")
     main_url = reverse_lazy("dashboard:dashboard_list_view")
-    table_width = False
     max_visible_actions = 5
     bulk_select_option = False
     sorting_target = f"#tableview-{view_id}"
+
+    @cached_property
+    def no_record_add_button(self):
+        """
+        Get the configuration for the "Add" button when no record exist.
+        """
+        if self.request.user.has_perm(
+            "dashboard.add_dashboard"
+        ) or self.request.user.has_perm("dashboard.add_own_dashboard"):
+            return {
+                "title": _("New Dashboard"),
+                "url": f"""{reverse_lazy("dashboard:dashboard_create")}""",
+                "attrs": 'id="dashboard-create"',
+            }
+        return None
 
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
         context["title"] = _("Dashboards")
         return context
 
-    columns = ["name", "description", "folder", (_("Is Default"), "is_default_col")]
+    columns = ["name", "description", "folder", ("is_default", "is_default_col")]
 
     @cached_property
     def action_method(self):
         """Determine if action column should be shown based on user permissions."""
-        action_method = ""
-        if (
-            self.request.user.has_perm("dashboard.change_dashboard")
-            or self.request.user.has_perm("dashboard.delete_dashboard")
-            or self.request.user.has_perm("dashboard.view_own_dashboard")
-        ):
-            action_method = "actions"
-        return action_method
+        return (
+            "actions" if self.request.user.has_any_perms(DASHBOARD_ACTION_PERMS) else ""
+        )
 
     @cached_property
     def col_attrs(self):
@@ -165,7 +264,7 @@ class DashboardListView(LoginRequiredMixin, HorillaListView):
     ),
     name="dispatch",
 )
-class DashboardDetailView(RecentlyViewedMixin, LoginRequiredMixin, TemplateView):
+class DashboardDetailView(RecentlyViewedMixin, TemplateView):
     """
     Render the detail view of dashboard page with support for KPIs, charts, and tables.
     """
@@ -208,14 +307,14 @@ class DashboardDetailView(RecentlyViewedMixin, LoginRequiredMixin, TemplateView)
 
     def dispatch(self, request, *args, **kwargs):
         if not request.user.is_authenticated:
-            return redirect_to_login(request.get_full_path())
+            return login_redirect(request)
         try:
             self.object = self.get_object()
         except Exception as e:
             if request.headers.get("HX-Request") == "true":
                 messages.error(self.request, e)
                 return RefreshResponse(request)
-            raise HttpNotFound(e)
+            raise HttpNotFound(e) from e
         return super().dispatch(request, *args, **kwargs)
 
     def post(self, request, *args, **kwargs):
@@ -241,7 +340,7 @@ class DashboardDetailView(RecentlyViewedMixin, LoginRequiredMixin, TemplateView)
                     bulk_export_option=True,
                 )
                 list_view.object_list = table_context.get(
-                    "queryset", model.objects.all()
+                    "queryset", model.objects.none()
                 )
                 return list_view.post(request, *args, **kwargs)
 
@@ -330,11 +429,21 @@ class DashboardDetailView(RecentlyViewedMixin, LoginRequiredMixin, TemplateView)
         hx_current_url = self.request.headers.get("HX-Current-URL")
         stored_referer = self.request.session.get(session_referer_key)
 
+        if stored_referer:
+            stored_parsed = urlparse(stored_referer)
+            stored_referer = stored_parsed.path + (
+                f"?{stored_parsed.query}" if stored_parsed.query else ""
+            )
+
         if hx_current_url:
-            hx_path = urlparse(hx_current_url).path
+            hx_parsed = urlparse(hx_current_url)
+            hx_path = hx_parsed.path
             if hx_path != self.request.path:
-                self.request.session[session_referer_key] = hx_current_url
-                previous_url = hx_current_url
+                hx_relative = hx_path + (
+                    f"?{hx_parsed.query}" if hx_parsed.query else ""
+                )
+                self.request.session[session_referer_key] = hx_relative
+                previous_url = hx_relative
             else:
                 previous_url = stored_referer or reverse_lazy(
                     "dashboard:dashboard_list_view"
@@ -343,10 +452,14 @@ class DashboardDetailView(RecentlyViewedMixin, LoginRequiredMixin, TemplateView)
         elif stored_referer:
             previous_url = stored_referer
         elif current_referer and self.request.get_host() in current_referer:
-            referer_path = urlparse(current_referer).path
+            referer_parsed = urlparse(current_referer)
+            referer_path = referer_parsed.path
             if referer_path != self.request.path:
-                previous_url = current_referer
-                self.request.session[session_referer_key] = current_referer
+                referer_relative = referer_path + (
+                    f"?{referer_parsed.query}" if referer_parsed.query else ""
+                )
+                previous_url = referer_relative
+                self.request.session[session_referer_key] = referer_relative
             else:
                 previous_url = reverse_lazy("dashboard:dashboard_list_view")
         else:
@@ -354,25 +467,9 @@ class DashboardDetailView(RecentlyViewedMixin, LoginRequiredMixin, TemplateView)
 
         context["previous_url"] = previous_url
 
-        date_range = self.request.GET.get("date_range")
-        if date_range == "all":
-            date_range = None
-        date_from = self.request.GET.get("date_from")
-        date_to = self.request.GET.get("date_to")
-        date_range, date_from, date_to = validate_custom_date_params(
-            date_range, date_from, date_to
+        date_range, date_from, date_to, date_range_base_url = get_date_range_context(
+            self.request
         )
-        if date_range is None:
-            date_from = None
-            date_to = None
-
-        base_url = self.request.build_absolute_uri(self.request.path).split("?")[0]
-        query_params = self.request.GET.copy()
-        query_params.pop("date_range", None)
-        query_params.pop("date_from", None)
-        query_params.pop("date_to", None)
-        base_query = query_params.urlencode()
-        date_range_base_url = f"{base_url}?{base_query}" if base_query else base_url
 
         context.update(
             {
@@ -389,7 +486,7 @@ class DashboardDetailView(RecentlyViewedMixin, LoginRequiredMixin, TemplateView)
                 "section": section,
                 "is_home": is_home,
                 "date_range": date_range,
-                "date_range_choices": DATE_RANGE_CHOICES,
+                "date_range_choices": get_date_range_choices(created=True),
                 "date_range_base_url": date_range_base_url,
                 "date_from": date_from,
                 "date_to": date_to,

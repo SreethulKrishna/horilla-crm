@@ -19,6 +19,11 @@ urlpatterns = [
     path("active-tab/", views.SaveActiveTabView.as_view(), name="active_tab"),
     path("favicon.ico", views.FaviconRedirectView.as_view()),
     path("settings-view/", views.SettingView.as_view(), name="settings_view"),
+    path(
+        "settings-search/",
+        views.SettingsSearchView.as_view(),
+        name="settings_search",
+    ),
     path("my-settings-view/", views.MySettingView.as_view(), name="my_settings_view"),
     path(
         "company-details-tab/",
@@ -69,6 +74,7 @@ urlpatterns = [
         "holiday-list-view/", views.HolidayListView.as_view(), name="holiday_list_view"
     ),
     path("holiday-view/", views.HolidayView.as_view(), name="holiday_view"),
+    path("holiday-nav/", views.HolidayNavbar.as_view(), name="holiday_nav"),
     path(
         "holiday-create-form/",
         views.HolidayFormView.as_view(),
@@ -120,11 +126,21 @@ urlpatterns = [
         views.CalculateWeekStartDayView.as_view(),
         name="calculate_week_start_day",
     ),
+    path(
+        "calculate-start-date-day/",
+        views.CalculateStartDateDayView.as_view(),
+        name="calculate_start_date_day",
+    ),
     # Multiple Currency Urls
     path(
         "multiple-currency/",
         views.CompanyMultipleCurrency.as_view(),
         name="multiple_currency",
+    ),
+    path(
+        "currency-nav/",
+        views.CurrencyNavbar.as_view(),
+        name="currency_nav",
     ),
     path(
         "currency-list-view/",
@@ -140,6 +156,11 @@ urlpatterns = [
         "add-currency/",
         views.AddCurrencyView.as_view(),
         name="add_currency",
+    ),
+    path(
+        "refresh-exchange-rates/",
+        views.RefreshExchangeRatesView.as_view(),
+        name="refresh_exchange_rates",
     ),
     path(
         "fetch-exchange-rate/",
@@ -172,6 +193,16 @@ urlpatterns = [
         name="dated_currency_list_view",
     ),
     path(
+        "edit-dated-conversion-rate/<int:pk>/",
+        views.DatedConversionRateEditView.as_view(),
+        name="edit_dated_conversion_rate",
+    ),
+    path(
+        "delete-dated-conversion-rate/<int:pk>/",
+        views.DatedConversionRateDeleteView.as_view(),
+        name="delete_dated_conversion_rate",
+    ),
+    path(
         "delete-currency/<int:pk>/",
         views.CurrencyDeleteView.as_view(),
         name="delete_currency",
@@ -198,11 +229,6 @@ urlpatterns = [
         name="business_hour_update_form",
     ),
     path(
-        "business-hour/<int:pk>/holidays/",
-        views.BusinessHourHolidayPanelView.as_view(),
-        name="business_hour_holiday_panel",
-    ),
-    path(
         "business-hour/<int:pk>/holiday-list-view/",
         views.BusinessHourHolidayListView.as_view(),
         name="business_hour_holiday_list_view",
@@ -211,11 +237,6 @@ urlpatterns = [
         "business-hour/<int:pk>/holiday-modal/",
         views.BusinessHourHolidayModalView.as_view(),
         name="business_hour_holiday_modal",
-    ),
-    path(
-        "business-hour/<int:pk>/holidays/<int:holiday_pk>/toggle/",
-        views.BusinessHourHolidayToggleView.as_view(),
-        name="business_hour_holiday_toggle",
     ),
     path(
         "business-hour/<int:pk>/holidays/add/",
@@ -309,9 +330,44 @@ urlpatterns = [
         name="user_detail_view",
     ),
     path(
+        "user-detail-nav/<int:pk>/",
+        views.UserDetailNavbar.as_view(),
+        name="user_detail_nav",
+    ),
+    path(
+        "user-detail-tab-view/<int:pk>/",
+        views.UserDetailTabView.as_view(),
+        name="user_detail_tab_view",
+    ),
+    path(
+        "user-details-tab/<int:pk>/",
+        views.UserDetailsTab.as_view(),
+        name="user_details_tab",
+    ),
+    path(
+        "user-login-history-tab/<int:pk>/",
+        views.UserLoginHistoryTab.as_view(),
+        name="user_login_history_tab",
+    ),
+    path(
         "my-profile-view/",
         views.MyProfileView.as_view(),
         name="my_profile_view",
+    ),
+    path(
+        "my-profile-nav/<int:pk>/",
+        views.MyProfileNavbar.as_view(),
+        name="my_profile_nav",
+    ),
+    path(
+        "my-profile-content/<int:pk>/",
+        views.MyProfileContent.as_view(),
+        name="my_profile_content",
+    ),
+    path(
+        "my-profile-edit/<int:pk>/",
+        views.MyProfileContent.as_view(edit=True),
+        name="my_profile_edit",
     ),
     path(
         "login-history-list/",
@@ -373,11 +429,6 @@ urlpatterns = [
         views.RoleUsersListView.as_view(),
         name="view_user_in_role_list_view",
     ),
-    path(
-        "view-user-in-role-nav-view/",
-        views.RoleUsersNavView.as_view(),
-        name="view_user_in_role_nav_view",
-    ),
     # branches urls
     path("branches-view/", views.BranchesView.as_view(), name="branches_view"),
     path(
@@ -394,6 +445,21 @@ urlpatterns = [
         "branch-detail-view/<int:pk>/",
         views.BranchDetailView.as_view(),
         name="branch_detail_view",
+    ),
+    path(
+        "branch-detail-nav/<int:pk>/",
+        views.BranchDetailNavbar.as_view(),
+        name="branch_detail_nav",
+    ),
+    path(
+        "branch-details-content/<int:pk>/",
+        views.BranchDetailContent.as_view(),
+        name="branch_details_content",
+    ),
+    path(
+        "branch-details-edit/<int:pk>/",
+        views.BranchDetailContent.as_view(edit=True),
+        name="branch_details_edit",
     ),
     path(
         "branch-delete/<int:pk>/",
@@ -587,6 +653,27 @@ urlpatterns = [
         views.UserHolidayDetailView.as_view(),
         name="user_holiday_detail",
     ),
+    # my settings shift hours urls
+    path(
+        "user-shift-hour-view/",
+        views.UserShiftHourView.as_view(),
+        name="user_shift_hour_view",
+    ),
+    path(
+        "user-shift-hour-nav/",
+        views.UserShiftHourNavbar.as_view(),
+        name="user_shift_hour_nav",
+    ),
+    path(
+        "user-shift-hour-list/",
+        views.UserShiftHourListView.as_view(),
+        name="user_shift_hour_list",
+    ),
+    path(
+        "user-shift-hour-detail/<int:pk>/",
+        views.UserShiftHourDetailView.as_view(),
+        name="user_shift_hour_detail",
+    ),
     # my settings user login history urls
     path(
         "user-login-history-view/",
@@ -610,7 +697,13 @@ urlpatterns = [
         name="regional_formating_view",
     ),
     path("reload-messages/", views.ReloadMessages.as_view(), name="reload_messages"),
+    path(
+        "recently-viewed-clear/",
+        views.ClearRecentlyViewedView.as_view(),
+        name="recently_viewed_clear",
+    ),
     path("import-view/", views.ImportView.as_view(), name="import_view"),
+    path("import-nav/", views.ImportNavbar.as_view(), name="import_nav_view"),
     path("import-tab-view/", views.ImportTabView.as_view(), name="import_tab_view"),
     path("import-data/", views.ImportDataView.as_view(), name="import_data"),
     path("step1/", views.ImportStep1View.as_view(), name="import_step1"),
@@ -622,6 +715,11 @@ urlpatterns = [
         "get-unique-values/",
         views.GetUniqueValuesView.as_view(),
         name="get_unique_values",
+    ),
+    path(
+        "discard-import/",
+        views.DiscardImportView.as_view(),
+        name="import_discard",
     ),
     path(
         "update-field-status/",
@@ -842,6 +940,11 @@ urlpatterns = [
         name="initialize_database_company",
     ),
     path(
+        "initialize-database-go-home/",
+        views.InitializeDatabaseGoHomeView.as_view(),
+        name="initialize_database_go_home",
+    ),
+    path(
         "sign-up-user/",
         views.SignUpFormView.as_view(),
         name="sign_up_user",
@@ -879,31 +982,6 @@ urlpatterns = [
     ),
     # Export
     path("export-view/", views.ExportView.as_view(), name="export_view"),
-    path(
-        "schedule-modal/",
-        views.ExportScheduleModalView.as_view(),
-        name="schedule_modal",
-    ),
-    path(
-        "schedule-create/",
-        views.ExportScheduleCreateView.as_view(),
-        name="schedule_create",
-    ),
-    path(
-        "schedule-export-list/",
-        views.ScheduleExportListView.as_view(),
-        name="schedule_export_list",
-    ),
-    path(
-        "schedule-export-delete/<int:pk>/",
-        views.ScheduleExportDeleteView.as_view(),
-        name="schedule_export_delete",
-    ),
-    path(
-        "schedule-export-detail-view/<int:pk>/",
-        views.ScheduleExportDetailView.as_view(),
-        name="schedule_export_detail_view",
-    ),
     # Version info urls
     path(
         "version-info-view/",

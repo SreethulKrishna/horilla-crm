@@ -1,22 +1,17 @@
 """Views for managing dashboard components, including table data handling, component forms, deletion, and moving components between dashboards."""
 
 # Standard library imports
-import json
 import logging
 
 # Third-party imports (Django)
 from django import forms
 from django.contrib import messages
-from django.contrib.auth.mixins import LoginRequiredMixin
-from django.core.paginator import Paginator
-from django.db import transaction
-from django.utils.functional import cached_property
-from django.views.generic import View
-from django.views.generic.edit import FormView
+from django.db import DataError
 
 # First party imports (Horilla)
-from horilla.apps import apps
+from horilla.auth.mixins import LoginRequiredMixin
 from horilla.contrib.core.models import HorillaContentType
+from horilla.contrib.generics.forms import HorillaSelect
 from horilla.contrib.generics.forms.form_class_mixin import WIDGET_INPUT_CSS_CLASS_NO_PR
 from horilla.contrib.generics.views import (
     HorillaListView,
@@ -24,8 +19,12 @@ from horilla.contrib.generics.views import (
     HorillaSingleFormView,
 )
 from horilla.contrib.reports.models import Report
-from horilla.contrib.utils.middlewares import _thread_local
-from horilla.http import HttpResponse, JsonResponse
+from horilla.contrib.reports.views.toolkit.report_helper import (
+    user_can_add_report_to_dashboard,
+)
+from horilla.contrib.utils.middlewares import get_active_company
+from horilla.core.exceptions import PermissionDenied
+from horilla.db import transaction
 from horilla.shortcuts import get_object_or_404, render
 from horilla.urls import reverse, reverse_lazy
 from horilla.utils.decorators import (
@@ -33,7 +32,10 @@ from horilla.utils.decorators import (
     method_decorator,
     permission_required_or_denied,
 )
+from horilla.utils.functional import cached_property
 from horilla.utils.translation import gettext_lazy as _
+from horilla.views.generic import FormView, View
+from horilla.web import HttpResponse, HxTriggerResponse, JsonResponse, ScriptResponse
 
 from ..forms import DashboardCreateForm
 
@@ -44,12 +46,17 @@ from ..models import (
     DashboardComponent,
     DefaultHomeLayoutOrder,
 )
-from ..utils import DATE_RANGE_CHOICES, apply_date_range_to_queryset
-from .dashboard_helper import apply_conditions, get_table_data
+from ..utils import (
+    user_can_add_component,
+    user_can_change_dashboard,
+    user_can_delete_dashboard,
+)
+from .dashboard_helper import get_table_data
 
 logger = logging.getLogger(__name__)
 
 
+@method_decorator(htmx_required, name="dispatch")
 @method_decorator(
     permission_required_or_denied(
         ["dashboard.view_dashboard", "dashboard.view_own_dashboard"]
@@ -72,168 +79,16 @@ class DashboardComponentTableDataView(LoginRequiredMixin, View):
         except DashboardComponent.DoesNotExist:
             return HttpResponse("Component not found", status=404)
 
-        # Get model
-        model = None
-        module_name = component.module.model if component.module else None
-        for app_config in apps.get_app_configs():
-            try:
-                model = apps.get_model(
-                    app_label=app_config.label, model_name=module_name.lower()
-                )
-                break
-            except LookupError:
-                continue
-
+        # Same builder as the first render, so queryset, sorting, columns and bulk
+        # options cannot drift between the page load and the pagination/sort calls.
+        model, table_context = get_table_data(component, request)
         if not model:
             return HttpResponse("Model not found", status=404)
 
-        # Build queryset
-        queryset = model.objects.all()
+        if table_context["total_records_count"] == 0:
+            return HttpResponse("")
 
-        conditions = component.conditions.all().order_by("sequence")
-        queryset = apply_conditions(queryset, conditions)
-
-        date_range = request.GET.get("date_range")
-        if date_range and (
-            str(date_range) in [str(d) for d in DATE_RANGE_CHOICES]
-            or date_range == "custom"
-        ):
-            date_from = request.GET.get("date_from") if date_range == "custom" else None
-            date_to = request.GET.get("date_to") if date_range == "custom" else None
-            queryset = apply_date_range_to_queryset(
-                queryset, model, date_range, date_from=date_from, date_to=date_to
-            )
-
-        # Apply sorting
-        sort_field = request.GET.get("sort", None)
-        sort_direction = request.GET.get("direction", "asc")
-        if sort_field:
-            prefix = "-" if sort_direction == "desc" else ""
-            try:
-                queryset = queryset.order_by(f"{prefix}{sort_field}")
-            except Exception:
-                queryset = queryset.order_by("id")
-        else:
-            queryset = queryset.order_by("id")
-
-        total_count = queryset.count()
-
-        if total_count == 0:
-            if request.headers.get("HX-Request"):
-                return HttpResponse("")
-            return HttpResponse("No data available")
-
-        # Pagination
-        paginator = Paginator(queryset, 10)
-        page = request.GET.get("page", 1)
-
-        try:
-            page_obj = paginator.get_page(page)
-        except Exception:
-            if request.headers.get("HX-Request"):
-                return HttpResponse("")
-            return HttpResponse("Invalid page")
-
-        has_next = page_obj.has_next()
-        next_page = page_obj.next_page_number() if has_next else None
-
-        # Build columns
-        columns = []
-        if component.columns:
-            try:
-                if isinstance(component.columns, str):
-                    if component.columns.startswith("["):
-                        selected_columns = json.loads(component.columns)
-                    else:
-                        selected_columns = [
-                            col.strip()
-                            for col in component.columns.split(",")
-                            if col.strip()
-                        ]
-                else:
-                    selected_columns = component.columns
-            except Exception:
-                selected_columns = []
-        else:
-            selected_columns = []
-            for field in model._meta.get_fields()[:5]:
-                if field.concrete and not field.is_relation:
-                    selected_columns.append(field.name)
-
-        for column in selected_columns:
-            try:
-                field = model._meta.get_field(column)
-                verbose_name = field.verbose_name or column.replace("_", " ").title()
-                if hasattr(field, "choices") and field.choices:
-                    columns.append((verbose_name, f"get_{column}_display"))
-                else:
-                    columns.append((verbose_name, column))
-            except Exception:
-                continue
-
-        if not columns:
-            for field in model._meta.get_fields()[:3]:
-                if field.concrete and not field.is_relation:
-                    columns.append(
-                        (
-                            field.verbose_name or field.name.replace("_", " ").title(),
-                            field.name,
-                        )
-                    )
-
-        query_params = self.request.GET.urlencode()
-
-        table_data_url = reverse_lazy(
-            "dashboard:component_table_data",
-            kwargs={"component_id": component.id},
-        )
-
-        # Create the full table_context similar to DashboardDetailView
-        filtered_ids = list(queryset.values_list("id", flat=True))
-
-        table_context = {
-            "queryset": page_obj.object_list,
-            "columns": columns,
-            "search_url": table_data_url,
-            "search_params": query_params,
-            "has_next": has_next,
-            "next_page": next_page,
-            "page_obj": page_obj,
-            "bulk_select_option": True,
-            "visible_actions": [],
-            "col_attrs": {},
-            "table_class": True,
-            "no_record_msg": f"No {model._meta.verbose_name_plural} found matching the specified criteria.",
-            "header_attrs": {},
-            "custom_bulk_actions": [],
-            "additional_action_button": [],
-            "filter_set_class": None,
-            "filter_fields": [],  # You might need to populate this if needed
-            "total_records_count": total_count,
-            "selected_ids": filtered_ids,
-            "selected_ids_json": json.dumps(filtered_ids),
-            "component": component,
-            "model_verbose_name": model._meta.verbose_name_plural,
-            "view_id": f"dashboard_component_{component.id}",
-            "app_label": model._meta.app_label,
-            "model_name": model._meta.model_name,
-        }
-
-        if request.headers.get("HX-Request"):
-            return render(request, "list_view.html", table_context)
-
-        context = {
-            "current_obj": component.dashboard,
-            "dashboard": component.dashboard,
-            "components": DashboardComponent.objects.filter(
-                dashboard=component.dashboard, is_active=True
-            ),
-            "has_components": True,
-            "": 100,
-            "table_contexts": {component.id: table_context},
-        }
-
-        return render(request, "list_view.html", context)
+        return render(request, "list_view.html", table_context)
 
     def post(self, request, *args, **kwargs):
         """Handle bulk operations"""
@@ -265,7 +120,7 @@ class DashboardComponentTableDataView(LoginRequiredMixin, View):
                 columns=table_context.get("columns", []),
                 bulk_export_option=True,
             )
-            list_view.object_list = table_context.get("queryset", model.objects.all())
+            list_view.object_list = table_context.get("queryset", model.objects.none())
             return list_view.post(request, *args, **kwargs)
 
         return HttpResponse("No table component found to handle export", status=400)
@@ -280,10 +135,10 @@ class DashboardComponentFormView(LoginRequiredMixin, HorillaSingleFormView):
     template_name = "dashboard_component_form.html"
     model = DashboardComponent
     form_class = DashboardCreateForm
-    condition_fields = ["field", "operator", "value"]
+    condition_fields = ["field", "operator", "value", "logical_operator"]
     condition_model = ComponentCriteria
     condition_related_name = "conditions"
-    condition_order_by = ["sequence"]
+    condition_order_by = ["sequence", "pk"]
     content_type_field = (
         "module"  # Enable automatic model_name extraction from module field
     )
@@ -299,8 +154,30 @@ class DashboardComponentFormView(LoginRequiredMixin, HorillaSingleFormView):
         "component_owner",
         "reports",
     ]
-    full_width_fields = ["name"]
+    full_width_fields = ["name", "description"]
     save_and_new = False
+
+    def dispatch(self, request, *args, **kwargs):
+        """Reject a dashboard id (URL or body) that is invalid or does not exist."""
+        if request.user.is_authenticated and not self._requested_dashboards_exist():
+            messages.error(request, _("Dashboard not found."))
+            return ScriptResponse(msgs=True, close=True)
+        return super().dispatch(request, *args, **kwargs)
+
+    def _requested_dashboards_exist(self):
+        """True when every dashboard id sent is a valid id of an existing dashboard."""
+        for value in (
+            self.request.GET.get("dashboard"),
+            self.request.POST.get("dashboard"),
+        ):
+            if not value:
+                continue
+            try:
+                if not Dashboard.objects.filter(pk=value).exists():
+                    return False
+            except (ValueError, TypeError, OverflowError, DataError):
+                return False
+        return True
 
     def get_initial(self):
         """Set initial dashboard, company, and component_owner from request."""
@@ -312,11 +189,7 @@ class DashboardComponentFormView(LoginRequiredMixin, HorillaSingleFormView):
         if dashboard_id:
             dashboard = Dashboard.objects.get(id=dashboard_id)
             initial["dashboard"] = dashboard
-        company = (
-            getattr(_thread_local, "request", None).active_company
-            if hasattr(_thread_local, "request")
-            else self.request.user.company
-        )
+        company = get_active_company()
         initial["company"] = company
         initial["component_owner"] = self.request.user
 
@@ -381,19 +254,51 @@ class DashboardComponentFormView(LoginRequiredMixin, HorillaSingleFormView):
 
         return final_url
 
-    def get(self, request, *args, **kwargs):
+    def has_permission(self):
+        """
+        Components follow their dashboard's permissions: adding needs the right to
+        add to the dashboard the component goes on (add_dashboard, or
+        add_own_dashboard on one's own), editing needs the right to change the
+        component's own dashboard.
+        """
+        user = self.request.user
+        if getattr(user, "is_superuser", False):
+            return True
         component_id = self.kwargs.get("pk")
-        if request.user.has_perm("dashboard.change_dashboard") or request.user.has_perm(
-            "dashboard.add_dashboard"
-        ):
-            return super().get(request, *args, **kwargs)
-
         if component_id:
-            component = get_object_or_404(DashboardComponent, pk=component_id)
-            if component.component_owner == request.user:
-                return super().get(request, *args, **kwargs)
+            component = (
+                DashboardComponent.objects.filter(pk=component_id)
+                .select_related("dashboard")
+                .first()
+            )
+            # a missing component is left to the view's own "not found" handling
+            return component is None or user_can_change_dashboard(
+                user, component.dashboard
+            )
+        return self._can_add_to_requested_dashboard()
 
-        return render(request, "403.html")
+    def _can_add_to_requested_dashboard(self):
+        """Every dashboard id sent (URL and body) must allow adding a component."""
+        dashboard_ids = {
+            value
+            for value in (
+                self.request.GET.get("dashboard"),
+                self.request.POST.get("dashboard"),
+            )
+            if value
+        }
+        if not dashboard_ids:
+            return False
+        for dashboard_id in dashboard_ids:
+            try:
+                dashboard = Dashboard.objects.filter(pk=dashboard_id).first()
+            except (TypeError, ValueError):
+                return False
+            if not dashboard or not user_can_add_component(
+                self.request.user, dashboard
+            ):
+                return False
+        return True
 
     def form_valid(self, form):
         """Handle form submission and ensure proper file path"""
@@ -407,17 +312,24 @@ class DashboardComponentFormView(LoginRequiredMixin, HorillaSingleFormView):
 
 
 @method_decorator(htmx_required, name="dispatch")
-@method_decorator(
-    permission_required_or_denied("dashboard.delete_dashboard", modal=True),
-    name="dispatch",
-)
 class ComponentDeleteView(LoginRequiredMixin, HorillaSingleDeleteView):
     """View to handle deletion of dashboard components."""
 
     model = DashboardComponent
+    check_delete_permission = False
+
+    def get_object(self, queryset=None):
+        """Only someone who may delete the component's dashboard may delete it."""
+        obj = super().get_object(queryset)
+        user = self.request.user
+        if not (user.is_superuser or user_can_delete_dashboard(user, obj.dashboard)):
+            raise PermissionDenied(
+                _("You don't have permission to delete this component.")
+            )
+        return obj
 
     def get_post_delete_response(self):
-        return HttpResponse("<script>htmx.trigger('#reloadButton','click');</script>")
+        return HxTriggerResponse()
 
 
 @method_decorator(htmx_required, name="dispatch")
@@ -446,10 +358,11 @@ class AddToDashboardForm(LoginRequiredMixin, HorillaSingleFormView):
         initial = super().get_initial()
         component_id = self.kwargs.get("component_id")
         if component_id:
-            component = DashboardComponent.objects.get(
-                pk=self.kwargs.get("component_id")
-            )
-            initial["dashboard"] = component.dashboard
+            component = DashboardComponent.objects.filter(pk=component_id).first()
+            if component:
+                initial["dashboard"] = component.dashboard
+            else:
+                messages.error(self.request, _("Original component not found."))
         return initial
 
     def get_form(self, form_class=None):
@@ -479,35 +392,32 @@ class AddToDashboardForm(LoginRequiredMixin, HorillaSingleFormView):
             )
         return None
 
-    def get(self, request, *args, **kwargs):
-        try:
-            component_id = self.kwargs.get("component_id")
-            if request.user.has_perm(
-                "dashboard.change_dashboard"
-            ) or request.user.has_perm("dashboard.add_dashboard"):
-                return super().get(request, *args, **kwargs)
-
-            if component_id:
-                dashboard = get_object_or_404(Dashboard, pk=component_id)
-                if dashboard.dashboard_owner == request.user:
-                    return super().get(request, *args, **kwargs)
-        except Exception as e:
-            messages.error(request, e)
-            return HttpResponse(
-                "<script>$('#reloadButton').click();$('#reloadMessagesButton').click();</script>"
-            )
-
-        return render(request, "403.html")
+    def has_permission(self):
+        """Moving a component needs the right to change the dashboard it is on."""
+        user = self.request.user
+        if getattr(user, "is_superuser", False):
+            return True
+        component = (
+            DashboardComponent.objects.filter(pk=self.kwargs.get("component_id"))
+            .select_related("dashboard")
+            .first()
+        )
+        return component is not None and user_can_change_dashboard(
+            user, component.dashboard
+        )
 
     def form_valid(self, form):
         target_dashboard = form.cleaned_data["dashboard"]
         component_id = self.kwargs.get("component_id")
 
+        if not user_can_change_dashboard(self.request.user, target_dashboard):
+            return render(self.request, "403.html")
+
         try:
             original = DashboardComponent.objects.get(pk=component_id)
         except DashboardComponent.DoesNotExist:
             messages.error(self.request, _("Original component not found."))
-            return HttpResponse(status=404)
+            return ScriptResponse(close=True, reload=True, msgs=True)
 
         with transaction.atomic():
             field_names = [
@@ -521,7 +431,7 @@ class AddToDashboardForm(LoginRequiredMixin, HorillaSingleFormView):
 
             new_component.save()
 
-            for crit in original.conditions.all():
+            for crit in original.conditions.all().order_by("sequence", "pk"):
                 crit.pk = None
                 crit.component = new_component
                 crit.save()
@@ -529,7 +439,7 @@ class AddToDashboardForm(LoginRequiredMixin, HorillaSingleFormView):
         messages.success(
             self.request, _("Chart successfully added to another dashboard.")
         )
-        return HttpResponse("<script>closeModal();$('#reloadButton').click();</script>")
+        return ScriptResponse(close=True, reload=True)
 
 
 @method_decorator(htmx_required, name="dispatch")
@@ -561,22 +471,13 @@ class ReportToDashboardForm(LoginRequiredMixin, HorillaSingleFormView):
             initial["reports"] = report_id
         return initial
 
-    def get(self, request, *args, **kwargs):
-        """Check change_dashboard/add_dashboard or dashboard ownership; then show form or 403."""
-        component_id = self.kwargs.get("component_id")
-        if (
-            getattr(request.user, "is_superuser", False)
-            or request.user.has_perm("dashboard.change_dashboard")
-            or request.user.has_perm("dashboard.add_dashboard")
-        ):
-            return super().get(request, *args, **kwargs)
-
-        if component_id:
-            dashboard = get_object_or_404(Dashboard, pk=component_id)
-            if dashboard.dashboard_owner == request.user:
-                return super().get(request, *args, **kwargs)
-
-        return render(request, "403.html")
+    def has_permission(self):
+        """
+        Adding a report to a dashboard changes the dashboard, not the report: anyone
+        who may change a dashboard may do it. The form lists only the user's own
+        dashboards unless they are a superuser, and the pick is checked on save.
+        """
+        return user_can_add_report_to_dashboard(self.request.user)
 
     def get_form(self, form_class=None):
         """Add widget attrs and restrict dashboard queryset for non-superusers."""
@@ -604,13 +505,23 @@ class ReportToDashboardForm(LoginRequiredMixin, HorillaSingleFormView):
         Create a new DashboardComponent entry using the report.
         """
         selected_dashboard = form.cleaned_data["dashboard"]
+        if not user_can_change_dashboard(self.request.user, selected_dashboard):
+            return render(self.request, "403.html")
         report_id = self.request.GET.get("report_id")
+        component_type = (
+            "table_data"
+            if self.request.GET.get("component_type") == "table_data"
+            else "chart"
+        )
 
         try:
             report = Report.objects.get(pk=report_id)
 
             existing_component = DashboardComponent.objects.filter(
-                dashboard=selected_dashboard, reports=report, is_active=True
+                dashboard=selected_dashboard,
+                reports=report,
+                component_type=component_type,
+                is_active=True,
             ).first()
 
             if existing_component:
@@ -620,33 +531,32 @@ class ReportToDashboardForm(LoginRequiredMixin, HorillaSingleFormView):
                         "This report '{}' is already added to the '{}' dashboard."
                     ).format(report.name, selected_dashboard.name),
                 )
-                return HttpResponse(
-                    "<script>$('#reloadButton').click();closeModal();</script>"
-                )
+                return ScriptResponse(reload=True, close=True)
 
+            component_fields = {}
+            if component_type == "chart":
+                component_fields = {
+                    "chart_type": report.chart_type,
+                    "grouping_field": report.chart_field,
+                    "secondary_grouping": report.chart_field_stacked,
+                }
             DashboardComponent.objects.create(
                 dashboard=selected_dashboard,
                 name=report.name,
-                component_type="chart",
-                chart_type=report.chart_type,
+                component_type=component_type,
                 reports=report,
                 module=report.module,
-                grouping_field=report.chart_field,
-                secondary_grouping=report.chart_field_stacked,
                 component_owner=self.request.user,
-                company=self.request.user.company,
+                company=get_active_company(self.request),
+                **component_fields,
             )
 
             messages.success(self.request, _("Report added to dashboard successfully."))
-            return HttpResponse(
-                "<script>$('#reloadButton').click();closeModal();</script>"
-            )
+            return ScriptResponse(reload=True, close=True)
 
         except Report.DoesNotExist:
             messages.error(self.request, _("Report not found."))
-            return HttpResponse(
-                "<script>$('#reloadButton').click();closeModal();</script>"
-            )
+            return ScriptResponse(reload=True, close=True)
 
 
 class _ChartViewDashboardPickForm(forms.Form):
@@ -660,14 +570,25 @@ class _ChartViewDashboardPickForm(forms.Form):
             attrs={
                 # Match single_form_view.html text inputs (form_class_mixin)
                 "class": WIDGET_INPUT_CSS_CLASS_NO_PR,
-                "placeholder": _("Enter component name"),
+                "placeholder": _("Enter Component Name"),
+            }
+        ),
+    )
+    description = forms.CharField(
+        max_length=255,
+        label=_("Description"),
+        required=False,
+        widget=forms.TextInput(
+            attrs={
+                "class": WIDGET_INPUT_CSS_CLASS_NO_PR,
+                "placeholder": _("Enter a short description"),
             }
         ),
     )
     dashboard = forms.ModelChoiceField(
         queryset=Dashboard.objects.filter(is_active=True),
         label=_("Dashboard"),
-        widget=forms.Select(attrs={"class": "js-example-basic-single"}),
+        widget=HorillaSelect(attrs={"class": "js-example-basic-single"}),
     )
 
     def __init__(self, *args, user=None, **kwargs):
@@ -708,19 +629,23 @@ class ChartViewToDashboardForm(LoginRequiredMixin, FormView):
     view_id = "chart-view-to-dashboard"
 
     def dispatch(self, request, *args, **kwargs):
+        """Require a dashboard change permission or superuser before dispatch."""
         if not getattr(request.user, "is_superuser", False) and not (
-            request.user.has_perm("dashboard.change_dashboard")
-            or request.user.has_perm("dashboard.add_dashboard")
+            request.user.has_any_perms(
+                ["dashboard.change_dashboard", "dashboard.change_own_dashboard"]
+            )
         ):
             return render(request, "403.html", {"modal": True})
         return super().dispatch(request, *args, **kwargs)
 
     def get_form_kwargs(self):
+        """Pass the current user into the dashboard pick form."""
         kwargs = super().get_form_kwargs()
         kwargs["user"] = self.request.user
         return kwargs
 
     def get_context_data(self, **kwargs):
+        """Build single-form modal context for adding a chart view to a dashboard."""
         context = super().get_context_data(**kwargs)
         form_url = reverse("dashboard:chart_view_to_dashboard")
         query_string = ""
@@ -733,11 +658,11 @@ class ChartViewToDashboardForm(LoginRequiredMixin, FormView):
                 "header": True,
                 "modal_height": False,
                 "modal_height_class": None,
-                "full_width_fields": ["name", "dashboard"],
+                "full_width_fields": ["name", "description", "dashboard"],
                 "condition_fields": [],
                 "field_permissions": {},
                 "duplicate_mode": False,
-                "multi_step_url": None,
+                "form_mode": [],
                 "save_and_new": False,
                 "form_url": f"{form_url}{query_string}",
                 "hx_attrs": {
@@ -766,23 +691,21 @@ class ChartViewToDashboardForm(LoginRequiredMixin, FormView):
                 self.request,
                 _("Missing module or grouping field; reload the chart and try again."),
             )
-            return HttpResponse(
-                "<script>$('#reloadButton').click();closeModal();</script>"
-            )
+            return ScriptResponse(reload=True, close=True)
 
         try:
             content_type = HorillaContentType.objects.get(pk=module_id)
         except HorillaContentType.DoesNotExist:
             messages.error(self.request, _("Invalid module."))
-            return HttpResponse(
-                "<script>$('#reloadButton').click();closeModal();</script>"
-            )
+            return ScriptResponse(reload=True, close=True)
 
         valid_chart_types = [c[0] for c in DashboardComponent.CHART_TYPES]
         if chart_type not in valid_chart_types:
             chart_type = "column"
 
         selected_dashboard = form.cleaned_data["dashboard"]
+        if not user_can_change_dashboard(self.request.user, selected_dashboard):
+            return render(self.request, "403.html")
         name = (form.cleaned_data.get("name") or "").strip()
         if not name:
             messages.error(self.request, _("Please enter a component name."))
@@ -791,6 +714,7 @@ class ChartViewToDashboardForm(LoginRequiredMixin, FormView):
         DashboardComponent.objects.create(
             dashboard=selected_dashboard,
             name=name[:255],
+            description=(form.cleaned_data.get("description") or "").strip() or None,
             component_type="chart",
             chart_type=chart_type,
             reports=None,
@@ -798,15 +722,18 @@ class ChartViewToDashboardForm(LoginRequiredMixin, FormView):
             grouping_field=grouping_field,
             secondary_grouping=secondary_grouping or None,
             component_owner=self.request.user,
-            company=getattr(self.request.user, "company", None),
+            company=get_active_company(self.request),
         )
 
         messages.success(self.request, _("Chart added to dashboard successfully."))
-        return HttpResponse("<script>$('#reloadButton').click();closeModal();</script>")
+        return ScriptResponse(reload=True, close=True)
 
 
 @method_decorator(
-    permission_required_or_denied("dashboard.change_dashboard"), name="dispatch"
+    permission_required_or_denied(
+        ["dashboard.change_dashboard", "dashboard.change_own_dashboard"]
+    ),
+    name="dispatch",
 )
 class ReorderComponentsView(LoginRequiredMixin, View):
     """
@@ -862,7 +789,7 @@ class ReorderComponentsView(LoginRequiredMixin, View):
 
             # Save per-user layout order in the same model as default home
             with transaction.atomic():
-                layout_order, created = DefaultHomeLayoutOrder.objects.get_or_create(
+                layout_order, _created = DefaultHomeLayoutOrder.objects.get_or_create(
                     user=request.user,
                     dashboard=dashboard,
                     defaults={"order": {"kpi": [], "components": []}},

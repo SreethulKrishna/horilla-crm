@@ -8,20 +8,18 @@ form view for updating the user's password securely.
 # Third-party imports
 from auditlog.models import LogEntry
 
-# Django imports
 # Third-party imports (Django)
 from django.contrib import messages
 from django.contrib.auth import update_session_auth_hash
-from django.contrib.auth.mixins import LoginRequiredMixin
-from django.views.generic import FormView, TemplateView
 
-# First-party imports (Horilla)
 # First party imports (Horilla)
+from horilla.auth.mixins import LoginRequiredMixin
 from horilla.auth.models import User
-from horilla.http import HttpResponse
 from horilla.shortcuts import render
 from horilla.utils.decorators import htmx_required, method_decorator
 from horilla.utils.translation import gettext_lazy as _
+from horilla.views.generic import FormView, TemplateView
+from horilla.web import ScriptResponse
 
 # Local imports
 from ..forms import ChangePasswordForm
@@ -91,7 +89,7 @@ class ChangePasswordFormView(LoginRequiredMixin, FormView):
         messages.success(
             self.request, _("Your password has been changed successfully.")
         )
-        return HttpResponse("<script>closeModal();$('#reloadButton').click();</script>")
+        return ScriptResponse(close=True, reload=True)
 
     def form_invalid(self, form):
         """Re-render the change password form with validation errors."""

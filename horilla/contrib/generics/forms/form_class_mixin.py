@@ -7,10 +7,16 @@ widget/initial configuration used by both HorillaModelForm and HorillaMultiStepF
 
 # Third-party imports (Django)
 from django import forms
+from django.forms.utils import pretty_name
+from django_countries.widgets import LazySelect
+
+from horilla.contrib.generics.forms.widgets import HorillaSelect
+from horilla.core.exceptions import ImproperlyConfigured, ValidationError
 
 # First party imports (Horilla)
 from horilla.db import models
 from horilla.urls import reverse_lazy
+from horilla.utils.text import select_placeholder
 from horilla.utils.translation import gettext_lazy as _
 
 # Local imports
@@ -35,6 +41,59 @@ WIDGET_TIME_CSS_CLASS = (
 SELECT_READONLY_CLASS_SUFFIX = " bg-gray-100 cursor-not-allowed opacity-60"
 
 
+def apply_horilla_form_meta_exclude(meta) -> None:
+    """
+    Merge ``HORILLA_FORM_EXCLUDE`` into ``Meta.exclude``, honoring ``keep_on_form``.
+
+    Used by ``HorillaFormMixin.__init_subclass__`` and composed form extensions
+    (``new_class`` runs ``__init_subclass__`` before extension ``Meta`` is attached).
+    """
+    if meta is None:
+        return
+    keep_on_form = set(getattr(meta, "keep_on_form", ()) or ())
+    child_exclude = list(getattr(meta, "exclude", None) or [])
+    # Parent forms may already have core fields in exclude; re-apply from scratch.
+    child_exclude = [f for f in child_exclude if f not in HORILLA_FORM_EXCLUDE]
+    base_exclude = [f for f in HORILLA_FORM_EXCLUDE if f not in keep_on_form]
+    merged = child_exclude + [f for f in base_exclude if f not in child_exclude]
+    meta.exclude = merged
+
+
+def guard_model_choice_overflow(form):
+    """
+    Make the model choice fields of a bound form report an id too large for the
+    database integer type as a normal "Select a valid choice" error, not a 500.
+
+    Call it before validation (``full_clean``) so it also covers fields a form
+    builds or replaces during its own ``__init__``.
+    """
+    if not form.is_bound:
+        return
+    for field in form.fields.values():
+        if getattr(field, "_overflow_guarded", False):
+            continue
+        if isinstance(field, forms.ModelMultipleChoiceField):
+            method_name = "_check_values"
+        elif isinstance(field, forms.ModelChoiceField):
+            method_name = "to_python"
+        else:
+            continue
+        original = getattr(field, method_name)
+
+        def guarded(value, *args, _field=field, _original=original, **kwargs):
+            try:
+                return _original(value, *args, **kwargs)
+            except OverflowError:
+                raise ValidationError(
+                    _field.error_messages["invalid_choice"],
+                    code="invalid_choice",
+                    params={"value": value},
+                )
+
+        setattr(field, method_name, guarded)
+        field._overflow_guarded = True
+
+
 class HorillaFormMixin:
     """
     Mixin with shared logic for HorillaModelForm and HorillaMultiStepForm:
@@ -46,21 +105,99 @@ class HorillaFormMixin:
     * ``keep_on_form`` — fields to remove from the base exclude list (shown on form).
     * ``exclude`` — extra fields added to the merged list; core fields still excluded
       unless listed in ``keep_on_form``.
+
+    Boolean fields render as a two-segment control. Set the segment labels per
+    field on the form class as ``{field_name: (true_label, false_label)}``;
+    fields not listed use Yes / No. An entry for a field that is not on the form, is not a
+    boolean, or is not a (true_label, false_label) pair raises ImproperlyConfigured::
+
+        boolean_labels = {"is_final": (_("Closed"), _("Open"))}
     """
+
+    boolean_labels = {}
+
+    def full_clean(self):
+        """Guard the model choice fields against out of range ids before validating."""
+        guard_model_choice_overflow(self)
+        super().full_clean()
+
+    def __getitem__(self, name):
+        """
+        On first render of a field, make sure a single select uses ``HorillaSelect`` (one
+        blank hidden from the list, "x" to clear when optional) and has a
+        "Select <label>" placeholder. Code that declares ``HorillaSelect`` itself is left as
+        is; this only replaces a plain ``forms.Select`` that Django generated (for example
+        for a model field). Done here, not in ``__init__``, so it also covers widgets that a
+        form replaces during its own ``__init__``.
+        """
+        done = self.__dict__.setdefault("_select_blank_done", set())
+        if name not in done:
+            done.add(name)
+            field = self.fields.get(name)
+            widget = getattr(field, "widget", None)
+            if type(widget) in (forms.Select, LazySelect):
+                widget = HorillaSelect(attrs=widget.attrs, choices=widget.choices)
+                widget.is_required = field.required
+                field.widget = widget
+            if (
+                isinstance(widget, HorillaSelect)
+                and "data-placeholder" not in widget.attrs
+            ):
+                widget.attrs["data-placeholder"] = select_placeholder(
+                    field.label or pretty_name(name)
+                )
+        return super().__getitem__(name)
+
+    @classmethod
+    def _boolean_label_errors(cls):
+        """Return a list of problems in the ``boolean_labels`` this class declares.
+
+        Only entries written on the class itself are checked. Entries inherited
+        from a parent form may name fields the subclass does not show, which is
+        fine and is skipped when the labels are applied.
+        """
+        errors = []
+        base_fields = getattr(cls, "base_fields", None)
+        if base_fields is None:
+            return errors
+        for name, labels in (cls.__dict__.get("boolean_labels") or {}).items():
+            base_field = base_fields.get(name)
+            if base_field is None:
+                errors.append(
+                    f"{cls.__name__}.boolean_labels: '{name}' is not a field of this form."
+                )
+            elif not isinstance(base_field.widget, forms.CheckboxInput):
+                errors.append(
+                    f"{cls.__name__}.boolean_labels: '{name}' is not a boolean field."
+                )
+            elif not isinstance(labels, (list, tuple)) or len(labels) != 2:
+                errors.append(
+                    f"{cls.__name__}.boolean_labels: '{name}' needs exactly two "
+                    "labels (true_label, false_label)."
+                )
+        return errors
+
+    def _apply_boolean_labels(self):
+        """Validate ``boolean_labels`` and copy it onto each boolean widget.
+
+        Mistakes are also reported at startup by the system check in
+        ``horilla.contrib.generics.checks``; this guards forms built at runtime.
+        """
+        errors = self._boolean_label_errors()
+        if errors:
+            raise ImproperlyConfigured(" ".join(errors))
+        for name, labels in (self.boolean_labels or {}).items():
+            field = self.fields.get(name)
+            if field is not None and isinstance(field.widget, forms.CheckboxInput):
+                field.widget.attrs["data_true_label"] = labels[0]
+                field.widget.attrs["data_false_label"] = labels[1]
 
     def __init_subclass__(cls, **kwargs):
         super().__init_subclass__(**kwargs)
         meta = cls.__dict__.get("Meta")
         if meta is None:
             return
-
-        keep_on_form = set(getattr(meta, "keep_on_form", ()) or ())
-        base_exclude = [f for f in HORILLA_FORM_EXCLUDE if f not in keep_on_form]
-
-        child_exclude = list(getattr(meta, "exclude", None) or [])
-        # Union: child's own extra fields + base core fields not already present
-        merged = child_exclude + [f for f in base_exclude if f not in child_exclude]
-        meta.exclude = merged
+        apply_horilla_form_meta_exclude(meta)
 
     def _remove_fields_by_permission(
         self,
@@ -164,13 +301,105 @@ class HorillaFormMixin:
                 cleaned_data[field_name] = original_value
                 self.add_error(
                     field_name,
-                    forms.ValidationError(
+                    ValidationError(
                         _("This field is read-only and cannot be modified."),
                         code="readonly_field",
                     ),
                 )
             else:
                 cleaned_data[field_name] = original_value
+
+    # Default phone field names — automatically get PhoneField widget.
+    # Subclasses can extend with extra names:
+    #   phone_fields = ["work_phone", "home_phone"]
+    # Or disable entirely:
+    #   phone_fields = []
+    _DEFAULT_PHONE_FIELD_NAMES = {
+        "phone",
+        "mobile",
+        "contact_number",
+        "phone_number",
+        "mobile_number",
+        "secondary_phone",
+        "assistant_phone",
+        "secondary_contact_number",
+        "assistant_contact_number",
+        "fax",
+        "whatsapp",
+        "telephone",
+        "cell",
+        "cell_number",
+        "alt_phone",
+        "alternate_phone",
+    }
+
+    def _apply_default_time_zone(self):
+        """Default a blank ``time_zone`` field to the requesting user's/company's
+        configured time zone instead of the model's hardcoded "UTC" default.
+
+        Only applies when creating a new record (no instance pk) and no explicit
+        initial/submitted value is already present for the field.
+        """
+        field = self.fields.get("time_zone")
+        if not field or (self.instance and self.instance.pk):
+            return
+        if self.initial.get("time_zone") or (self.data and self.data.get("time_zone")):
+            return
+
+        request = getattr(self, "request", None)
+        user = getattr(request, "user", None) if request else None
+        if not user or not getattr(user, "is_authenticated", False):
+            return
+
+        time_zone = getattr(user, "time_zone", None) or getattr(
+            getattr(user, "company", None), "time_zone", None
+        )
+        if time_zone:
+            self.initial["time_zone"] = time_zone
+
+    def _apply_phone_fields(self):
+        """Replace CharFields whose names are in the phone field set with PhoneField.
+
+        Subclass override examples::
+
+            # Add extra field names on top of defaults
+            phone_fields = ["work_phone", "home_phone"]
+
+            # Opt out entirely
+            phone_fields = []
+        """
+        from horilla.contrib.generics.forms.generics import PhoneField
+
+        phone_fields_attr = self.__class__.__dict__.get("phone_fields", None)
+        if phone_fields_attr is None:
+            # Not declared on this class — check MRO for any parent override
+            phone_fields_attr = getattr(self.__class__, "phone_fields", None)
+
+        if phone_fields_attr is None:
+            active_names = self._DEFAULT_PHONE_FIELD_NAMES
+        elif len(phone_fields_attr) == 0:
+            return  # opted out
+        else:
+            active_names = self._DEFAULT_PHONE_FIELD_NAMES | set(phone_fields_attr)
+
+        for field_name, field in list(self.fields.items()):
+            if field_name not in active_names:
+                continue
+            if isinstance(field, PhoneField):
+                continue
+            if not isinstance(field, forms.CharField):
+                continue
+            current_value = (
+                getattr(self.instance, field_name, None)
+                if hasattr(self, "instance")
+                and self.instance
+                and getattr(self.instance, "pk", None)
+                else None
+            )
+            phone_field = PhoneField(label=field.label, required=field.required)
+            if current_value:
+                phone_field.initial = current_value
+            self.fields[field_name] = phone_field
 
     # --- Shared widget / initial helpers (each form gets initials its own way, same attrs) ---
 
@@ -215,13 +444,16 @@ class HorillaFormMixin:
                 "generics:model_select2",
                 kwargs={"app_label": app_label, "model_name": model_name},
             ),
-            "data-placeholder": _("Select %(field)s")
-            % {"field": model_field.verbose_name.title()},
+            "data-placeholder": select_placeholder(model_field.verbose_name),
             "multiple": "multiple",
             "data-initial": data_initial,
             "data-field-name": field_name,
             "id": f"id_{field_name}",
-            "data-form-class": f"{self.__module__}.{self.__class__.__name__}",
+            "data-form-class": getattr(
+                self.__class__,
+                "__horilla_form_path__",
+                f"{self.__module__}.{self.__class__.__name__}",
+            ),
             **(existing_attrs or {}),
         }
         if object_id is not None:
@@ -250,12 +482,15 @@ class HorillaFormMixin:
                 "generics:model_select2",
                 kwargs={"app_label": app_label, "model_name": model_name},
             ),
-            "data-placeholder": _("Select %(field)s")
-            % {"field": model_field.verbose_name.title()},
+            "data-placeholder": select_placeholder(model_field.verbose_name),
             "data-initial": str(initial_value) if initial_value is not None else "",
             "data-field-name": field_name,
             "id": f"id_{field_name}",
-            "data-form-class": f"{self.__module__}.{self.__class__.__name__}",
+            "data-form-class": getattr(
+                self.__class__,
+                "__horilla_form_path__",
+                f"{self.__module__}.{self.__class__.__name__}",
+            ),
             **(existing_attrs or {}),
         }
         if object_id is not None:

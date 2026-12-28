@@ -1,5 +1,3 @@
-{% load static i18n horilla_tags %}
-
 <button
     id="reloadBusinessHourCardButton"
     hidden
@@ -19,104 +17,104 @@
     reload
 </button>
 
-<div class="ps-3">
-        <div class="flex flex-wrap gap-y-2 justify-between mb-2">
-            <ul
-                id="working-hours-followup-tabs"
-                class="flex gap-2 text-sm font-normal text-gray-500 dark:text-gray-400"
-                role="tablist"
-                aria-label="{% trans 'Business and shift hours' %}"
-            >
-                <li>
-                    <button
-                        type="button"
-                        role="tab"
-                        id="tab-trigger-business-hours"
-                        data-tab="business"
-                        aria-controls="panel-business-hours"
-                        aria-selected="true"
-                        class="fu-tab-btn inline-flex items-center px-3 py-1 text-white bg-primary-600 rounded-sm text-xs"
-                        onclick="window.switchWorkingHoursPanel && window.switchWorkingHoursPanel('business')"
-                    >
-                        {% trans "Business hours" %}
-                    </button>
-                </li>
-                <li>
-                    <button
-                        type="button"
-                        role="tab"
-                        id="tab-trigger-shift-hours"
-                        data-tab="shift"
-                        aria-controls="panel-shift-hours"
-                        aria-selected="false"
-                        class="fu-tab-btn inline-flex items-center px-3 py-1 rounded-sm bg-primary-200 text-primary-600 text-xs"
-                        onclick="window.switchWorkingHoursPanel && window.switchWorkingHoursPanel('shift')"
-                    >
-                        {% trans "Shift hours" %}
-                    </button>
-                </li>
-            </ul>
-        </div>
-
-        <div
-            id="panel-business-hours"
-            role="tabpanel"
-            aria-labelledby="tab-trigger-business-hours"
+{% has_perm "core.view_businesshour" as can_view_bh %}
+{% has_perm "core.view_shifthour" as can_view_sh %}
+<div class="h-full min-h-0 w-full flex flex-col">
+    <div class="flex flex-wrap gap-y-2 justify-between mb-2 flex-shrink-0">
+        <ul
+            id="working-hours-followup-tabs"
+            class="flex gap-2 text-sm font-normal text-gray-500 dark:text-gray-400"
+            role="tablist"
+            aria-label="{% trans 'Business and shift hours' %}"
         >
-            <div class="flex flex-wrap justify-between items-center h-14">
-                <h3 class="text-md font-semibold">{% trans "Business hours" %}</h3>
-                {% has_perm "core.add_businesshour" as can_add_business_hour %}
-                {% if can_add_business_hour and not company_business_hour %}
-                    <button
-                        type="button"
-                        class="text-sm px-4 py-2 bg-primary-600 rounded-md hover:bg-primary-800 transition duration-300 text-[white]"
-                        hx-get="{% url 'core:business_hour_create_form' %}"
-                        hx-target="#modalBox"
-                        hx-swap="innerHTML"
-                        onclick="openModal()"
-                    >
-                        {% trans "Add Business Hour" %}
-                    </button>
-                {% endif %}
-            </div>
+            {% if can_view_bh %}
+            <li>
+                <button
+                    type="button"
+                    role="tab"
+                    id="tab-trigger-business-hours"
+                    data-tab="business"
+                    aria-controls="panel-business-hours"
+                    aria-selected="true"
+                    class="fu-tab-btn inline-flex items-center px-3 py-1 text-white bg-primary-600 rounded-sm text-xs"
+                    onclick="window.switchWorkingHoursPanel && window.switchWorkingHoursPanel('business')"
+                >
+                    {% trans "Business Hours" %}
+                </button>
+            </li>
+            {% endif %}
+            {% if can_view_sh %}
+            <li>
+                <button
+                    type="button"
+                    role="tab"
+                    id="tab-trigger-shift-hours"
+                    data-tab="shift"
+                    aria-controls="panel-shift-hours"
+                    aria-selected="{% if can_view_bh %}false{% else %}true{% endif %}"
+                    class="fu-tab-btn inline-flex items-center px-3 py-1 rounded-sm text-xs {% if can_view_bh %}bg-primary-200 text-primary-600{% else %}text-white bg-primary-600{% endif %}"
+                    onclick="window.switchWorkingHoursPanel && window.switchWorkingHoursPanel('shift')"
+                >
+                    {% trans "Shift Hours" %}
+                </button>
+            </li>
+            {% endif %}
+        </ul>
+    </div>
+
+    {% if can_view_bh %}
+    <div
+        id="panel-business-hours"
+        role="tabpanel"
+        aria-labelledby="tab-trigger-business-hours"
+        class="flex-1 min-h-0"
+    >
+        <div class="h-full min-h-0 w-full flex flex-col">
             <div
                 id="business-hour-card-container"
+                class="flex-1 min-h-0 overflow-y-auto"
                 hx-get="{% url 'core:business_hour_card_view' %}?{{ request.GET.urlencode }}"
                 hx-trigger="load"
                 hx-swap="innerHTML"
-            ></div>
-
+            >
+            </div>
         </div>
+    </div>
 
-        <div
-            id="panel-shift-hours"
-            role="tabpanel"
-            aria-labelledby="tab-trigger-shift-hours"
-            class="hidden"
-        >
-            <div class="flex flex-wrap justify-between items-center h-14">
-                <h3 class="text-md font-semibold">{% trans "Shift hours" %}</h3>
-                {% has_perm "core.add_businesshour" as can_add_shift %}
+    {% endif %}
+
+    {% if can_view_sh %}
+    <div
+        id="panel-shift-hours"
+        role="tabpanel"
+        aria-labelledby="tab-trigger-shift-hours"
+        class="{% if can_view_bh %}hidden {% endif %}flex-1 min-h-0"
+    >
+        <div class="h-full min-h-0 w-full flex flex-col">
+            <div class="flex flex-wrap justify-between items-center h-14 flex-shrink-0">
+                <div>
+                    <h3 class="text-md font-semibold">{% trans "Shift Hours" %}</h3>
+                    <p class="text-xs text-gray-500">
+                        {% trans "Set up shift-based working hours for employees with non-standard schedules." %}
+                    </p>
+                </div>
+                {% has_perm "core.add_shifthour" as can_add_shift %}
                 {% if can_add_shift %}
-                    <button
-                        type="button"
-                        class="text-sm px-4 py-2 bg-primary-600 rounded-md hover:bg-primary-800 transition duration-300 text-[white]"
-                        hx-get="{% url 'core:shift_hour_create_form' %}"
-                        hx-target="#modalBox"
-                        hx-swap="innerHTML"
-                        onclick="openModal()"
-                    >
-                        {% trans "Add Shift Hour" %}
-                    </button>
+                    {% url 'core:shift_hour_create_form' as btn_hx_get_url %}
+                    {% btn _("Add") type="button" hx_get=btn_hx_get_url hx_target="#modalBox" hx_swap="innerHTML" onclick="openModal()" %}
                 {% endif %}
             </div>
             <div
                 id="shift-hour-list-container"
+                class="flex-1 min-h-0 flex flex-col"
                 hx-get="{% url 'core:shift_hour_list_view' %}?{{ request.GET.urlencode }}"
                 hx-trigger="load"
                 hx-swap="innerHTML"
-            ></div>
+            >
+            </div>
         </div>
+    </div>
+    {% endif %}
 </div>
 
 <script>

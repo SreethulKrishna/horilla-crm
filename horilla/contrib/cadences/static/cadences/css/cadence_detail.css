@@ -43,14 +43,13 @@
     cursor: pointer;
 }
 
-.cadence-followup-card .cadence-add-branch:hover {
-    opacity: 0.85;
+[dir="rtl"] .cadence-followup-card .cadence-add-branch {
+    right: auto;
+    left: -4px;
 }
 
-.cadence-followup-card .cadence-add-branch img {
-    display: block;
-    width: 30px;
-    height: 30px;
+.cadence-followup-card .cadence-add-branch:hover {
+    opacity: 0.85;
 }
 
 .cadence-add-sibling {
@@ -61,40 +60,14 @@
     cursor: pointer;
 }
 
-.cadence-add-sibling img {
-    display: block;
-    width: 32px;
-    height: 32px;
+.cadence-add-sibling:hover,
+.cadence-add-sibling:focus-visible {
+    opacity: 0.85;
 }
 
 .cadence-path-unit {
     display: flex;
     flex-direction: column;
-}
-
-.cadence-child-down-indicator {
-    position: absolute;
-    left: 50%;
-    bottom: 0;
-    transform: translate(-50%, 50%);
-    z-index: 3;
-    pointer-events: none;
-}
-
-.cadence-child-down-indicator img {
-    width: 30px;
-    height: 30px;
-    display: block;
-}
-
-.cadence-child-down-indicator .cadence-child-arrow-wrap {
-    width: 27px;
-    height: 26px;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    transform: rotate(90deg);
-    z-index: 2;
 }
 
 .cadence-card-bottom-add {
@@ -129,6 +102,10 @@
     height: 26px;
     transform: translate(-50%, -50%);
     opacity: 0.95;
+}
+
+[dir="rtl"] .cadence-flow-arrow {
+    transform: translate(-50%, -50%) scaleX(-1);
 }
 
 .cadence-column-cards {
@@ -168,4 +145,8 @@ body.dark .kanban-block {
 
 body.dark .kanban-block > .sticky {
     background-color: #000 !important;
+}
+
+.cadence-column-bottom-add {
+    padding: 4px 0 8px;
 }

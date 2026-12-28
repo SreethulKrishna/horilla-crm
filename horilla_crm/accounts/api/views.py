@@ -5,19 +5,23 @@ This module mirrors core API patterns including search, filtering,
 bulk update, bulk delete, permissions, and documentation.
 """
 
-# Third-party imports (Swagger / drf-yasg)
+# Third-party imports (other)
 from drf_yasg import openapi
 from drf_yasg.utils import swagger_auto_schema
-
-# Third-party imports (Django REST Framework)
 from rest_framework import permissions, status, viewsets
 from rest_framework.decorators import action
 from rest_framework.response import Response
 
-# First-party / Horilla imports
-from horilla.contrib.core.api.docs import BULK_DELETE_DOCS, BULK_UPDATE_DOCS
-from horilla.contrib.core.api.mixins import BulkOperationsMixin, SearchFilterMixin
-from horilla.contrib.core.api.permissions import IsCompanyMember
+# First party imports (Horilla)
+from horilla.api.docs import BULK_DELETE_DOCS, BULK_UPDATE_DOCS
+from horilla.api.mixins import (
+    BulkOperationsMixin,
+    SearchFilterMixin,
+    scope_queryset_to_permission,
+)
+from horilla.api.permissions import HorillaModelPermissions, IsCompanyMember
+
+# Local imports
 from horilla_crm.accounts.api.docs import (
     ACCOUNT_CHILD_ACCOUNTS_DOCS,
     ACCOUNT_CREATE_DOCS,
@@ -79,14 +83,23 @@ class AccountViewSet(SearchFilterMixin, BulkOperationsMixin, viewsets.ModelViewS
 
     queryset = Account.objects.all()
     serializer_class = AccountSerializer
-    permission_classes = [permissions.IsAuthenticated, IsCompanyMember]
+    permission_classes = [
+        permissions.IsAuthenticated,
+        IsCompanyMember,
+        HorillaModelPermissions,
+    ]
+    # Scope list-type actions to view/view_own permission (see
+    # SearchFilterMixin.get_queryset); partner_accounts also returns a bare
+    # list of Accounts, so it needs the same scoping as list.
+    scope_list_to_view_permission = True
+    list_actions = ("list", "partner_accounts")
 
     # Search across common account fields
     search_fields = [
         "name",
         "account_number",
         "website",
-        "phone",
+        "contact_number",
         "billing_city",
         "billing_state",
         "shipping_city",
@@ -161,7 +174,13 @@ class AccountViewSet(SearchFilterMixin, BulkOperationsMixin, viewsets.ModelViewS
     def child_accounts(self, request, pk=None):
         """Get child accounts for a specific account"""
         account = self.get_object()
-        queryset = self.filter_queryset(account.child_accounts.all())
+        # get_object() only checks access to the parent; without this,
+        # any child account the parent links to is returned regardless of
+        # whether the caller individually holds view/view_own on it.
+        queryset = scope_queryset_to_permission(
+            account.child_accounts.all(), request.user, "view"
+        )
+        queryset = self.filter_queryset(queryset)
         page = self.paginate_queryset(queryset)
         if page is not None:
             serializer = self.get_serializer(page, many=True)
@@ -177,7 +196,16 @@ class PartnerAccountRelationshipViewSet(
 
     queryset = PartnerAccountRelationship.objects.all()
     serializer_class = PartnerAccountRelationshipSerializer
-    permission_classes = [permissions.IsAuthenticated, IsCompanyMember]
+    permission_classes = [
+        permissions.IsAuthenticated,
+        IsCompanyMember,
+        HorillaModelPermissions,
+    ]
+
+    # by_account/by_partner return bare collections via get_queryset(), so
+    # gate them like "list" and scope rows to view/view_own permission.
+    scope_list_to_view_permission = True
+    list_actions = ("list", "by_account", "by_partner")
 
     search_fields = [
         "account__name",

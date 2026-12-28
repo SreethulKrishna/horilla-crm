@@ -5,7 +5,7 @@ This module defines models related to forecasts, including forecast types,
 conditions, main forecasts, targets, individual user targets, and historical tracking.
 """
 
-# Third party imports (Django)
+# Third-party imports (Django)
 from django.conf import settings
 
 from horilla.contrib.core.models import (
@@ -15,13 +15,16 @@ from horilla.contrib.core.models import (
     Quarter,
     Role,
 )
+from horilla.contrib.reports.models import HistoricalSnapshot, HistoricalTrendModel
 
-# First party / Horilla imports
+# First party imports (Horilla)
 from horilla.db import models
 from horilla.registry.permission_registry import permission_exempt_model
 from horilla.urls import reverse_lazy
 from horilla.utils.choices import OPERATOR_CHOICES
 from horilla.utils.translation import gettext_lazy as _
+
+# Local imports
 from horilla_crm.opportunities.models import Opportunity
 
 
@@ -364,9 +367,16 @@ class Forecast(HorillaCoreModel):
                 return (self.closed_amount / self.target_amount) * 100
         return 0
 
-    @property
-    def closed_deals_count(self):
-        """Get count of closed deals for this forecast period"""
+    def get_closed_deals_count(self):
+        """
+        Get count of closed deals for this forecast period.
+
+        Issues one query per call. When iterating a queryset of Forecast
+        objects (e.g. list/API views), annotate the queryset instead with
+        `Forecast.with_closed_deals_count()` to avoid N+1 queries; the
+        annotation populates the same `closed_deals_count` attribute name
+        on each instance in a single query.
+        """
         if not self.period:
             return 0
 
@@ -375,6 +385,28 @@ class Forecast(HorillaCoreModel):
             close_date__range=[self.period.start_date, self.period.end_date],
             stage__stage_type="won",
         ).count()
+
+    @classmethod
+    def with_closed_deals_count(cls, queryset=None):
+        """
+        Annotate a Forecast queryset with `closed_deals_count` in a single query,
+        instead of firing one query per instance via get_closed_deals_count().
+        """
+        if queryset is None:
+            queryset = cls.objects.all()
+        return queryset.annotate(
+            closed_deals_count=models.Count(
+                "owner__opportunity",
+                filter=models.Q(
+                    owner__opportunity__close_date__range=[
+                        models.F("period__start_date"),
+                        models.F("period__end_date"),
+                    ],
+                    owner__opportunity__stage__stage_type="won",
+                ),
+                distinct=True,
+            )
+        )
 
     # Enhanced display properties that work with all forecast types
     @property
@@ -428,6 +460,10 @@ class ForecastTarget(HorillaCoreModel):
     Simplified forecast target model with ForecastType foreign key.
     Supports period-based targets only.
     """
+
+    # A target belongs to the user it is assigned to (and their superiors), which
+    # is what the "own" permissions (view_own_forecasttarget, ...) are based on.
+    OWNER_FIELDS = ["assigned_to"]
 
     # User Assignment
     assigned_to = models.ForeignKey(
@@ -530,6 +566,38 @@ class ForecastTarget(HorillaCoreModel):
         """Check if this is a quantity-based target"""
         return self.forcasts_type.is_quantity_based
 
+    def role_target_col(self):
+        """List column: the role total this target was split from, and any drift."""
+        from django.template.loader import render_to_string
+
+        from horilla_crm.forecast import role_targets
+
+        return render_to_string(
+            "forecast_target/role_target_col.html",
+            {"status": role_targets.status_of(self)},
+        )
+
+    def get_delete_notice(self):
+        """
+        A note for the delete confirmation when this target is part of a role total:
+        what the role's targets will add up to once it is gone. Empty for any other
+        target. The generic delete modals show it when it is not empty.
+        """
+        from horilla_crm.forecast import role_targets
+
+        status = role_targets.status_of(self)
+        if not status:
+            return ""
+        after = status["current"] - (self.target_amount or 0)
+        return _(
+            "This target is part of the %(role)s role target of %(total)s. "
+            "After deleting it, the role's targets will add up to %(after)s."
+        ) % {
+            "role": status["role_name"],
+            "total": role_targets.money(status["total"]),
+            "after": role_targets.money(after),
+        }
+
     def get_edit_url(self):
         """
         This method to get edit url
@@ -593,8 +661,6 @@ class ForecastTargetUser(HorillaCoreModel):
         help_text=_("Current achieved quantity for this user"),
     )
 
-    is_active = models.BooleanField(default=True, verbose_name=_("Is Active"))
-
     class Meta:
         """Meta options for ForecastTargetUser model."""
 
@@ -604,3 +670,27 @@ class ForecastTargetUser(HorillaCoreModel):
 
     def __str__(self):
         return f"{self.user.get_full_name()} - {self.forecast_target.name}"
+
+
+@permission_exempt_model
+class ForecastHistory(HistoricalTrendModel, HistoricalSnapshot):
+    """Report type that shows how forecast values moved over time."""
+
+    tracked_model = "forecast.Forecast"
+    tracked_fields = [
+        "target_amount",
+        "pipeline_amount",
+        "best_case_amount",
+        "commit_amount",
+        "closed_amount",
+        "owner",
+        "status",
+        "period",
+    ]
+
+    class Meta:
+        """Meta options for ForecastHistory."""
+
+        proxy = True
+        verbose_name = _("Forecast (Historical)")
+        verbose_name_plural = _("Forecasts (Historical)")

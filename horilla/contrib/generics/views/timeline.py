@@ -8,15 +8,14 @@ import ast
 import logging
 from datetime import date, datetime, timedelta
 
-# Third-party imports (Django)
-from django.utils import timezone as django_tz
-
-from horilla.db.models import CharField, DateField, DateTimeField, ForeignKey
-
 # First party imports (Horilla)
-from horilla.http import QueryDict
+from horilla.contrib.core.services.relative_dates import get_fiscal_start
+from horilla.contrib.core.utils import get_currency_display_value
+from horilla.db.models import CharField, DateField, DateTimeField, ForeignKey
 from horilla.shortcuts import redirect
+from horilla.utils import timezone as django_tz
 from horilla.utils.translation import gettext_lazy as _
+from horilla.web import QueryDict
 
 # Local imports
 from .list import HorillaListView
@@ -31,6 +30,7 @@ class HorillaTimelineView(HorillaListView):
     """
 
     template_name = "timeline_view.html"
+    supports_quick_filters = False
 
     def _normalize_redirect_param_value(self, value):
         """Return a scalar string for redirect URL; unwrap list literals like "['x']" -> "x"."""
@@ -54,6 +54,7 @@ class HorillaTimelineView(HorillaListView):
         return s
 
     def dispatch(self, request, *args, **kwargs):
+        """Redirect non-HTMX GET requests to main_url with timeline layout params."""
         if request.method == "GET" and request.headers.get("HX-Request") != "true":
             main_url = getattr(self, "main_url", None)
             if main_url:
@@ -192,11 +193,16 @@ class HorillaTimelineView(HorillaListView):
             return []
         exclude_fields, include_fields = self._get_timeline_exclude_include_fields()
         exclude_fields = list(exclude_fields) + ["country"]
+        if not self.request.session.get("show_all_companies", False):
+            exclude_fields.append("company")
         choices = []
         for field in model._meta.get_fields():
             if field.name in exclude_fields:
                 continue
             if include_fields is not None and field.name not in include_fields:
+                continue
+            # Fields that cannot be edited (editable=False) are not offered.
+            if not getattr(field, "editable", True):
                 continue
             if isinstance(field, CharField) and getattr(field, "choices", None):
                 choices.append(
@@ -314,25 +320,18 @@ class HorillaTimelineView(HorillaListView):
             # Do not swap or replace with fallback — that produced wrong spans (e.g. close_date
             # replaced by updated_at). If end < start, show a single-day bar at start.
             start_dt = self._to_date(start_val)
-            end_dt = self._to_date(end_val) if end_val is not None else None
-            if end_dt is None:
-                end_dt = start_dt
-            if start_dt is None:
-                continue
-            if end_dt < start_dt:
-                end_dt = start_dt
             if not start_dt:
                 continue
+            end_dt = self._to_date(end_val) if end_val is not None else None
+            end_dt = max(start_dt, end_dt or start_dt)
 
             title = self._get_display_value(obj, title_field)
             if range_start is None:
                 range_start = start_dt
                 range_end = end_dt
             else:
-                if start_dt < range_start:
-                    range_start = start_dt
-                if end_dt > range_end:
-                    range_end = end_dt
+                range_start = min(range_start, start_dt)
+                range_end = max(range_end, end_dt)
 
             detail_url = ""
             if hasattr(obj, "get_detail_url") and callable(
@@ -452,6 +451,10 @@ class HorillaTimelineView(HorillaListView):
         context["timeline_range_start"] = range_start
         context["timeline_range_end"] = range_end
         context["timeline_scale"] = timeline_scale
+        (
+            context["timeline_fiscal_start_month"],
+            context["timeline_fiscal_label_ending_year"],
+        ) = get_fiscal_start()
         context["timeline_scale_choices"] = [
             ("days", _("Days")),
             ("weeks", _("Weeks")),
@@ -520,6 +523,8 @@ class HorillaTimelineView(HorillaListView):
         raw = getattr(obj, field_name, None)
         if raw is None:
             return ""
+        if field_name in getattr(obj, "CURRENCY_FIELDS", ()):
+            return get_currency_display_value(obj, field_name, self.request.user)
         display_method = f"get_{field_name}_display"
         if hasattr(obj, display_method):
             try:

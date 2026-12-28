@@ -10,7 +10,9 @@ import logging
 
 # Third-party imports (Django)
 from celery import shared_task
-from django.utils import timezone
+
+# First party imports (Horilla)
+from horilla.utils import timezone
 
 logger = logging.getLogger(__name__)
 
@@ -42,12 +44,7 @@ def execute_workflow_time_trigger(self, execution_id):
     """
     Worker task: execute a single ScheduledWorkflowExecution.
     """
-    from .methods import (
-        _execute_assign_task,
-        _execute_email,
-        _execute_notification,
-        _execute_update_field,
-    )
+    from .methods import execute_action, time_trigger_skip_reason
     from .models import ScheduledWorkflowExecution
 
     try:
@@ -75,21 +72,33 @@ def execute_workflow_time_trigger(self, execution_id):
         execution.save(update_fields=["status", "error_message", "executed_at"])
         return
 
+    skip_reason = time_trigger_skip_reason(time_trigger, instance)
+    if skip_reason:
+        logger.info("Workflow execution %s skipped: %s", execution_id, skip_reason)
+        execution.status = ScheduledWorkflowExecution.STATUS_SKIPPED
+        execution.error_message = skip_reason
+        execution.executed_at = timezone.now()
+        execution.save(update_fields=["status", "error_message", "executed_at"])
+        return
+
     user = rule.updated_by or rule.created_by
 
     try:
-        if time_trigger.action_type == "update_field":
-            _execute_update_field(time_trigger, instance, user)
-        elif time_trigger.action_type == "assign_task":
-            _execute_assign_task(time_trigger, instance, user)
-        elif time_trigger.action_type == "email":
-            _execute_email(time_trigger, instance, user)
-        elif time_trigger.action_type == "notification":
-            _execute_notification(time_trigger, instance, user)
+        if not execute_action(time_trigger, instance, user):
+            # The action type's app is gone: retrying will not bring it back.
+            execution.status = ScheduledWorkflowExecution.STATUS_FAILED
+            execution.error_message = (
+                f"Action type {time_trigger.action_type!r} is not a built-in "
+                "or a registered delivery channel."
+            )
+            execution.executed_at = timezone.now()
+            execution.save(update_fields=["status", "error_message", "executed_at"])
+            return
 
         execution.status = ScheduledWorkflowExecution.STATUS_COMPLETED
         execution.executed_at = timezone.now()
         execution.save(update_fields=["status", "executed_at"])
+        _schedule_next_repeat(execution)
 
         logger.info(
             "Workflow execution %s completed (%s on %s pk=%s)",
@@ -107,4 +116,19 @@ def execute_workflow_time_trigger(self, execution_id):
         execution.error_message = str(exc)
         execution.executed_at = timezone.now()
         execution.save(update_fields=["status", "error_message", "executed_at"])
+        # One failed send (a provider error) does not end a repeat.
+        _schedule_next_repeat(execution)
         raise self.retry(exc=exc, countdown=300)
+
+
+def _schedule_next_repeat(execution):
+    """Schedule the next run of a repeating trigger; an error is logged only."""
+    from .methods import schedule_next_repeat
+
+    try:
+        schedule_next_repeat(execution)
+    except Exception:
+        logger.exception(
+            "Could not schedule the next repeat of workflow execution %s",
+            execution.pk,
+        )

@@ -4,17 +4,17 @@
 import logging
 
 # Third-party imports (Django)
-from django.db.models.signals import post_delete, post_save, pre_save
 from django.dispatch import receiver
 
-# First-party / Horilla imports
+# First party imports (Horilla)
 from horilla.auth.models import User
 from horilla.contrib.core.models import Period
 from horilla.contrib.core.signals import company_currency_changed
 from horilla.contrib.keys.models import ShortcutKey
 from horilla.contrib.keys.utils import resolve_page_url
+from horilla.db.models.signals import post_delete, post_save, pre_save
 
-# First-party / Horilla apps
+# Local imports
 from horilla_crm.forecast.models import Forecast, ForecastType
 from horilla_crm.forecast.utils import ForecastCalculator
 from horilla_crm.opportunities.models import Opportunity
@@ -138,7 +138,6 @@ def update_forecast_on_opportunity_save(sender, instance, created, **kwargs):
             )
 
             if owner_changed:
-
                 # Old owner - remove from their forecast
                 if (
                     instance._old_owner
@@ -175,7 +174,6 @@ def update_forecast_on_opportunity_save(sender, instance, created, **kwargs):
             )
 
             if close_date_changed and not owner_changed:
-
                 if instance.owner:
                     owners_to_update.add(instance.owner)
 

@@ -1,9 +1,10 @@
 {% extends "index.html" %}
-{% load static i18n horilla_tags %}
 {% block content %}
     <div class="modelcontent">
+        <div class="relative h-full" id="sideMenuContainer"></div>
         <div id="mainContent" class="p-4">
-            <h3 class="text-md font-semibold">{% trans 'My Settings' %}</h3>
+            <h3 class="text-md font-semibold">{% trans "My Settings" %}</h3>
+            <p class="text-xs text-gray-500">{% trans "Manage your personal profile, password, and preferences." %}</p>
             <div class="grid grid-cols-12 gap-3 pt-3">
                 <div class="col-span-12 xl:col-span-2">
                     <div
@@ -16,6 +17,7 @@
                                     class="flex gap-2 items-center relative cursor-pointer hover:text-primary-600 transition duration-300 flex py-.5 {% is_active 'core:my_profile_view' %}"
                                     hx-get="{% url 'core:my_profile_view' %}?{{request.GET.urlencode}}"
                                     hx-target="#my-settings-content"
+                                    hx-indicator="#my-settings-loading-indicator"
                                     hx-select="#my-profile-view"
                                     hx-select-oob="#my-settings-sidebar"
                                     hx-trigger="click"
@@ -75,6 +77,7 @@
                                     <li class="py-1.5">
                                         <a
                                             role="button"
+                                            hx-indicator="#my-settings-loading-indicator"
                                             href="{{ item.url }}?{{ request.GET.urlencode }}"
                                             {% for attr, value in item.attrs.items %}
                                                 {{ attr }}="{{ value }}"
@@ -89,9 +92,16 @@
                         </div>
                     </div>
                 </div>
-                <div class="col-span-12 xl:col-span-10">
+                <div class="col-span-12 xl:col-span-10 relative">
                     <div
-                        class="bg-white rounded-xl [box-shadow:0px_0px_20px_0px_rgb(0_0_0_/_5%)] p-5 h-full xl:h-[calc(_100vh_-_160px_)]"
+                        id="my-settings-loading-indicator"
+                        class="htmx-indicator opacity-0 pointer-events-none [&.htmx-request]:opacity-100 [&.htmx-request]:pointer-events-auto bg-white absolute top-0 start-0 end-0 h-full xl:h-[calc(_100vh_-_140px_)] z-10 flex items-center justify-center rounded-xl"
+                    >
+                        {% spinner %}
+
+                    </div>
+                    <div
+                        class="bg-white rounded-xl [box-shadow:0px_0px_20px_0px_rgb(0_0_0_/_5%)] p-5 h-full xl:h-[calc(_100vh_-_140px_)] overflow-y-hidden"
                         id="my-settings-content"
                     >
                         {% block my_settings %}
@@ -99,6 +109,7 @@
                                 <div
                                     hx-get="{% url 'core:my_profile_view' %}?{{request.GET.urlencode}}"
                                     hx-target="#my-settings-content"
+                                    hx-indicator="#my-settings-loading-indicator"
                                     hx-select="#my-profile-view"
                                     hx-trigger="load"
                                     hx-push-url="true"
@@ -124,13 +135,27 @@
         </div>
     </div>
     <script>
+        function initMySettingsSelect2() {
+            $("#my-settings-content select:visible").each(function () {
+                var $select = $(this);
+                if ($select.hasClass("select2-hidden-accessible")) {
+                    $select.select2("destroy");
+                }
+                $select.select2({ width: "100%" });
+            });
+        }
+
         $(document).ready(function () {
-            $("select").on("select2:select", function (e) {
+            $(document).on("select2:select", "select", function (e) {
                 $(this).closest("select")[0].dispatchEvent(new Event("change"));
             });
+            initMySettingsSelect2();
         });
-        $(document).ready(function () {
-            $("select:visible").select2()
+
+        document.body.addEventListener("htmx:afterSettle", function (evt) {
+            if (evt.target.closest("#my-settings-content")) {
+                initMySettingsSelect2();
+            }
         });
     </script>
 {% endblock content %}

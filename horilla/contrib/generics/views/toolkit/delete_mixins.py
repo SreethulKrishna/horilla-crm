@@ -14,16 +14,23 @@ from horilla.apps import apps
 # First party imports (Horilla)
 from horilla.contrib.core.models import RecycleBin
 from horilla.core.exceptions import ObjectDoesNotExist
+from horilla.registry.feature import FEATURE_CONFIG, FEATURE_REGISTRY
 
 logger = logging.getLogger(__name__)
 
 # --- Helpers (used by mixins and by delete view) ---
 
+# Feature apps register their own models for (see ``register_feature("delete_dependency")``
+# in core). Registered models are ignored when listing delete dependencies, so they
+# never show up in the dependency dialog or the reassign options.
+DELETE_DEPENDENCY_FEATURE = "delete_dependency"
+
 DEFAULT_EXCLUDED_DEPENDENCY_MODEL_LABELS = [
     "RecycleBinPolicy",
     "RecycleBin",
     "ActiveTab",
-    "KanbanGroupBy",
+    "KanbanPreference",
+    "GroupByPreference",
     "TimelineSpanBy",
     "ListColumnVisibility",
     "RecentlyViewed",
@@ -35,7 +42,12 @@ DEFAULT_EXCLUDED_DEPENDENCY_MODEL_LABELS = [
 
 
 def get_excluded_models(excluded_model_labels=None):
-    """Resolve model names to model classes by searching all Django apps."""
+    """
+    Resolve the models to ignore as delete dependencies.
+
+    Combines the model names in ``excluded_model_labels`` (looked up in all apps)
+    with the models any app registered for the ``delete_dependency`` feature.
+    """
     excluded_model_labels = (
         excluded_model_labels or DEFAULT_EXCLUDED_DEPENDENCY_MODEL_LABELS
     )
@@ -52,6 +64,11 @@ def get_excluded_models(excluded_model_labels=None):
             excluded.append(found_models[0])
         else:
             logger.warning("Model '%s' could not be resolved in any app.", model_name)
+
+    registry_key = FEATURE_CONFIG.get(DELETE_DEPENDENCY_FEATURE)
+    for model in FEATURE_REGISTRY.get(registry_key, []):
+        if model not in excluded:
+            excluded.append(model)
     return excluded
 
 
@@ -139,7 +156,7 @@ class DeleteDependencyMixin:
             obj = self.model.objects.get(id=record_id)
             related_objects = self.model._meta.related_objects
             all_records = []
-            available_targets = self.model.all_objects.exclude(id=record_id)
+            available_targets = self.model.objects.exclude(id=record_id)
             is_nullable = False
 
             for related in related_objects:
@@ -178,7 +195,7 @@ class DeleteDependencyMixin:
                 "has_more": False,
                 "next_page": None,
                 "total_count": 0,
-                "available_targets": self.model.all_objects.exclude(id=record_id),
+                "available_targets": self.model.objects.exclude(id=record_id),
                 "is_nullable": False,
             }
 
@@ -355,7 +372,7 @@ class DeleteReassignMixin:
         """Reassign all dependent records to a new target. Returns the number of reassigned records."""
         try:
             obj = self.model.all_objects.get(id=record_id)
-            new_target = self.model.all_objects.get(id=new_target_id)
+            new_target = self.model.objects.get(id=new_target_id)
             related_objects = self.model._meta.related_objects
             reassigned_count = 0
             excluded_models = self._get_excluded_models()
@@ -385,10 +402,8 @@ class DeleteReassignMixin:
                             rec.save()
                             reassigned_count += 1
             return reassigned_count
-        except ObjectDoesNotExist:
-            raise ValueError(f"Target with id {new_target_id} does not exist")
-        except Exception:
-            raise
+        except ObjectDoesNotExist as exe:
+            raise ValueError(f"Target with id {new_target_id} does not exist") from exe
 
     def _perform_individual_action(self, record_id, actions, delete_mode=None):
         """
@@ -441,7 +456,7 @@ class DeleteReassignMixin:
                             "new_target_id"
                         ):
                             try:
-                                new_target = self.model.all_objects.get(
+                                new_target = self.model.objects.get(
                                     id=action["new_target_id"]
                                 )
                                 setattr(rec, field_name, new_target)
@@ -470,10 +485,10 @@ class DeleteReassignMixin:
                             rec.delete()
                             processed_count += 1
             return processed_count
-        except ObjectDoesNotExist:
-            raise ValueError("Invalid target ID provided in individual actions")
-        except Exception:
-            raise
+        except ObjectDoesNotExist as exe:
+            raise ValueError(
+                "Invalid target ID provided in individual actions"
+            ) from exe
 
     def _delete_main_object(self, delete_mode, user=None):
         """Delete the main object based on the delete mode (main_soft vs hard)."""
@@ -486,6 +501,8 @@ class DeleteReassignMixin:
         related_objects = self.model._meta.related_objects
         excluded_models = self._get_excluded_models()
         for related in related_objects:
+            if related.many_to_many:
+                continue
             related_model = related.related_model
             if related_model in excluded_models:
                 continue
@@ -511,7 +528,11 @@ class DeleteReassignMixin:
             if related_model in excluded_models:
                 continue
             try:
-                return related_model.all_objects.get(id=record_id_to_find)
+                # Company-scoped manager, and only records that actually
+                # reference the main object, so arbitrary ids can't be deleted.
+                return related_model.objects.get(
+                    id=record_id_to_find, **{related.field.name: self.object}
+                )
             except ObjectDoesNotExist:
                 continue
         return None

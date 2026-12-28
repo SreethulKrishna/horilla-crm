@@ -1,0 +1,871 @@
+# Arabic translations for Horilla Approvals module.
+# Copyright (C) 2024 Horilla
+# This file is distributed under the same license as the Horilla package.
+#
+msgid ""
+msgstr ""
+"Project-Id-Version: Horilla\n"
+"Report-Msgid-Bugs-To: \n"
+"POT-Creation-Date: 2026-12-16 08:48+0000\n"
+"PO-Revision-Date: 2026-06-12 00:00+0000\n"
+"Last-Translator: Horilla Team\n"
+"Language-Team: Arabic\n"
+"Language: ar\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Plural-Forms: nplurals=6; plural=n==0 ? 0 : n==1 ? 1 : n==2 ? 2 : n%100>=3 && n%100<=10 ? 3 : n%100>=11 && n%100<=99 ? 4 : 5;\n"
+
+msgid "Approvals"
+msgstr "الموافقات"
+
+msgid "Pending Approvals"
+msgstr "الموافقات المعلقة"
+
+msgid "Waiting for your decision"
+msgstr "بانتظار قرارك"
+
+msgid "Record"
+msgstr "السجل"
+
+msgid "Start approval when a new record is created."
+msgstr "ابدأ الموافقة عند إنشاء سجل جديد."
+
+msgid "Start approval when an existing record is edited."
+msgstr "ابدأ الموافقة عند تعديل سجل موجود."
+
+msgid "Only one process can be active per module at a time."
+msgstr "يمكن أن تكون عملية واحدة فقط نشطة لكل وحدة في الوقت نفسه."
+
+#, python-format
+msgid ""
+"'%(name)s' is already the active approval process for this module. "
+"Deactivate it before activating another."
+msgstr ""
+"'%(name)s' هو عملية الموافقة النشطة بالفعل لهذه الوحدة. قم بإلغاء تنشيطها "
+"قبل تنشيط أخرى."
+
+msgid "Edit Field"
+msgstr "تعديل الحقل"
+
+msgid "Assign Task"
+msgstr "تعيين مهمة"
+
+msgid "Mail"
+msgstr "بريد"
+
+msgid "Notification"
+msgstr "إشعار"
+
+msgid "Approval: field to update"
+msgstr "الموافقة: الحقل المراد تحديثه"
+
+msgid "Ex: status"
+msgstr "مثال: الحالة"
+
+msgid "Approval: updated value"
+msgstr "الموافقة: القيمة المحدّثة"
+
+msgid "Ex: Approved"
+msgstr "مثال: موافق عليه"
+
+msgid "Approval: task title"
+msgstr "الموافقة: عنوان المهمة"
+
+msgid "Follow up with requester"
+msgstr "متابعة مع مقدم الطلب"
+
+msgid "Approval: task description"
+msgstr "الموافقة: وصف المهمة"
+
+msgid "Rejection: field to update"
+msgstr "الرفض: الحقل المراد تحديثه"
+
+msgid "Rejection: updated value"
+msgstr "الرفض: القيمة المحدّثة"
+
+msgid "Ex: Rejected"
+msgstr "مثال: مرفوض"
+
+msgid "Rejection: task title"
+msgstr "الرفض: عنوان المهمة"
+
+msgid "Resolve and Resubmit"
+msgstr "حلّ وإعادة الإرسال"
+
+msgid "Rejection: task description"
+msgstr "الرفض: وصف المهمة"
+
+msgid "Approval: email subject"
+msgstr "الموافقة: موضوع البريد"
+
+msgid "Approval: email body"
+msgstr "الموافقة: نص البريد"
+
+msgid "Rejection: email subject"
+msgstr "الرفض: موضوع البريد"
+
+msgid "Rejection: email body"
+msgstr "الرفض: نص البريد"
+
+msgid ""
+"Rules are checked in this order; the first rule whose conditions match is "
+"used."
+msgstr "تُفحص القواعد بهذا الترتيب؛ وتُستخدم أول قاعدة تتطابق شروطها."
+
+msgid "Ex: manager"
+msgstr "مثال: المدير"
+
+msgid "Position of this step. Steps are approved in ascending order."
+msgstr "موضع هذه الخطوة. تتم الموافقة على الخطوات بترتيب تصاعدي."
+
+msgid "Who will approve at this step."
+msgstr "من سيوافق في هذه الخطوة."
+
+msgid ""
+"Select the role whose members can approve (used when approver is Role)."
+msgstr ""
+"اختر الدور الذي يمكن لأعضائه الموافقة (يُستخدم عندما يكون الموافِق هو "
+"الدور)."
+
+msgid "User"
+msgstr "المستخدم"
+
+msgid "Role"
+msgstr "الدور"
+
+msgid "Record Owner"
+msgstr "مالك السجل"
+
+msgid "Approval Processes"
+msgstr "عمليات الموافقة"
+
+msgid "Approval Jobs"
+msgstr "مهام الموافقة"
+
+#, python-format
+msgid ""
+"%(model)s \"%(record)s\" is pending approval and cannot be viewed until a "
+"decision is made."
+msgstr "%(model)s \"%(record)s\" بانتظار الموافقة ولا يمكن عرضه حتى يُتخذ قرار."
+
+msgid "Name"
+msgstr "الاسم"
+
+msgid "Model this process applies to."
+msgstr "النموذج الذي تنطبق عليه هذه العملية."
+
+msgid "Module"
+msgstr "الوحدة"
+
+msgid "When Record Is Created"
+msgstr "عند إنشاء السجل"
+
+msgid "Run this process when a new record is created."
+msgstr "تشغيل هذه العملية عند إنشاء سجل جديد."
+
+msgid "When Record Is Edited"
+msgstr "عند تعديل السجل"
+
+msgid "Run this process when a record is edited."
+msgstr "تشغيل هذه العملية عند تعديل سجل."
+
+msgid "Are you sure you want to deactivate this approval process?"
+msgstr "هل أنت متأكد من إلغاء تنشيط عملية الموافقة هذه؟"
+
+#, python-format
+msgid ""
+"Activating this will deactivate any other active approval process for the "
+"%(module)s module. Do you want to continue?"
+msgstr ""
+"سيؤدي التنشيط إلى إلغاء تنشيط أي عملية موافقة نشطة أخرى لوحدة %(module)s. هل"
+" تريد المتابعة؟"
+
+msgid "Create and Edit"
+msgstr "إنشاء وتعديل"
+
+msgid "Create only"
+msgstr "إنشاء فقط"
+
+msgid "Edit only"
+msgstr "تعديل فقط"
+
+msgid "Not set"
+msgstr "غير محدد"
+
+msgid "Approval Process"
+msgstr "عملية الموافقة"
+
+msgid ""
+"Per-rule JSON: approval_actions, rejection_actions, record_modification, "
+"process_admins (or rule-level admin overrides)."
+msgstr ""
+"JSON لكل قاعدة: approval_actions وrejection_actions وrecord_modification "
+"وprocess_admins (أو تجاوزات المسؤول على مستوى القاعدة)."
+
+msgid "Order"
+msgstr "الترتيب"
+
+msgid "Sequence of this rule within the process."
+msgstr "تسلسل هذه القاعدة ضمن العملية."
+
+msgid "Approval Process Rule"
+msgstr "قاعدة عملية الموافقة"
+
+msgid "Approval Process Rules"
+msgstr "قواعد عملية الموافقة"
+
+msgid "Specific user"
+msgstr "مستخدم محدد"
+
+msgid "Manager of record owner"
+msgstr "مدير مالك السجل"
+
+msgid "Sequence order of this step within the rule."
+msgstr "ترتيب تسلسل هذه الخطوة ضمن القاعدة."
+
+msgid "Identifier for the role (implementation-specific)."
+msgstr "معرّف الدور (خاص بالتطبيق)."
+
+msgid "Approval Step"
+msgstr "خطوة الموافقة"
+
+msgid "Approval Steps"
+msgstr "خطوات الموافقة"
+
+msgid "Process Rule"
+msgstr "قاعدة العملية"
+
+msgid "Field Name"
+msgstr "اسم الحقل"
+
+msgid "Operator"
+msgstr "المعامل"
+
+msgid "Value"
+msgstr "القيمة"
+
+msgid "AND"
+msgstr "و"
+
+msgid "OR"
+msgstr "أو"
+
+msgid "Logical Operator"
+msgstr "المعامل المنطقي"
+
+msgid "Approval Condition"
+msgstr "شرط الموافقة"
+
+msgid "Approval Conditions"
+msgstr "شروط الموافقة"
+
+msgid "Pending"
+msgstr "قيد الانتظار"
+
+msgid "Approved"
+msgstr "موافق عليه"
+
+msgid "Rejected"
+msgstr "مرفوض"
+
+msgid "Cancelled"
+msgstr "ملغى"
+
+msgid "Rule"
+msgstr "القاعدة"
+
+msgid "Primary key of the target object, stored as string."
+msgstr "المفتاح الأساسي للكائن المستهدف، مخزّن كنص."
+
+msgid "Requested By"
+msgstr "مطلوب بواسطة"
+
+msgid "Status"
+msgstr "الحالة"
+
+msgid "The step currently awaiting decision, if any."
+msgstr "الخطوة التي تنتظر القرار حالياً، إن وجدت."
+
+msgid ""
+"When set, overrides current_step's approver for this instance only, without "
+"altering the shared process rule's step configuration."
+msgstr ""
+"عند تحديدها، تتجاوز موافِق current_step لهذه النسخة فقط، دون تغيير إعدادات "
+"خطوة قاعدة العملية المشتركة."
+
+msgid "Approval Instance"
+msgstr "نسخة الموافقة"
+
+msgid "Approval Instances"
+msgstr "نسخ الموافقة"
+
+msgid "Approve"
+msgstr "موافقة"
+
+msgid "Reject"
+msgstr "رفض"
+
+msgid "Instance"
+msgstr "النسخة"
+
+msgid "Step"
+msgstr "الخطوة"
+
+msgid "Decided By"
+msgstr "قرّر بواسطة"
+
+msgid "Decision"
+msgstr "القرار"
+
+msgid "Comment"
+msgstr "التعليق"
+
+msgid "Decided At"
+msgstr "قُرِّر في"
+
+msgid "Approval Decision"
+msgstr "قرار الموافقة"
+
+msgid "Approval Decisions"
+msgstr "قرارات الموافقة"
+
+msgid "Configure Approval Action"
+msgstr "تكوين إجراء الموافقة"
+
+msgid "Configure Rejection Action"
+msgstr "تكوين إجراء الرفض"
+
+msgid "Field"
+msgstr "الحقل"
+
+msgid "Select Field"
+msgstr "اختر الحقل"
+
+msgid "Task Title"
+msgstr "عنوان المهمة"
+
+msgid "Due Basis"
+msgstr "أساس الاستحقاق"
+
+msgid "Record Submission Date"
+msgstr "تاريخ تقديم السجل"
+
+msgid "Approval Date"
+msgstr "تاريخ الموافقة"
+
+msgid "Rejection Date"
+msgstr "تاريخ الرفض"
+
+msgid "Due In Days"
+msgstr "الاستحقاق خلال (أيام)"
+
+msgid "Not Started"
+msgstr "لم يبدأ"
+
+msgid "In Progress"
+msgstr "قيد التنفيذ"
+
+msgid "Completed"
+msgstr "مكتمل"
+
+msgid "Priority"
+msgstr "الأولوية"
+
+msgid "Low"
+msgstr "منخفضة"
+
+msgid "Medium"
+msgstr "متوسطة"
+
+msgid "High"
+msgstr "عالية"
+
+msgid "Task Description"
+msgstr "وصف المهمة"
+
+msgid "Mail Template"
+msgstr "قالب البريد"
+
+msgid "Select Template"
+msgstr "اختر القالب"
+
+msgid "To (email field / email / self)"
+msgstr "إلى (حقل البريد / بريد إلكتروني / النفس)"
+
+msgid "Also Send To"
+msgstr "إرسال أيضاً إلى"
+
+msgid "Notification Template"
+msgstr "قالب الإشعار"
+
+msgid "To (record field / self)"
+msgstr "إلى (حقل السجل / النفس)"
+
+msgid "Also Notify To"
+msgstr "أبلغ أيضاً"
+
+msgid "Custom message (optional, overrides template)"
+msgstr "رسالة مخصصة (اختياري، تتجاوز القالب)"
+
+msgid "Apply"
+msgstr "تطبيق"
+
+msgid "This field is required."
+msgstr "هذا الحقل مطلوب."
+
+msgid "Select Value"
+msgstr "اختر القيمة"
+
+msgid "Approval History"
+msgstr "سجل الموافقة"
+
+msgid "Resubmit this record for approval?"
+msgstr "هل تريد إعادة تقديم هذا السجل للموافقة؟"
+
+msgid "Resubmit"
+msgstr "إعادة التقديم"
+
+msgid "Process"
+msgstr "العملية"
+
+msgid "Respond"
+msgstr "الرد"
+
+msgid "Current Step"
+msgstr "الخطوة الحالية"
+
+msgid "Completed Steps"
+msgstr "الخطوات المكتملة"
+
+msgid "Progress"
+msgstr "التقدم"
+
+msgid "Respond to Approval"
+msgstr "الرد على الموافقة"
+
+msgid "Delegate"
+msgstr "تفويض"
+
+msgid "Delegate To"
+msgstr "تفويض إلى"
+
+msgid "Select User"
+msgstr "اختر المستخدم"
+
+msgid "Response Note (Optional)"
+msgstr "ملاحظة الرد (اختياري)"
+
+msgid "Add comments for your decision"
+msgstr "أضف تعليقات لقرارك"
+
+msgid "Submit Response"
+msgstr "إرسال الرد"
+
+msgid "Execute on"
+msgstr "تنفيذ عند"
+
+msgid "Edit"
+msgstr "تعديل"
+
+msgid "Delete"
+msgstr "حذف"
+
+msgid "Conditions"
+msgstr "الشروط"
+
+msgid "Approver"
+msgstr "الموافِق"
+
+msgid "Notify Approver"
+msgstr "إشعار الموافِق"
+
+msgid "Email"
+msgstr "بريد إلكتروني"
+
+msgid "When Approved"
+msgstr "عند الموافقة"
+
+msgid "Actions run after the record is approved"
+msgstr "تُنفَّذ الإجراءات بعد الموافقة على السجل"
+
+msgid "No actions run when the record is approved."
+msgstr "لا توجد إجراءات تُنفَّذ عند الموافقة على السجل."
+
+msgid "When Rejected"
+msgstr "عند الرفض"
+
+msgid "Actions run after the record is rejected"
+msgstr "تُنفَّذ الإجراءات بعد رفض السجل"
+
+msgid "No actions run when the record is rejected."
+msgstr "لا توجد إجراءات تُنفَّذ عند رفض السجل."
+
+msgid "Record Modification"
+msgstr "تعديل السجل"
+
+msgid "Stage"
+msgstr "المرحلة"
+
+msgid "While Waiting For Approval"
+msgstr "أثناء انتظار الموافقة"
+
+msgid "All Fields"
+msgstr "جميع الحقول"
+
+msgid "No Fields"
+msgstr "لا توجد حقول"
+
+msgid "When Record Is In Rejected State"
+msgstr "عندما يكون السجل في حالة مرفوض"
+
+msgid "No process rules yet. Use Add rule in the header above."
+msgstr "لا توجد قواعد عملية بعد. استخدم إضافة قاعدة في الرأس أعلاه."
+
+msgid "Action On Approval"
+msgstr "الإجراء عند الموافقة"
+
+msgid ""
+"Runs automatically once the record is approved. You can select more than "
+"one. Edit Field: set a field on the record. Assign Task: create a follow-up "
+"task. Mail / Notification: send a message."
+msgstr ""
+"يُنفَّذ تلقائياً بعد الموافقة على السجل. يمكنك اختيار أكثر من إجراء. تعديل "
+"الحقل: تعيين قيمة حقل في السجل. إسناد مهمة: إنشاء مهمة متابعة. بريد / إشعار:"
+" إرسال رسالة."
+
+msgid "Selected:"
+msgstr "المحدد:"
+
+msgid "none"
+msgstr "لا شيء"
+
+msgid "Action On Rejection"
+msgstr "الإجراء عند الرفض"
+
+msgid ""
+"Runs automatically if the record is rejected. You can select more than one. "
+"Edit Field: set a field on the record. Assign Task: create a follow-up task."
+" Mail / Notification: send a message."
+msgstr ""
+"يُنفَّذ تلقائياً إذا رُفض السجل. يمكنك اختيار أكثر من إجراء. تعديل الحقل: "
+"تعيين قيمة حقل في السجل. إسناد مهمة: إنشاء مهمة متابعة. بريد / إشعار: إرسال "
+"رسالة."
+
+msgid "Who Should Approve"
+msgstr "من يجب أن يوافق"
+
+msgid ""
+"Add the approvers for this rule. Each row is one approval step; the order "
+"number sets when that approver is asked."
+msgstr ""
+"أضف الموافقين لهذه القاعدة. يمثل كل صف خطوة موافقة واحدة؛ ويحدد رقم الترتيب "
+"وقت طلب الموافقة من هذا الموافِق."
+
+msgid "Approver Type"
+msgstr "نوع الموافِق"
+
+msgid "Approver will be resolved from the record owner at runtime."
+msgstr "سيتم تحديد الموافِق من مالك السجل في وقت التشغيل."
+
+msgid "Resolved From Record Owner"
+msgstr "يُحدد من مالك السجل"
+
+msgid "Remove approver"
+msgstr "إزالة الموافِق"
+
+msgid "Add More Approvers"
+msgstr "إضافة موافِقين آخرين"
+
+msgid "Set Overall Approval Method"
+msgstr "تعيين طريقة الموافقة الإجمالية"
+
+msgid "Anyone: one approval is enough. Everyone: all approvers must approve."
+msgstr "أي شخص: تكفي موافقة واحدة. الجميع: يجب أن يوافق جميع الموافقين."
+
+msgid "Anyone"
+msgstr "أي شخص"
+
+msgid "Everyone"
+msgstr "الجميع"
+
+msgid "Specify The Order"
+msgstr "تحديد الترتيب"
+
+msgid ""
+"Sequential: approvers are asked one by one in step order. Parallel: all "
+"approvers are asked at the same time."
+msgstr ""
+"تسلسلي: يُطلب من الموافقين الموافقة واحداً تلو الآخر بحسب ترتيب الخطوات. "
+"متوازٍ: يُطلب من جميع الموافقين في الوقت نفسه."
+
+msgid "Sequential"
+msgstr "تسلسلي"
+
+msgid "Parallel"
+msgstr "متوازٍ"
+
+msgid "Tell approvers when a request is waiting for them."
+msgstr "أبلغ الموافقين عندما يكون هناك طلب بانتظارهم."
+
+msgid ""
+"Choose which fields users can edit at each approval stage, while the record "
+"is waiting for approval and after it is rejected."
+msgstr ""
+"اختر الحقول التي يمكن للمستخدمين تعديلها في كل مرحلة موافقة، أثناء انتظار "
+"السجل للموافقة وبعد رفضه."
+
+msgid ""
+"Choose which fields users can edit while the record is waiting for approval "
+"and after it is rejected. One setting applies to the whole process (Anyone, "
+"Parallel, or a single approver)."
+msgstr ""
+"اختر الحقول التي يمكن للمستخدمين تعديلها أثناء انتظار السجل للموافقة وبعد "
+"رفضه. يُطبق إعداد واحد على العملية بأكملها (أي شخص، أو متوازٍ، أو موافِق "
+"واحد)."
+
+msgid "Specific Fields"
+msgstr "حقول محددة"
+
+msgid "Edit Policy While Waiting"
+msgstr "سياسة التعديل أثناء الانتظار"
+
+msgid "All fields are editable."
+msgstr "جميع الحقول قابلة للتعديل."
+
+msgid "Only specific fields are editable"
+msgstr "فقط حقول محددة قابلة للتعديل"
+
+msgid "No fields are editable while waiting."
+msgstr "لا توجد حقول قابلة للتعديل أثناء الانتظار."
+
+msgid "Set"
+msgstr "تعيين"
+
+msgid "to"
+msgstr "إلى"
+
+msgid "Create task"
+msgstr "إنشاء مهمة"
+
+msgid "Due in"
+msgstr "الاستحقاق خلال"
+
+msgid "day(s)"
+msgstr "يوم/أيام"
+
+msgid "priority"
+msgstr "الأولوية"
+
+msgid "Send Mail"
+msgstr "إرسال بريد"
+
+msgid "To"
+msgstr "إلى"
+
+msgid "Also"
+msgstr "أيضاً"
+
+msgid "Send Notification"
+msgstr "إرسال إشعار"
+
+msgid "Custom message"
+msgstr "رسالة مخصصة"
+
+msgid "Select Fields"
+msgstr "اختر الحقول"
+
+msgid "No Fields Available"
+msgstr "لا توجد حقول متاحة"
+
+msgid "This record is pending approval and cannot be edited."
+msgstr "هذا السجل قيد الموافقة ولا يمكن تعديله."
+
+msgid "Record has been submitted for approval."
+msgstr "تم تقديم السجل للموافقة."
+
+msgid "This approval no longer exists."
+msgstr "هذه الموافقة لم تعد موجودة."
+
+msgid ""
+"Module not found: the linked record no longer exists. The approval entry has"
+" been removed."
+msgstr ""
+"الوحدة غير موجودة: السجل المرتبط لم يعد موجوداً. تم إزالة إدخال الموافقة."
+
+msgid "You do not have permission to resubmit this record."
+msgstr "ليس لديك إذن لإعادة تقديم هذا السجل."
+
+msgid "No approver step configured."
+msgstr "لم يتم تكوين خطوة موافِق."
+
+msgid "Record resubmitted for approval."
+msgstr "تمت إعادة تقديم السجل للموافقة."
+
+msgid "You do not have permission to update this task."
+msgstr "ليس لديك إذن لتحديث هذه المهمة."
+
+msgid "Invalid task status."
+msgstr "حالة المهمة غير صالحة."
+
+msgid "Invalid related record."
+msgstr "السجل ذو الصلة غير صالح."
+
+msgid "Task status updated successfully."
+msgstr "تم تحديث حالة المهمة بنجاح."
+
+msgid "Details"
+msgstr "التفاصيل"
+
+msgid "Decision Timeline"
+msgstr "الجدول الزمني للقرار"
+
+msgid "Tasks"
+msgstr "المهام"
+
+msgid "You do not have access to this approval."
+msgstr "ليس لديك صلاحية الوصول إلى هذه الموافقة."
+
+msgid "Cycle"
+msgstr "الدورة"
+
+msgid "Current (After Resubmit)"
+msgstr "الحالي (بعد إعادة التقديم)"
+
+msgid "Previous"
+msgstr "السابق"
+
+msgid "Current"
+msgstr "الحالي"
+
+msgid "My Approval Jobs"
+msgstr "مهام موافقتي"
+
+msgid "You do not have access to this approval job."
+msgstr "ليس لديك صلاحية الوصول إلى مهمة الموافقة هذه."
+
+msgid "You are not an approver for this job."
+msgstr "أنت لست موافِقاً لهذه المهمة."
+
+msgid "Module not found: the record linked to this approval no longer exists."
+msgstr "الوحدة غير موجودة: السجل المرتبط بهذه الموافقة لم يعد موجوداً."
+
+msgid "You are not the approver for this job."
+msgstr "أنت لست الموافِق على هذه المهمة."
+
+msgid "Invalid decision."
+msgstr "القرار غير صالح."
+
+msgid "No pending step found."
+msgstr "لم يتم العثور على خطوة معلقة."
+
+msgid "Approval delegated successfully."
+msgstr "تم تفويض الموافقة بنجاح."
+
+msgid "Approval rejected."
+msgstr "تم رفض الموافقة."
+
+msgid "Approved. Waiting for other approvers."
+msgstr "موافق عليه. في انتظار موافِقين آخرين."
+
+msgid "Approval completed."
+msgstr "اكتملت الموافقة."
+
+msgid "Approved and moved to next approver."
+msgstr "موافق عليه وتم الانتقال إلى الموافِق التالي."
+
+msgid "You are not the approver for this pending job."
+msgstr "أنت لست الموافِق على هذه المهمة المعلقة."
+
+msgid "You do not have permission to edit this rejected record."
+msgstr "ليس لديك إذن لتعديل هذا السجل المرفوض."
+
+msgid "You do not have permission to edit this approved record."
+msgstr "ليس لديك إذن لتعديل هذا السجل المعتمد."
+
+msgid "This record's approval status does not allow edits."
+msgstr "حالة الموافقة على هذا السجل لا تسمح بالتعديل."
+
+msgid "Record not found."
+msgstr "لم يتم العثور على السجل."
+
+msgid "Invalid field."
+msgstr "حقل غير صالح."
+
+msgid "Field is not editable."
+msgstr "الحقل غير قابل للتعديل."
+
+msgid "Unknown field."
+msgstr "حقل غير معروف."
+
+msgid "Invalid value."
+msgstr "قيمة غير صالحة."
+
+msgid "Failed to update field."
+msgstr "فشل تحديث الحقل."
+
+msgid "Field updated successfully."
+msgstr "تم تحديث الحقل بنجاح."
+
+msgid "Set up approval rules and routing for your records."
+msgstr "أعدّ قواعد الموافقة والتوجيه لسجلاتك."
+
+msgid "Rule Criteria"
+msgstr "معايير القاعدة"
+
+msgid "When should this rule apply?"
+msgstr "متى يجب تطبيق هذه القاعدة؟"
+
+#, python-format
+msgid "Rule %(order)s — Criteria"
+msgstr "القاعدة %(order)s — المعايير"
+
+msgid "Update Process Rule"
+msgstr "تحديث قاعدة العملية"
+
+msgid "Create Process Rule"
+msgstr "إنشاء قاعدة عملية"
+
+msgid "Record owner"
+msgstr "مالك السجل"
+
+#, python-format
+msgid ""
+"The same approver is added more than once (%(type)s). Each approver can be "
+"added only once per rule."
+msgstr ""
+"تمت إضافة الموافِق نفسه أكثر من مرة (%(type)s). يمكن إضافة كل موافِق مرة "
+"واحدة فقط لكل قاعدة."
+
+msgid "Add at least one approver in 'Who should approve'."
+msgstr "أضف موافِقاً واحداً على الأقل في \"من يجب أن يوافق\"."
+
+msgid "A rule with this order already exists for this process."
+msgstr "قاعدة بهذا الترتيب موجودة بالفعل لهذه العملية."
+
+msgid "Process rule updated successfully."
+msgstr "تم تحديث قاعدة العملية بنجاح."
+
+msgid "Process rule created successfully."
+msgstr "تم إنشاء قاعدة العملية بنجاح."
+
+msgid "activated"
+msgstr "مُنشَّط"
+
+msgid "deactivated"
+msgstr "مُلغى التنشيط"
+
+#, python-format
+msgid ""
+"%(name)s %(status)s successfully. %(deactivated)s deactivated for this "
+"module."
+msgstr "%(name)s %(status)s بنجاح. %(deactivated)s مُلغى التنشيط لهذه الوحدة."
+
+msgid "Add Rule"
+msgstr "إضافة قاعدة"
+
+msgid "Edit Process"
+msgstr "تعديل العملية"
+
+msgid "Self (User who triggered)"
+msgstr "الذات (المستخدم الذي شغّل)"

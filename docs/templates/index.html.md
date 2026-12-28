@@ -13,9 +13,10 @@ Related files:
 
 | File | Role |
 |------|------|
-| `templates/components/header.html` | Top navigation bar |
+| `templates/components/header.html` | Top navigation bar. The account dropdown loops `header_menu`. |
 | `templates/components/sidebar.html` | Left icon sidebar |
 | `templates/components/horilla_modals.html` | Shared modal containers |
+| `templates/components/empty_state.html` | Shared empty-state image + message partial — see [components/empty_state.md](components/empty_state.md) |
 | `templates/messages.html` | Django messages toast area |
 | `templates/components/modelcontent_layout.html` | Standard inner layout (sidebar + `#mainContent`) |
 
@@ -149,7 +150,7 @@ Available in every template that extends `index.html` (via Django context proces
 | `allowed_languages` | `allowed_languages` | Language picker |
 | `recently_viewed_items` | `recently_viewed_items` | Header recents |
 | `unread_notifications` | `unread_notifications` | Notification bell |
-| `main_section_menu`, `floating_menu`, … | `menu_context_processor` | Navigation |
+| `main_section_menu`, `floating_menu`, `header_menu`, … | `menu_context_processor` | Navigation. `header_menu` is the account dropdown. |
 | `user_currency`, `default_currency` | `currency_context` | Money display |
 | Branding keys | `branding` | Logo, login copy, etc. |
 
@@ -255,15 +256,28 @@ Page-specific assets belong in `{% block extra_css %}` / `{% block extra_js %}`,
 
 ## HTMX and CSRF
 
-All HTMX requests from pages using this layout receive the CSRF token automatically:
+All HTMX requests from pages using this layout send `X-CSRFToken`. The handler
+reads the live `csrftoken` cookie, so a token rendered when the page loaded
+does not go stale after the CSRF secret rotates (for example a sign-in in
+another tab). When the cookie is missing, it falls back to the token rendered
+in the page:
 
 ```javascript
 document.body.addEventListener("htmx:configRequest", (event) => {
-    event.detail.headers["X-CSRFToken"] = "{{ csrf_token }}";
+    const cookie = document.cookie.match(/(?:^|;\s*)csrftoken=([^;]+)/);
+    event.detail.headers["X-CSRFToken"] = cookie
+        ? decodeURIComponent(cookie[1])
+        : "{{ csrf_token }}";
 });
 ```
 
-Server-side HTMX helpers (`RefreshResponse`, `RedirectResponse`) live in `horilla/http/response.py`. Use those instead of hand-rolling `HX-Refresh` / `HX-Redirect` headers in views when possible.
+Server-side HTMX helpers (`RefreshResponse`, `RedirectResponse`) live in **`horilla.web`** (`horilla/web/response.py`). Import them from the package entry point when possible:
+
+```python
+from horilla.web import RedirectResponse, RefreshResponse
+```
+
+Use those instead of hand-rolling `HX-Refresh` / `HX-Redirect` headers in views when possible.
 
 ### Messages reload
 

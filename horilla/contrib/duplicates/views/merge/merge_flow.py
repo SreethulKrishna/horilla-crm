@@ -2,21 +2,24 @@
 
 # Standard library imports
 import json
+from urllib.parse import urlencode
 
 # Third-party imports (Django)
 from django.contrib import messages
-from django.contrib.auth.mixins import LoginRequiredMixin
-from django.contrib.contenttypes.models import ContentType
-from django.db import transaction
-from django.views import View
+from django.utils.html import escape
 
 # First party imports (Horilla)
-from horilla.http import HttpResponse
+from horilla.auth.mixins import LoginRequiredMixin
+from horilla.contrib.core.models import HorillaContentType
+from horilla.contrib.generics.views.details import check_record_change_access
+from horilla.db import transaction
 from horilla.shortcuts import get_object_or_404, render
 from horilla.urls import reverse
 from horilla.utils.decorators import htmx_required, method_decorator
 from horilla.utils.translation import gettext
 from horilla.utils.translation import gettext_lazy as _
+from horilla.views.generic import View
+from horilla.web import Http404, HttpResponse
 
 _MERGE_SKIP_FIELD_NAMES = frozenset(
     {
@@ -26,6 +29,8 @@ _MERGE_SKIP_FIELD_NAMES = frozenset(
         "updated_at",
         "created_by",
         "updated_by",
+        "additional_info",
+        "company",
     }
 )
 
@@ -50,6 +55,30 @@ def iter_model_fields_for_merge(Model):
         if not getattr(field, "editable", True):
             continue
         yield field
+
+
+LOCKED_MERGE_MESSAGE = _("A locked record, cannot be merged.")
+
+
+NO_MERGE_PERMISSION_MESSAGE = _("You don't have permission to merge these records.")
+
+
+def lacks_merge_access(user, *records):
+    """
+    True if ``user`` may not change every one of ``records``. Merging rewrites
+    the master record and removes the others, so it needs the same access as
+    editing them: global change, or the own permission on records the user
+    owns (or a subordinate owns), or a per-record grant.
+    """
+    return any(
+        record is None or not check_record_change_access(user, record)
+        for record in records
+    )
+
+
+def has_locked_record(*records):
+    """True if any record is locked (read-only), e.g. a converted lead."""
+    return any(getattr(r, "is_record_locked", False) for r in records)
 
 
 @method_decorator(htmx_required, name="dispatch")
@@ -89,7 +118,7 @@ class MergeDuplicatesCompareView(LoginRequiredMixin, View):
 
         try:
             # Get the model and main object
-            django_content_type = ContentType.objects.get(pk=content_type_id)
+            django_content_type = HorillaContentType.objects.get(pk=content_type_id)
             Model = django_content_type.model_class()
 
             if not Model:
@@ -105,6 +134,14 @@ class MergeDuplicatesCompareView(LoginRequiredMixin, View):
             if selected_objects.count() == 0:
                 messages.error(request, gettext("No duplicates selected."))
                 return HttpResponse(gettext("No duplicates selected."), status=400)
+
+            if has_locked_record(main_object, *selected_objects):
+                messages.error(request, LOCKED_MERGE_MESSAGE)
+                return HttpResponse(LOCKED_MERGE_MESSAGE, status=403)
+
+            if lacks_merge_access(request.user, main_object, *selected_objects):
+                messages.error(request, NO_MERGE_PERMISSION_MESSAGE)
+                return HttpResponse(NO_MERGE_PERMISSION_MESSAGE, status=403)
 
             # Get model fields to compare (only user-editable concrete fields)
             fields = []
@@ -156,6 +193,13 @@ class MergeDuplicatesCompareView(LoginRequiredMixin, View):
             )
 
 
+def _is_valid_pk(value):
+    """True for a plain integer string that fits a 64-bit id column."""
+    return bool(
+        value and value.isascii() and value.isdigit() and int(value) <= 2**63 - 1
+    )
+
+
 class MergeDuplicatesSummaryView(LoginRequiredMixin, View):
     """
     View to show merge summary before final merge.
@@ -183,13 +227,20 @@ class MergeDuplicatesSummaryView(LoginRequiredMixin, View):
         # Get master record selection
         master_record_selection = request.POST.get("master_record_select", "record_1")
 
-        if not object_id or not content_type_id or not duplicate_ids:
+        # Ids that are not plain integers can never match a record.
+        duplicate_ids = [d for d in duplicate_ids if _is_valid_pk(d)]
+
+        if (
+            not _is_valid_pk(object_id)
+            or not _is_valid_pk(content_type_id)
+            or not duplicate_ids
+        ):
             messages.error(request, gettext("Missing required parameters."))
             return HttpResponse(gettext("Missing required parameters."), status=400)
 
         try:
             # Get the model and main object
-            django_content_type = ContentType.objects.get(pk=content_type_id)
+            django_content_type = HorillaContentType.objects.get(pk=content_type_id)
             Model = django_content_type.model_class()
 
             if not Model:
@@ -202,6 +253,14 @@ class MergeDuplicatesSummaryView(LoginRequiredMixin, View):
             if selected_objects.count() == 0:
                 messages.error(request, gettext("No duplicates selected."))
                 return HttpResponse(gettext("No duplicates selected."), status=400)
+
+            if has_locked_record(main_object, *selected_objects):
+                messages.error(request, LOCKED_MERGE_MESSAGE)
+                return HttpResponse(LOCKED_MERGE_MESSAGE, status=403)
+
+            if lacks_merge_access(request.user, main_object, *selected_objects):
+                messages.error(request, NO_MERGE_PERMISSION_MESSAGE)
+                return HttpResponse(NO_MERGE_PERMISSION_MESSAGE, status=403)
 
             # Build summary data - map field selections to actual fields
             fields_list = list(iter_model_fields_for_merge(Model))
@@ -227,7 +286,7 @@ class MergeDuplicatesSummaryView(LoginRequiredMixin, View):
                         record_index = 1
 
                 # Get the selected record and its value
-                if record_index < selected_objects.count():
+                if 0 <= record_index < selected_objects.count():
                     selected_record = list(selected_objects)[record_index]
                     try:
                         field_value = getattr(selected_record, field.name, None)
@@ -261,7 +320,7 @@ class MergeDuplicatesSummaryView(LoginRequiredMixin, View):
 
             master_record = (
                 list(selected_objects)[master_index]
-                if master_index < selected_objects.count()
+                if 0 <= master_index < selected_objects.count()
                 else list(selected_objects)[0]
             )
 
@@ -279,6 +338,9 @@ class MergeDuplicatesSummaryView(LoginRequiredMixin, View):
 
             return render(request, "duplicates/merge_summary.html", context)
 
+        except (Http404, HorillaContentType.DoesNotExist) as e:
+            messages.error(request, e)
+            return HttpResponse(str(e), status=404)
         except Exception as e:
             messages.error(
                 request,
@@ -313,13 +375,20 @@ class MergeDuplicatesView(LoginRequiredMixin, View):
         # Get master record selection
         master_record_selection = request.POST.get("master_record_select", "record_1")
 
-        if not object_id or not content_type_id or not duplicate_ids:
+        # Ids that are not plain integers can never match a record.
+        duplicate_ids = [d for d in duplicate_ids if _is_valid_pk(d)]
+
+        if (
+            not _is_valid_pk(object_id)
+            or not _is_valid_pk(content_type_id)
+            or not duplicate_ids
+        ):
             messages.error(request, gettext("Missing required parameters."))
             return self._reload_tab(request, object_id, content_type_id)
 
         try:
             # Get the model
-            django_content_type = ContentType.objects.get(pk=content_type_id)
+            django_content_type = HorillaContentType.objects.get(pk=content_type_id)
             Model = django_content_type.model_class()
 
             if not Model:
@@ -332,6 +401,20 @@ class MergeDuplicatesView(LoginRequiredMixin, View):
                 messages.error(request, gettext("No duplicates selected."))
                 return self._reload_tab(request, object_id, content_type_id)
 
+            if has_locked_record(*selected_objects) or has_locked_record(
+                Model.objects.filter(pk=object_id).first()
+            ):
+                messages.error(request, LOCKED_MERGE_MESSAGE)
+                return self._reload_tab(request, object_id, content_type_id)
+
+            if lacks_merge_access(
+                request.user,
+                Model.objects.filter(pk=object_id).first(),
+                *selected_objects,
+            ):
+                messages.error(request, NO_MERGE_PERMISSION_MESSAGE)
+                return self._reload_tab(request, object_id, content_type_id)
+
             # Determine master record
             master_index = 1  # Default to second column
             if master_record_selection.startswith("record_"):
@@ -342,7 +425,7 @@ class MergeDuplicatesView(LoginRequiredMixin, View):
 
             master_record = (
                 list(selected_objects)[master_index]
-                if master_index < selected_objects.count()
+                if 0 <= master_index < selected_objects.count()
                 else list(selected_objects)[0]
             )
 
@@ -366,7 +449,7 @@ class MergeDuplicatesView(LoginRequiredMixin, View):
                     except ValueError:
                         record_index = 1
 
-                if record_index < selected_objects.count():
+                if 0 <= record_index < selected_objects.count():
                     source_record = list(selected_objects)[record_index]
                     try:
                         source_value = getattr(source_record, field.name, None)
@@ -485,6 +568,9 @@ class MergeDuplicatesView(LoginRequiredMixin, View):
             # Reload the tab to show updated list
             return self._reload_tab(request, object_id, content_type_id)
 
+        except (Http404, HorillaContentType.DoesNotExist) as e:
+            messages.error(request, e)
+            return self._reload_tab(request, object_id, content_type_id)
         except Exception as e:
             messages.error(
                 request,
@@ -495,8 +581,13 @@ class MergeDuplicatesView(LoginRequiredMixin, View):
     def _reload_tab(self, request, object_id, content_type_id):
         """Reload the potential duplicates tab"""
 
-        url = reverse("duplicates:potential_duplicates_tab")
-        url += f"?object_id={object_id}&content_type_id={content_type_id}"
+        # The ids come from the request: encode them for the query string and
+        # escape the whole URL for the attribute, so a crafted value cannot
+        # break out of it.
+        query = urlencode(
+            {"object_id": object_id or "", "content_type_id": content_type_id or ""}
+        )
+        url = escape(f"{reverse('duplicates:potential_duplicates_tab')}?{query}")
 
         return HttpResponse(
             f'<div hx-get="{url}" hx-trigger="load" hx-target="#inner-tab-potential-duplicates-content" hx-swap="innerHTML"></div>'

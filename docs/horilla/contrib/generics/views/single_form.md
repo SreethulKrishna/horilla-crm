@@ -18,6 +18,10 @@ It supports:
 
 Template: `single_form_view.html`
 
+`{% block form_fields %}` and `{% block condition_section %}` are the two override points. A subclass template (for example `forecast_target_form.html`) replaces the generated fields or the condition rows and keeps the shell: form tag, CSRF, header, errors, scroll area, and save button.
+
+When the form has field errors, `partials/form_error_summary.html` lists them as **Please check this field** or **Please check these fields**, with a link that scrolls to that field. The chips wrap inside the box, and the box is shown only when the form has more than 8 visible fields (a small form shows the error under each field). The red message under a field or above the form is a separate box. The shared tag for that box is `{% error_box %}` ([components.md](../templatetags/horilla_tags/components.md)). `single_form_view.html` uses it for the non-field errors (`size="sm"`) and for each field's errors. The field area scrolls (`max-h-[620px]` when `modal_height` is set, otherwise `modal_height_class`).
+
 ---
 
 ## Class: `HorillaSingleFormView`
@@ -37,6 +41,7 @@ class HorillaSingleFormView(FormViewCommonMixin, FormView):
 | `full_width_fields` | `None` | Fields rendered full width. |
 | `dynamic_create_fields` | `None` | FK/M2M fields that support inline dynamic create. |
 | `hidden_fields` | `[]` | Hard-hidden form fields. |
+| `unrestricted_fields` | `[]` | Relation fields whose dropdown is not limited to the records the user may view (see `HorillaModelForm`). Passed to the form as `unrestricted_fields`. |
 | `condition_fields` | `None` | Enables condition-row UI (rule builder style). |
 | `condition_model` | `None` | Related condition model for condition-row persistence. |
 | `condition_field_choices` | `None` | Optional predefined choices for condition fields. |
@@ -45,7 +50,7 @@ class HorillaSingleFormView(FormViewCommonMixin, FormView):
 | `condition_hx_include` | `None` | HTMX include selector for dynamic condition widgets. |
 | `condition_order_by` | `["created_at"]` | Existing condition ordering in edit mode. |
 | `content_type_field` | `None` | Enables auto model-name extraction from content type. |
-| `multi_step_url_name` | `None` | URL mapping to alternate wizard form. |
+| `form_mode` | `[]` | Mode switcher entries (see [form_mixin.md](toolkit/form_mixin.md)); empty → Default Form fallback. |
 | `detail_url_name` | `None` | On create success, optional HX redirect target. |
 | `duplicate_mode` | `False` | Duplicate behavior flag (`?duplicate=true` in edit path). |
 | `save_and_new` | `True` | Create-mode save-and-open-new workflow. |
@@ -80,7 +85,11 @@ Handled by FormView submit flow -> `form_valid` / `form_invalid`.
 
 ---
 
-## Dynamic form generation (`get_form_class`)
+## Form class resolution (`get_form_class`)
+
+When `form_class` is set (e.g. `UserFormSingle`), the view returns the **composed** subclass from `resolve_form_class()` when extension apps registered `_inherit_form` against that path (e.g. `UserFormSingleExtended`). Dynamic forms skip composition.
+
+## Dynamic form generation
 
 If `form_class` is not provided and `model` exists:
 
@@ -91,7 +100,7 @@ That builder uses:
 - `model`, `fields`, `exclude`,
 - `full_width_fields`, `dynamic_create_fields`,
 - `condition_fields`, `condition_model`, `condition_field_choices`,
-- `hidden_fields`,
+- `hidden_fields`, `unrestricted_fields`,
 - field permissions (`hidden` / `readonly` / `readwrite`),
 - duplicate/create/update mode rules.
 
@@ -111,6 +120,7 @@ Adds a rich kwargs set to the form:
 - filtered `dynamic_create_fields`
 - condition metadata (`condition_fields`, model, choices, relation names)
 - `hidden_fields`
+- `unrestricted_fields` (only when set)
 - `condition_hx_include`
 - `field_permissions`
 - `duplicate_mode`
@@ -153,7 +163,7 @@ Main keys:
 - `view_id`,
 - model identity (`model_name`, `app_label`),
 - `hx_attrs` (default hx-post/target/swap/enctype merged with custom `self.hx_attrs`),
-- `multi_step_url` (alternate wizard link),
+- `form_mode` (resolved mode switcher list from `resolve_form_mode()`),
 - `field_permissions`.
 
 Condition-specific context is enriched via:
@@ -267,7 +277,7 @@ Provided by `FormViewCommonMixin`:
 ## Example 1: Standard single create/update form
 
 ```python
-from django.contrib.auth.mixins import LoginRequiredMixin
+from horilla.auth.mixins import LoginRequiredMixin
 from django.utils.decorators import method_decorator
 from horilla.utils.decorators import htmx_required, permission_required_or_denied
 from horilla.urls import reverse_lazy
@@ -288,7 +298,24 @@ class TicketSingleFormView(LoginRequiredMixin, HorillaSingleFormView):
     form_title = "Ticket"
     save_and_new = True
     detail_url_name = "myapp:ticket_detail"
-    multi_step_url_name = {"create": "myapp:ticket_create", "edit": "myapp:ticket_edit"}
+    form_mode = [
+        {
+            "title": _("Single-Step Form"),
+            "url_name": {
+                "create": "myapp:ticket_create_single",
+                "edit": "myapp:ticket_edit_single",
+            },
+            "active": True,
+        },
+        {
+            "title": _("Multi-Step Form"),
+            "url_name": {
+                "create": "myapp:ticket_create",
+                "edit": "myapp:ticket_edit",
+            },
+            "active": False,
+        },
+    ]
     view_id = "ticket-single-form"
 ```
 
@@ -371,6 +398,98 @@ Form submission uses `hx_attrs` generated by context:
 - `hx-target=#<view_id>-container`
 - `hx-swap=outerHTML`
 - multipart enabled for file upload.
+
+---
+
+---
+
+## Example 5: `@cached_property` form_url (create vs. update routing)
+
+Used in activity views (`CallCreateForm`, `EventCreateForm`, `MeetingsCreateForm`) to avoid a conditional on every request:
+
+```python
+from functools import cached_property
+from horilla.urls import reverse_lazy
+
+class CallCreateForm(ActivityOwnerPermissionMixin, LoginRequiredMixin, HorillaSingleFormView):
+    model = Activity
+    form_class = LogCallForm
+
+    @cached_property
+    def form_url(self):
+        if self.kwargs.get("pk"):
+            return reverse_lazy("activity:call_update_form", kwargs={"pk": self.kwargs["pk"]})
+        return reverse_lazy("activity:call_create_form")
+```
+
+The property is computed once per request cycle and cached — safe because `self.kwargs` is set before any attribute access during dispatch.
+
+---
+
+## Example 6: Conditional field toggle via dedicated POST endpoint
+
+`MeetingsCreateForm` re-renders the form in-place when `is_online` is toggled, without saving:
+
+```python
+class MeetingsCreateForm(ActivityOwnerPermissionMixin, LoginRequiredMixin, HorillaSingleFormView):
+    model = Activity
+    form_class = MeetingsForm
+    _toggle_field = "is_online"
+
+    def post(self, request, *args, **kwargs):
+        if request.POST.get("_toggle_field") == self._toggle_field:
+            # Re-render form with toggled state — does NOT save
+            form = self.get_form()
+            return self.render_to_response(self.get_context_data(form=form))
+        return super().post(request, *args, **kwargs)
+```
+
+Template wires the toggle as a standard HTMX form submit with the hidden `_toggle_field` input.
+
+---
+
+## Example 7: Feature-flag mixin blocking access
+
+`TeamSellingRequiredMixin` (in `opportunity_team.py`) gates entire view trees behind a feature flag:
+
+```python
+class TeamSellingRequiredMixin:
+    def dispatch(self, request, *args, **kwargs):
+        if not team_selling_is_enabled():
+            if request.headers.get("HX-Request"):
+                response = HttpResponse(status=204)
+                response["HX-Redirect"] = reverse("opportunities:team_selling_setup")
+                return response
+            return HttpResponseForbidden()
+        return super().dispatch(request, *args, **kwargs)
+```
+
+HTMX requests get a 204 + `HX-Redirect` header so the browser navigates without a full reload. Non-HTMX requests receive a 403.
+
+---
+
+## Example 8: Multi-instance creation with duplicate check
+
+`OpportunityTeamMemberCreateView` uses condition rows to create multiple members in one submit:
+
+```python
+class OpportunityTeamMemberCreateView(LoginRequiredMixin, HorillaSingleFormView):
+    model = OpportunityTeamMember
+    form_class = OpportunityTeamMemberForm
+    condition_fields = ["user", "team_role", "opportunity_access_level"]
+    condition_model = None  # each row → one new instance
+
+    def check_duplicate_instance(self, row_data, unique_check_cache, form):
+        key = (row_data.get("user"), row_data.get("team"))
+        if key in unique_check_cache:
+            return _("This user is already a member of the team.")
+        return None
+
+    def update_unique_check_cache(self, row_data, unique_check_cache, instance):
+        unique_check_cache.add((row_data.get("user"), row_data.get("team")))
+```
+
+Each non-empty condition row produces one `OpportunityTeamMember` instance; duplicates within the same submit are caught by `check_duplicate_instance`.
 
 ---
 

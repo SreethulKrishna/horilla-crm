@@ -7,14 +7,12 @@ Used by step1, step2, step3, step4, aux_views.
 # Standard library imports
 import logging
 
-# Third-party imports (Django)
-from django.contrib.auth.mixins import LoginRequiredMixin
-from django.views.generic import TemplateView
+from horilla.apps import apps
 
 # First party imports (Horilla)
-from horilla.apps import apps
-from horilla.contrib.generics.views import HorillaTabView
-from horilla.registry.feature import FEATURE_REGISTRY
+from horilla.auth.mixins import LoginRequiredMixin
+from horilla.contrib.generics.views import HorillaNavView, HorillaTabView
+from horilla.registry.feature import FEATURE_REGISTRY, get_feature_options
 from horilla.urls import reverse_lazy
 from horilla.utils.decorators import (
     htmx_required,
@@ -22,6 +20,7 @@ from horilla.utils.decorators import (
     permission_required_or_denied,
 )
 from horilla.utils.translation import gettext_lazy as _
+from horilla.views.generic import TemplateView
 
 logger = logging.getLogger(__name__)
 
@@ -39,6 +38,16 @@ IMPORT_EXCLUDED_FIELDS = [
 ]
 
 
+def get_import_excluded_fields(model):
+    """
+    Fields left out of import mapping: the shared list above plus the model's own
+    ``exclude_fields`` option for the "import_data" feature, set when the model is
+    registered (see ``register_model_for_feature(..., options=...)``).
+    """
+    options = get_feature_options("import_data", model)
+    return IMPORT_EXCLUDED_FIELDS + list(options.get("exclude_fields", []))
+
+
 def get_model_verbose_name(module_name, app_label):
     """Get the verbose name of a model from its module name and app label."""
     if not module_name or not app_label:
@@ -52,10 +61,64 @@ def get_model_verbose_name(module_name, app_label):
         return module_name
 
 
+def get_field_verbose_names(module_name, app_label, field_names):
+    """Return the readable names of the given model fields, falling back to the raw names."""
+    labels = []
+    try:
+        model = apps.get_model(app_label, module_name)
+    except (LookupError, AttributeError, ValueError):
+        return list(field_names or [])
+    for name in field_names or []:
+        try:
+            labels.append(str(model._meta.get_field(name).verbose_name))
+        except Exception:  # pylint: disable=broad-exception-caught
+            labels.append(name)
+    return labels
+
+
+def get_unused_columns(import_data):
+    """Columns of the uploaded file that no field is mapped to."""
+    used = set((import_data.get("field_mappings") or {}).values())
+    return [h for h in import_data.get("headers", []) if h not in used]
+
+
+def count_importable_fields(module_name, app_label):
+    """How many of the model's fields can be mapped on the import mapping step."""
+    # Local import: step2 imports this module
+    from .step2 import ImportStep2View
+
+    try:
+        return len(ImportStep2View().get_model_fields(module_name, app_label))
+    except Exception:  # pylint: disable=broad-exception-caught
+        return 0
+
+
 class ImportView(LoginRequiredMixin, TemplateView):
     """A generic class-based view for rendering the Horilla import data page."""
 
     template_name = "import/import_view.html"
+
+
+@method_decorator(htmx_required, name="dispatch")
+@method_decorator(
+    permission_required_or_denied("core.can_view_horilla_import"),
+    name="dispatch",
+)
+class ImportNavbar(LoginRequiredMixin, HorillaNavView):
+    """
+    Navbar for the Horilla import data page.
+    """
+
+    nav_title = _("Import Data")
+    nav_description = _("Bulk import records from a file.")
+    main_url = reverse_lazy("core:import_view")
+    nav_width = False
+    all_view_types = False
+    recently_viewed_option = False
+    filter_option = False
+    one_view_only = True
+    reload_option = False
+    search_option = False
 
 
 @method_decorator(
@@ -174,7 +237,7 @@ class ImportDataView(TemplateView):
     def _format_model_info(self, model):
         return {
             "name": model.__name__,
-            "label": model._meta.verbose_name.title(),
+            "label": model._meta.verbose_name,
             "app_label": model._meta.app_label,
             "module": model.__module__,
         }

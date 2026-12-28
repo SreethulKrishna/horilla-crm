@@ -1,46 +1,62 @@
 {% extends "settings/settings.html" %}
-{% load static horilla_tags i18n %}
-
 {% block settings %}
-    <div id="forecast-target-view">
+    <div id="forecast-target-view" class="h-full flex flex-col">
+        <div id="navBar" class="flex-shrink-0" hx-get="{{ nav_url }}" hx-trigger="load"></div>
         {% if not has_company %}
-            <div class="flex justify-between items-center h-20"></div>
-            <img
-                src="{% static 'assets/img/activate-company.svg' %}"
-                alt="{% trans 'Activate company' %}"
-                class="w-60 m-auto mb-4 mt-5"
-            >
-            <p class="text-sm text-center mb-3">{% trans "Please create or activate your company." %}</p>
+            {% include "components/empty_states/activate_company.html" %}
         {% elif not has_forecast_types %}
-            <img
-                src="{% static 'assets/img/not-found.svg' %}"
-                alt="{% trans 'Not found' %}"
-                class="w-60 m-auto mb-4 mt-5"
-            >
-            <p class="text-sm text-center mb-3">{% trans 'No Forecast Type set. Set it from settings.' %}</p>
-            {% has_perm "forecast.add_forecastytpe"  as add_forcasttype %}
-            {% if  add_forcasttype %}
-                <button
-                    onclick="window.location.href='crm/forecast/forecast-type-view/'"
-                    class="text-sm px-4 py-2 bg-primary-600 rounded-md hover:bg-primary-800 transition duration-300 text-[white] m-auto flex"
-                >
-                    {% trans "Go To Forecast Type" %}
-                </button>
-            {% endif %}
+            <div class="flex-1 flex flex-col items-center justify-center">
+                {% trans "No Forecast Type set. Set it from settings." as empty_state_message %}
+                {% include "components/empty_state.html" with message=empty_state_message %}
+                {% has_perm "forecast.add_forecastytpe"  as add_forcasttype %}
+                {% if  add_forcasttype %}
+                    {% url 'forecast:forecast_type_view' as forecast_type_url %}
+                    {% btn _("Go To Forecast Type") tag="a" href=forecast_type_url extra_class="flex" %}
+                {% endif %}
+            </div>
         {% else %}
-            <div id="navBar" hx-get="{{ nav_url }}" hx-trigger="load"></div>
             <div
                 id="forecastFilters"
+                class="flex-shrink-0"
                 hx-get="{% url 'forecast:forecast_target_filters_view' %}?forecast_type={{ current_forecast_type_id|default_if_none:'' }}&period={{ current_period_id|default_if_none:'' }}"
                 hx-trigger="load"
             >
             </div>
             <div
                 id="mainSession"
+                class="flex-1 min-h-0 flex flex-col"
                 hx-get="{{ list_url }}?forecast_type={{ current_forecast_type_id|default_if_none:'' }}&period={{ current_period_id|default_if_none:'' }}"
                 hx-trigger="load"
             >
             </div>
         {% endif %}
     </div>
+    <script>
+        // The list's reload button refreshes only the list. The role totals above it come
+        // from the same response, so after an edit, a delete or a role total change they
+        // are taken from that response and put in place of the old ones.
+        if (!window.forecastRoleTargetsSync) {
+            window.forecastRoleTargetsSync = true;
+            document.addEventListener('htmx:afterRequest', function (event) {
+                const elt = event.detail.elt;
+                if (!elt || elt.id !== 'reloadButton' || !event.detail.successful) return;
+                const holder = document.createElement('div');
+                holder.innerHTML = event.detail.xhr.responseText || '';
+                const fresh = holder.querySelector('#role-targets-section');
+                const old = document.getElementById('role-targets-section');
+                if (old && fresh) {
+                    old.replaceWith(fresh);
+                    if (window.htmx) htmx.process(fresh);
+                } else if (old && !fresh) {
+                    old.remove();
+                } else if (!old && fresh) {
+                    const list = document.getElementById('forecast-target-list');
+                    if (list && list.parentNode) {
+                        list.parentNode.insertBefore(fresh, list);
+                        if (window.htmx) htmx.process(fresh);
+                    }
+                }
+            });
+        }
+    </script>
 {% endblock %}

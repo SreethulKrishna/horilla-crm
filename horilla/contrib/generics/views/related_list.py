@@ -8,21 +8,28 @@ import logging
 import re
 
 from django.contrib import messages
-from django.contrib.auth.mixins import LoginRequiredMixin
 from django.contrib.contenttypes.fields import GenericRelation
-from django.template.loader import render_to_string
 
 # Third-party imports (Django)
-from django.views.generic import DetailView
+from django.template.loader import render_to_string
+
+from horilla.apps import apps
 
 # First party imports (Horilla)
-from horilla.apps import apps
+from horilla.auth.mixins import LoginRequiredMixin, login_redirect
 from horilla.contrib.core.models import HorillaContentType
 from horilla.contrib.utils.methods import get_section_info_for_model
-from horilla.http import HttpNotFound, HttpResponse
 from horilla.shortcuts import render
+from horilla.urls import reverse
 from horilla.utils.decorators import htmx_required, method_decorator
-from horilla.utils.translation import gettext_lazy as _
+from horilla.views.generic import DetailView
+from horilla.web import HttpNotFound, HttpResponse
+
+from .details import (
+    check_child_delete_access,
+    check_record_access,
+    check_record_change_access,
+)
 
 # Local imports
 from .list import HorillaListView
@@ -52,6 +59,36 @@ class HorillaRelatedListSectionView(DetailView):
         if hasattr(cls, "model") and cls.model:
             HorillaRelatedListSectionView._view_registry[cls.model] = cls
 
+    def dispatch(self, request, *args, **kwargs):
+        """Verify the user can access the parent record before loading related lists."""
+        if not request.user.is_authenticated:
+            return login_redirect(request)
+        try:
+            # Fetch once; get_object() reuses self.object for the rest of the request.
+            self.object = self.get_object()
+        except Exception:
+            return HttpResponse("Record not found", status=404)
+        if not check_record_access(request.user, self.object):
+            return render(request, "403.html", status=403)
+        return super().dispatch(request, *args, **kwargs)
+
+    def get_object(self, queryset=None):
+        """Return the parent record, reusing ``self.object`` when already loaded."""
+        if getattr(self, "object", None) is not None:
+            return self.object
+        self.object = super().get_object(queryset=queryset)
+        return self.object
+
+    def _can_add_to_related(self):
+        """True if the user can change the parent (gates related-list add UI)."""
+        obj = getattr(self, "object", None)
+        if obj is None:
+            try:
+                obj = self.get_object()
+            except Exception:
+                return False
+        return check_record_change_access(self.request.user, obj)
+
     def get_related_lists_metadata(self):
         """
         Get metadata for related lists (for tab navigation), including custom related lists.
@@ -73,7 +110,7 @@ class HorillaRelatedListSectionView(DetailView):
 
             related_model = field.related_model
             config = related_config.get(field.name, {})
-            default_title = related_model._meta.verbose_name_plural.title()
+            default_title = related_model._meta.verbose_name_plural
 
             related_lists.append(
                 {
@@ -94,7 +131,7 @@ class HorillaRelatedListSectionView(DetailView):
                 related_model = apps.get_model(
                     custom_config["app_label"], custom_config["model_name"]
                 )
-                default_title = related_model._meta.verbose_name_plural.title()
+                default_title = related_model._meta.verbose_name_plural
 
                 related_lists.append(
                     {
@@ -212,13 +249,14 @@ class HorillaRelatedListSectionView(DetailView):
             config = self.related_list_config.get(field.name, {})
             dropdown_actions = config.get("dropdown_actions", [])
             custom_buttons = config.get("custom_buttons", [])
-            default_title = related_model._meta.verbose_name_plural.title()
+            default_title = related_model._meta.verbose_name_plural
 
             list_view = self.create_generic_list_view_instance(
                 model=related_model,
                 queryset=queryset[: self.max_items_per_list],
                 config=config,
                 view_id=field.name,
+                parent_obj=obj,
             )
 
             rendered_html = self.render_generic_list_view(list_view)
@@ -233,6 +271,7 @@ class HorillaRelatedListSectionView(DetailView):
                 "can_add": config.get("can_add", True),
                 "add_url": config.get("add_url", ""),
                 "button_name": config.get("button_name"),
+                "description": config.get("description", ""),
                 "field_obj": field,
                 "rendered_content": rendered_html,
                 "dropdown_actions": dropdown_actions,
@@ -248,11 +287,10 @@ class HorillaRelatedListSectionView(DetailView):
         This method ensures CompanyFilteredManager is invoked by querying the related model directly.
         """
         try:
-
             related_model = apps.get_model(
                 custom_config["app_label"], custom_config["model_name"]
             )
-            default_title = related_model._meta.verbose_name_plural.title()
+            default_title = related_model._meta.verbose_name_plural
             config = custom_config.get("config", {})
             dropdown_actions = config.get("dropdown_actions", [])
 
@@ -335,6 +373,7 @@ class HorillaRelatedListSectionView(DetailView):
                 queryset=queryset,
                 config=config,
                 view_id=custom_name,
+                parent_obj=obj,
             )
             rendered_html = self.render_generic_list_view(list_view)
 
@@ -348,6 +387,7 @@ class HorillaRelatedListSectionView(DetailView):
                 "can_add": config.get("can_add", True),
                 "add_url": config.get("add_url", ""),
                 "button_name": config.get("button_name"),
+                "description": config.get("description", ""),
                 "field_obj": None,
                 "rendered_content": rendered_html,
                 "dropdown_actions": dropdown_actions,
@@ -355,7 +395,6 @@ class HorillaRelatedListSectionView(DetailView):
                 "is_custom": True,
             }
         except Exception as e:
-
             logger.error(
                 "Error building custom related list %s: %s",
                 custom_name,
@@ -410,7 +449,7 @@ class HorillaRelatedListSectionView(DetailView):
 
         annotations = {}
 
-        for col_verbose, col_field in columns:
+        for _, col_field in columns:
             if "__" in col_field and col_field.startswith(intermediate_field):
                 field_parts = col_field.split("__", 1)
 
@@ -440,7 +479,71 @@ class HorillaRelatedListSectionView(DetailView):
 
         return annotations
 
-    def create_generic_list_view_instance(self, model, queryset, config, view_id=None):
+    def _rewrite_actions_for_parent_permissions(self, actions, parent_obj):
+        """
+        Gate edit/delete row actions on the parent record's permissions only.
+
+        - Edit: shown when the user may change the parent (global change, or the
+          own permission on a record they own, or a grant); child-model
+          permissions are not needed.
+        - Delete: shown when the user may change or delete the parent.
+        - Otherwise the action is removed.
+        Every row follows the parent, whoever created the row.
+        """
+        user = self.request.user
+        app = parent_obj._meta.app_label
+        model = parent_obj._meta.model_name
+        has_global_change = user.is_superuser or user.has_perm(f"{app}.change_{model}")
+        can_change = has_global_change or check_record_change_access(user, parent_obj)
+        can_delete = check_child_delete_access(user, parent_obj)
+
+        _CHANGE_KEYWORDS = {"edit", "change", "update"}
+        _DELETE_KEYWORDS = {"delete", "remove"}
+
+        _STRIP_KEYS = {
+            "permission",
+            "own_permission",
+            "owner_field",
+            "owner_method",
+            "intermediate_model",
+            "intermediate_field",
+            "parent_field",
+        }
+
+        rewritten = []
+        for action in actions:
+            if isinstance(action, tuple):
+                action = action[0] if action else None
+            if not isinstance(action, dict):
+                continue
+
+            action_label = str(action.get("action", "")).lower()
+            if action.get("own_record_permissions"):
+                # The row is a record in its own right (e.g. an opportunity listed
+                # on an account or contact), not a child of the parent, so its
+                # edit and delete follow that record's own permissions, whatever
+                # the user may do with the parent. The icon then shows only when
+                # the action will work.
+                rewritten.append(
+                    {k: v for k, v in action.items() if k != "own_record_permissions"}
+                )
+                continue
+            if any(k in action_label for k in _CHANGE_KEYWORDS):
+                if not can_change:
+                    continue  # no change access at all → hide action entirely
+                # Rows of a related list belong to the record: whoever may change
+                # the record may edit every row, whoever created it.
+                action = {k: v for k, v in action.items() if k not in _STRIP_KEYS}
+            elif any(k in action_label for k in _DELETE_KEYWORDS):
+                if not can_delete:
+                    continue  # no change/delete access → hide action entirely
+                action = {k: v for k, v in action.items() if k not in _STRIP_KEYS}
+            rewritten.append(action)
+        return rewritten
+
+    def create_generic_list_view_instance(
+        self, model, queryset, config, view_id=None, parent_obj=None
+    ):
         """
         Create and configure HorillaListView instance
         """
@@ -448,20 +551,40 @@ class HorillaRelatedListSectionView(DetailView):
         section = section_info.get("section", "")
 
         col_attrs = config.get("col_attrs", [])
+        related_app = model._meta.app_label
+        related_model_name = model._meta.model_name
+        related_view_perm = f"{related_app}.view_{related_model_name}"
+        related_view_own_perm = f"{related_app}.view_own_{related_model_name}"
+        related_owner_fields = getattr(model, "OWNER_FIELDS", [])
         for col_attr in col_attrs:
-            for field_name, attrs in col_attr.items():
-                if isinstance(attrs, dict):
-                    for key, value in attrs.items():
-                        if key in [
-                            "hx-get",
-                            "hx-post",
-                            "hx-delete",
-                            "href",
-                        ] and isinstance(value, str):
-                            value = re.sub(r"([&?])section=[^&]*", "", value)
-                            value = value.replace("?&", "?").rstrip("&").rstrip("?")
-                            separator = "&" if "?" in value else "?"
-                            attrs[key] = f"{value}{separator}section={section}"
+            for _, attrs in col_attr.items():
+                if not isinstance(attrs, dict):
+                    continue
+                for key, value in list(attrs.items()):
+                    if key in ("hx-get", "hx-post", "hx-delete", "href") and isinstance(
+                        value, str
+                    ):
+                        value = re.sub(r"([&?])section=[^&]*", "", value)
+                        value = value.replace("?&", "?").rstrip("&").rstrip("?")
+                        separator = "&" if "?" in value else "?"
+                        attrs[key] = f"{value}{separator}section={section}"
+                # Always set permission keys to the related model's view permission
+                # so the template's col_attr_has_permission tag gates the link
+                # per-row. Overwrite whatever the config had — the related model's
+                # view permission is the correct gate for row navigation links.
+                if (
+                    "permission" in attrs
+                    or "own_permission" in attrs
+                    or "hx-get" in attrs
+                    or "href" in attrs
+                ):
+                    attrs["permission"] = related_view_perm
+                    attrs["own_permission"] = related_view_own_perm
+                    if related_owner_fields:
+                        attrs["owner_field"] = related_owner_fields[0]
+                    else:
+                        attrs.pop("owner_field", None)
+                        attrs.pop("owner_method", None)
 
         list_view = HorillaListView()
         list_view.model = model
@@ -470,18 +593,29 @@ class HorillaRelatedListSectionView(DetailView):
         columns = self.get_columns_for_model(model, config)
         list_view.columns = columns
         actions = config.get("actions", [])
+        if parent_obj is not None:
+            actions = self._rewrite_actions_for_parent_permissions(actions, parent_obj)
         actions_method = config.get("action_method")
         list_view.actions = actions
         list_view.action_method = actions_method
         list_view.col_attrs = col_attrs
         list_view.bulk_select_option = False
         list_view.filterset_class = None
-        list_view.table_width = False
         list_view.view_id = f"{view_id}-content" if view_id else None
-        list_view.main_url = self.request.path
+        list_view.main_session_id = list_view.view_id
+        if parent_obj is not None and view_id:
+            class_name = self.request.GET.get("class_name", "")
+            list_view.main_url = (
+                f"{reverse('generics:related_list_content', kwargs={'pk': parent_obj.pk})}"
+                f"?field_name={view_id}"
+                f"&model_name={parent_obj.__class__.__name__}"
+                f"&class_name={class_name}"
+            )
+        else:
+            list_view.main_url = self.request.path
         list_view.search_url = self.request.path
-        list_view.table_height_as_class = "h-[calc(_100vh_-_520px_)]"
         list_view.owner_filtration = False
+        list_view.no_record_fit_height = False
         return list_view
 
     def render_generic_list_view(self, list_view):
@@ -566,32 +700,56 @@ class HorillaRelatedListContentView(LoginRequiredMixin, DetailView):
         return HorillaRelatedListSectionView
 
     def get_queryset(self):
-        """Dynamically resolve the model and app_label from model_name query parameter."""
+        """Resolve parent model once per request (avoids duplicate ContentType hits)."""
+        if getattr(self, "_cached_queryset", None) is not None:
+            return self._cached_queryset
+
         model_name = self.request.GET.get("model_name")
-        if not model_name:
-            raise HttpNotFound("model_name parameter is required")
-        try:
-            content_type = HorillaContentType.objects.get(model=model_name.lower())
-            app_label = content_type.app_label
-            model = apps.get_model(app_label=app_label, model_name=model_name)
-            return model.objects.all()
-        except Exception as e:
-            messages.error(self.request, e)
-            raise HttpNotFound(e)
+        class_name = self.request.GET.get("class_name")
+        model = None
+
+        # Prefer registry lookup when class_name is present (no ContentType query).
+        if class_name:
+            for (
+                reg_model,
+                view_cls,
+            ) in HorillaRelatedListSectionView._view_registry.items():
+                if view_cls.__name__ == class_name:
+                    model = reg_model
+                    break
+
+        if model is None:
+            if not model_name:
+                raise HttpNotFound("model_name parameter is required")
+            try:
+                content_type = HorillaContentType.objects.get(model=model_name.lower())
+                model = apps.get_model(
+                    app_label=content_type.app_label, model_name=model_name
+                )
+            except Exception as e:
+                messages.error(self.request, e)
+                raise HttpNotFound(e) from e
+
+        self._cached_queryset = model.objects.all()
+        return self._cached_queryset
 
     def get(self, request, *args, **kwargs):
         """Load and render related list content for the given field_name."""
         self.object = self.get_object()
+        if not check_record_access(request.user, self.object):
+            return render(request, "403.html", status=403)
         field_name = request.GET.get("field_name")
         class_name = request.GET.get("class_name")
 
         if not field_name:
             return HttpResponse("Field name required", status=400)
 
-        model = self.get_queryset().model
+        model = self.object.__class__
         parent_view_class = self.get_parent_view_class(model, class_name)
         parent_view = parent_view_class()
         parent_view.request = request
+        parent_view.kwargs = getattr(self, "kwargs", kwargs)
+        parent_view.object = self.object
         parent_view.model = model
         parent_view.excluded_related_lists = getattr(
             parent_view_class, "excluded_related_lists", []
@@ -602,10 +760,23 @@ class HorillaRelatedListContentView(LoginRequiredMixin, DetailView):
                 f"No valid related field found for field_name: {field_name}", status=404
             )
 
+        # "Add Column to List" is only shown to users with global view permission
+        # on the related model. view_own is not sufficient — column layout changes
+        # affect all users, so this is gated on the unrestricted view permission.
+        related_model = related_list_data.get("model")
+        can_add_column = False
+        if related_model:
+            r_app = related_model._meta.app_label
+            r_model = related_model._meta.model_name
+            user = request.user
+            if user.is_superuser or user.has_perm(f"{r_app}.view_{r_model}"):
+                can_add_column = True
+
         context = {
             "related_list": related_list_data,
             "object": self.object,
             "class_name": class_name,
+            "can_add_column": can_add_column,
         }
 
         return render(request, self.template_name, context)

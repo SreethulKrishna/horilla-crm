@@ -4,18 +4,22 @@
 from urllib.parse import urlencode
 
 # Third-party imports (Django)
-from django.contrib.auth.mixins import LoginRequiredMixin
-from django.utils.functional import cached_property  # type: ignore
-from django.views import View
+from django.contrib import messages
+from django.template.loader import render_to_string
 
-# First-party / Horilla imports
-from horilla.contrib.core.utils import is_owner
+# First party imports (Horilla)
+from horilla.auth.mixins import LoginRequiredMixin
+from horilla.contrib.generics.templatetags.horilla_tags.components import error_box
 from horilla.contrib.generics.views import (
     HorillaRelatedListSectionView,
     HorillaSingleDeleteView,
     HorillaSingleFormView,
 )
-from horilla.http import HttpResponse
+from horilla.contrib.generics.views.details import (
+    check_child_delete_access,
+    check_record_change_access,
+)
+from horilla.contrib.utils.middlewares import get_active_company
 from horilla.shortcuts import get_object_or_404, render
 from horilla.urls import reverse_lazy
 from horilla.utils.decorators import (
@@ -23,9 +27,10 @@ from horilla.utils.decorators import (
     method_decorator,
     permission_required_or_denied,
 )
+from horilla.utils.functional import cached_property  # type: ignore
 from horilla.utils.translation import gettext_lazy as _
-
-# First-party / Horilla apps
+from horilla.views.generic import View
+from horilla.web import HttpResponse, HxTriggerResponse, ScriptResponse
 from horilla_crm.contacts.models import ContactAccountRelationship
 from horilla_crm.opportunities.models import (
     Opportunity,
@@ -33,18 +38,27 @@ from horilla_crm.opportunities.models import (
     OpportunitySettings,
     OpportunityStage,
 )
+from horilla_crm.opportunities.views.opportunity_split.manage import can_manage_splits
+
+# Local imports
+from .access import opportunity_view_required
 
 
-@method_decorator(
-    permission_required_or_denied(
-        ["opportunities.view_opportunity", "opportunities.view_own_opportunity"]
-    ),
-    name="dispatch",
-)
+@method_decorator(opportunity_view_required, name="dispatch")
 class OpportunityRelatedLists(LoginRequiredMixin, HorillaRelatedListSectionView):
     """Related lists section view for opportunities."""
 
     model = Opportunity
+
+    def _get_related_parent(self):
+        """Return the opportunity whose related lists are rendered, or None."""
+        obj = getattr(self, "object", None)
+        if obj is None:
+            try:
+                obj = self.get_object()
+            except Exception:
+                return None
+        return obj
 
     @cached_property
     def related_list_config(self):
@@ -107,20 +121,7 @@ class OpportunityRelatedLists(LoginRequiredMixin, HorillaRelatedListSectionView)
                                 "opportunity_roles__is_primary",
                             ),
                         ],
-                        "can_add": self.request.user.has_perm(
-                            "opportunities.add_opportunitycontactrole"
-                        )
-                        and (
-                            (
-                                is_owner(Opportunity, pk)
-                                and self.request.user.has_perm(
-                                    "opportunities.change_own_opportunity"
-                                )
-                            )
-                            or self.request.user.has_perm(
-                                "opportunities.change_opportunity"
-                            )
-                        ),
+                        "can_add": self._can_add_to_related(),
                         "add_url": reverse_lazy(
                             "opportunities:add_opportunity_contact_role"
                         ),
@@ -129,9 +130,10 @@ class OpportunityRelatedLists(LoginRequiredMixin, HorillaRelatedListSectionView)
                                 "action": "edit",
                                 "src": "/assets/icons/edit.svg",
                                 "img_class": "w-4 h-4",
-                                "permission": "opportunities.change_opportunitycontactrole",
-                                "own_permission": "opportunities.change_own_opportunitycontactrole",
-                                "owner_field": "created_by",
+                                # Follows the opportunity the contact is listed on.
+                                "permission": "opportunities.change_opportunity",
+                                "own_permission": "opportunities.change_own_opportunity",
+                                "owner_method": "is_change_granted",
                                 "intermediate_model": "OpportunityContactRole",
                                 "intermediate_field": "contact",
                                 "parent_field": "opportunity",
@@ -147,7 +149,12 @@ class OpportunityRelatedLists(LoginRequiredMixin, HorillaRelatedListSectionView)
                                 "action": "Delete",
                                 "src": "assets/icons/a4.svg",
                                 "img_class": "w-4 h-4",
-                                "permission": "opportunities.delete_opportunitycontactrole",
+                                "permission": "opportunities.change_opportunity",
+                                "own_permission": "opportunities.change_own_opportunity",
+                                "owner_method": "is_delete_granted",
+                                "intermediate_model": "OpportunityContactRole",
+                                "intermediate_field": "contact",
+                                "parent_field": "opportunity",
                                 "attrs": """
                                         hx-post="{get_opportunity_contact_role_delete_url}"
                                         hx-target="#deleteModeBox"
@@ -163,16 +170,10 @@ class OpportunityRelatedLists(LoginRequiredMixin, HorillaRelatedListSectionView)
                 },
             },
         }
-        add_perm = (
-            is_owner(Opportunity, pk)
-            and self.request.user.has_perm("opportunities.change_own_opportunity")
-        ) or self.request.user.has_perm("opportunities.change_opportunity")
+        add_perm = self._can_add_to_related()
         if OpportunitySettings.is_team_selling_enabled():
             custom_buttons = []
-            if (
-                self.request.user.has_perm("opportunities.add_opportunityteammember")
-                and add_perm
-            ):
+            if add_perm:
                 custom_buttons.extend(
                     [
                         {
@@ -185,7 +186,7 @@ class OpportunityRelatedLists(LoginRequiredMixin, HorillaRelatedListSectionView)
                             hx-indicator="#modalBox"
                         """,
                             "icon": "fa-solid fa-users",
-                            "class": "text-xs px-4 py-1.5 bg-primary-600 rounded-md hover:bg-primary-800 transition duration-300 text-white",
+                            "class": "outline outline-1 outline-offset-[-1px] outline-primary-600 rounded-md hover:bg-primary-300 transition duration-300 text-primary-600 bg-white cursor-pointer text-sm px-4 py-1",
                         },
                         {
                             "label": _("Add Members"),
@@ -197,7 +198,7 @@ class OpportunityRelatedLists(LoginRequiredMixin, HorillaRelatedListSectionView)
                             hx-indicator="#modalBox"
                         """,
                             "icon": "fa-solid fa-user-plus",
-                            "class": "text-xs px-4 py-1.5 bg-white border border-primary-600 text-primary-600 rounded-md hover:bg-primary-50 transition duration-300",
+                            "class": "bg-primary-600 rounded-md hover:bg-primary-800 transition duration-300 text-white text-sm px-4 py-1 cursor-pointer",
                         },
                     ]
                 )
@@ -224,7 +225,9 @@ class OpportunityRelatedLists(LoginRequiredMixin, HorillaRelatedListSectionView)
                         "action": "Edit",
                         "src": "/assets/icons/edit.svg",
                         "img_class": "w-4 h-4",
-                        "permission": "opportunities.change_opportunityteammember",
+                        "permission": "opportunities.change_opportunity",
+                        "own_permission": "opportunities.change_own_opportunity",
+                        "owner_method": "is_change_granted",
                         "attrs": """
                                     hx-get="{get_edit_url}"
                                     hx-target="#modalBox"
@@ -237,7 +240,9 @@ class OpportunityRelatedLists(LoginRequiredMixin, HorillaRelatedListSectionView)
                         "action": "Delete",
                         "src": "assets/icons/a4.svg",
                         "img_class": "w-4 h-4",
-                        "permission": "opportunities.delete_opportunityteammember",
+                        "permission": "opportunities.change_opportunity",
+                        "own_permission": "opportunities.change_own_opportunity",
+                        "owner_method": "is_change_granted",
                         "attrs": """
                                     hx-post="{get_delete_url}"
                                     hx-target="#deleteModeBox"
@@ -251,10 +256,7 @@ class OpportunityRelatedLists(LoginRequiredMixin, HorillaRelatedListSectionView)
             }
             if OpportunitySettings.is_split_enabled():
                 splits_custom_buttons = []
-                if (
-                    self.request.user.has_perm("opportunities.add_opportunitysplit")
-                    and add_perm
-                ):
+                if can_manage_splits(self.request.user, self._get_related_parent()):
                     splits_custom_buttons.append(
                         {
                             "label": _("Manage Opportunity Splits"),
@@ -266,7 +268,7 @@ class OpportunityRelatedLists(LoginRequiredMixin, HorillaRelatedListSectionView)
                             hx-swap="innerHTML"
                             onclick="openContentModal()"
                         """,
-                            "class": "text-xs px-4 py-1.5 bg-primary-600 rounded-md hover:bg-primary-800 transition duration-300 text-white",
+                            "class": "bg-primary-600 rounded-md hover:bg-primary-800 transition duration-300 text-white text-sm px-4 py-1 cursor-pointer",
                         }
                     )
                 config["splits"] = {
@@ -300,7 +302,13 @@ class OpportunityRelatedLists(LoginRequiredMixin, HorillaRelatedListSectionView)
                     "can_add": False,
                     "custom_buttons": splits_custom_buttons,
                 }
-                if self.request.user.has_perm("opportunities.delete_opportunitysplit"):
+                # Same rule as the other related lists: the row action follows
+                # delete access to the parent opportunity, not just the model
+                # permission.
+                parent = self._get_related_parent()
+                if parent is not None and check_child_delete_access(
+                    self.request.user, parent
+                ):
                     config["splits"]["action_method"] = "actions"
 
         return config
@@ -309,7 +317,7 @@ class OpportunityRelatedLists(LoginRequiredMixin, HorillaRelatedListSectionView)
         """
         Dynamically determine which related lists to exclude based on settings
         """
-        excluded = ["contact_roles"]
+        excluded = ["contact_roles", "converted_from_leads"]
 
         # If Team Selling is DISABLED, exclude opportunity_team_members from showing
         if not OpportunitySettings.is_team_selling_enabled():
@@ -335,8 +343,8 @@ class OpportunityContactRoleFormview(LoginRequiredMixin, HorillaSingleFormView):
     """Form view for creating and editing opportunity contact roles."""
 
     model = OpportunityContactRole
-    fields = ["is_primary", "role", "contact", "opportunity"]
-    full_width_fields = ["is_primary", "role", "contact"]
+    fields = ["contact", "is_primary", "role", "opportunity"]
+    full_width_fields = ["role"]
     modal_height = False
     form_title = _("Add Contact Role")
     hidden_fields = ["opportunity"]
@@ -356,11 +364,12 @@ class OpportunityContactRoleFormview(LoginRequiredMixin, HorillaSingleFormView):
                 contact=contact,
                 account=opportunity.account,
                 defaults={"role": role},
-                company=self.request.active_company,
+                company=get_active_company(self.request),
             )
 
-        return HttpResponse(
-            "<script>htmx.trigger('#tab-contact-btn', 'click');closeModal();</script>"
+        return ScriptResponse(
+            extra="htmx.trigger('#tab-contact-btn', 'click');",
+            close=True,
         )
 
     def get_initial(self):
@@ -381,38 +390,78 @@ class OpportunityContactRoleFormview(LoginRequiredMixin, HorillaSingleFormView):
             )
         return reverse_lazy("opportunities:add_opportunity_contact_role")
 
-    def get(self, request, *args, **kwargs):
-
-        opportunity_id = request.GET.get("id")
-        if request.user.has_perm(
-            "opportunities.change_opportunitycontactrole"
-        ) or request.user.has_perm("opportunities.add_opportunitycontactrole"):
-            return super().get(request, *args, **kwargs)
-
+    def _get_opportunity(self):
+        pk = self.kwargs.get("pk")
+        opportunity_id = self.request.GET.get("id")
+        if pk:
+            role = get_object_or_404(OpportunityContactRole, pk=pk)
+            return role.opportunity
         if opportunity_id:
-            opportunity = get_object_or_404(Opportunity, pk=opportunity_id)
-            if opportunity.owner == request.user:
-                return super().get(request, *args, **kwargs)
+            return get_object_or_404(Opportunity, pk=opportunity_id)
+        return None
 
-        return render(request, "403.html")
+    def has_permission(self):
+        user = self.request.user
+        if user.is_superuser:
+            return True
+        pk = self.kwargs.get("pk")
+        if pk:
+            # Editing a role: it is listed on the opportunity's Contact Roles tab
+            # and on the contact's Opportunities tab, so access to either end
+            # of the link is enough.
+            role = OpportunityContactRole.objects.filter(pk=pk).first()
+            return role is not None and any(
+                check_record_change_access(user, side)
+                for side in (role.opportunity, role.contact)
+                if side is not None
+            )
+        opportunity = self._get_opportunity()
+        if opportunity:
+            return check_record_change_access(user, opportunity)
+        return False
+
+    def get_form(self, form_class=None):
+        """Only the (hidden) opportunity is unrestricted; contacts stay scoped to what the user may view."""
+        form = super().get_form(form_class)
+        unrestricted = {"opportunity"}
+        for field_name in unrestricted:
+            if field_name in form.fields:
+                form._unrestricted_fields = getattr(
+                    form, "_unrestricted_fields", set()
+                ) | {field_name}
+        return form
+
+    def get(self, request, *args, **kwargs):
+        return super().get(request, *args, **kwargs)
 
 
 @method_decorator(htmx_required, name="dispatch")
-@method_decorator(
-    permission_required_or_denied("accounts.delete_opportunitycontactrole", modal=True),
-    name="dispatch",
-)
 class OpportunityContactRoleDeleteView(LoginRequiredMixin, HorillaSingleDeleteView):
     """
     Delete view for Opportunity Contact Role
     """
 
     model = OpportunityContactRole
+    # Access is decided in dispatch() from the parent record, not from the
+    # child model's own delete permission.
+    check_delete_permission = False
+
+    def dispatch(self, request, *args, **kwargs):
+        """
+        Require delete access on either end of the link: the role is listed on
+        the opportunity's Contact Roles tab and on the contact's Opportunities tab.
+        """
+        role = get_object_or_404(OpportunityContactRole, pk=self.kwargs.get("pk"))
+        if not any(
+            check_child_delete_access(request.user, side)
+            for side in (role.opportunity, role.contact)
+            if side is not None
+        ):
+            return render(request, "403.html", {"modal": True})
+        return super().dispatch(request, *args, **kwargs)
 
     def get_post_delete_response(self):
-        return HttpResponse(
-            "<script>htmx.trigger('#tab-contact-btn','click');</script>"
-        )
+        return HxTriggerResponse(id="tab-contact-btn")
 
 
 @method_decorator(htmx_required, name="dispatch")
@@ -462,35 +511,49 @@ class SelectClosedStageView(LoginRequiredMixin, View):
             context,
         )
 
+    @staticmethod
+    def _stage_error_response(stage_id):
+        """Swap an error box into the form (a 4xx response would not be swapped)."""
+        response = HttpResponse(
+            render_to_string(
+                "components/_error_box.html",
+                error_box(
+                    _('The selected stage "%(stage)s" is invalid.')
+                    % {"stage": str(stage_id)[:50]},
+                    size="sm",
+                    extra_attr="id",
+                    attr_value="stage-error",
+                ),
+            )
+        )
+        response["HX-Retarget"] = "#stage-error"
+        response["HX-Reswap"] = "outerHTML"
+        return response
+
     def post(self, request, *args, **kwargs):
         """Handle the selection of closed won or closed lost."""
         opportunity = get_object_or_404(Opportunity, pk=kwargs.get("pk"))
         stage_id = request.POST.get("stage_id")
 
         if not stage_id:
-            return HttpResponse(
-                "<script>alert('Please select a stage');</script>",
-                status=400,
-            )
+            messages.error(request, _("Please select a stage"))
+            return ScriptResponse(msgs=True, reload=True, status=400)
+
+        if not str(stage_id).isdigit():
+            return self._stage_error_response(stage_id)
 
         try:
             stage = OpportunityStage.objects.get(pk=stage_id)
             # Verify it's a closed stage
             if stage.stage_type not in ["won", "lost"]:
-                return HttpResponse(
-                    "<script>alert('Invalid stage selected');</script>",
-                    status=400,
-                )
+                messages.error(request, _("Invalid stage selected"))
+                return ScriptResponse(msgs=True, reload=True, status=400)
 
             # Update the opportunity stage
             opportunity.stage = stage
             opportunity.save()
 
-            return HttpResponse(
-                "<script>closeModal();$('#reloadButton').click();</script>"
-            )
+            return ScriptResponse(reload=True, close=True)
         except OpportunityStage.DoesNotExist:
-            return HttpResponse(
-                "<script>alert('Stage not found');</script>",
-                status=404,
-            )
+            messages.error(request, _("Stage not found"))
+            return ScriptResponse(msgs=True, reload=True, status=404)

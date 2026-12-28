@@ -1,4 +1,4 @@
-﻿"""
+"""
 Forms for the Contacts app.
 
 Includes:
@@ -11,11 +11,18 @@ Includes:
 from django import forms
 
 from horilla.contrib.core.mixins import OwnerQuerysetMixin
-from horilla.contrib.generics.forms import HorillaModelForm, HorillaMultiStepForm
+from horilla.contrib.generics.forms import (
+    SELECT2_CLASS,
+    HorillaModelForm,
+    HorillaMultiStepForm,
+    HorillaSelect,
+)
 
-# First-party / Horilla imports
+# First party imports (Horilla)
+from horilla.core.exceptions import ValidationError
 from horilla.urls import reverse_lazy
-from horilla.utils.choices import get_subdivision_choices
+from horilla.utils.choices import get_subdivision_choices, resolve_subdivision_choice
+from horilla.utils.text import select_placeholder_lazy
 from horilla.utils.translation import gettext_lazy as _
 
 # Local imports
@@ -23,6 +30,16 @@ from .models import Contact
 
 
 # Define your contacts forms here
+def _would_create_cycle(contact_instance, new_parent):
+    """Return True if setting new_parent as the parent of contact_instance creates a cycle."""
+    ancestor = new_parent
+    while ancestor is not None:
+        if ancestor.pk == contact_instance.pk:
+            return True
+        ancestor = ancestor.parent_contact
+    return False
+
+
 class ContactFormClass(OwnerQuerysetMixin, HorillaMultiStepForm):
     """
     Form class for contact
@@ -33,6 +50,8 @@ class ContactFormClass(OwnerQuerysetMixin, HorillaMultiStepForm):
 
         model = Contact
         fields = "__all__"
+        # The score is computed from the scoring rules on save, never typed in.
+        exclude = ["contact_score"]
 
     step_fields = {
         1: [
@@ -40,12 +59,12 @@ class ContactFormClass(OwnerQuerysetMixin, HorillaMultiStepForm):
             "title",
             "first_name",
             "last_name",
-            "phone",
+            "contact_number",
             "email",
-            "secondary_phone",
+            "secondary_contact_number",
             "birth_date",
             "assistant",
-            "assistant_phone",
+            "assistant_contact_number",
             "contact_source",
             "parent_contact",
             "is_primary",
@@ -57,10 +76,7 @@ class ContactFormClass(OwnerQuerysetMixin, HorillaMultiStepForm):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
 
-        # Make created_by and updated_by optional in intermediate steps
-        if self.current_step < len(self.step_fields):
-            self.fields["created_by"].required = False
-            self.fields["updated_by"].required = False
+        if "is_primary" in self.fields:
             self.fields["is_primary"].required = False
 
         self.fields["address_country"].widget.attrs.update(
@@ -74,10 +90,9 @@ class ContactFormClass(OwnerQuerysetMixin, HorillaMultiStepForm):
         )
         self.fields["address_state"] = forms.ChoiceField(
             choices=[],
+            label=self._meta.model._meta.get_field("address_state").verbose_name,
             required=False,
-            widget=forms.Select(
-                attrs={"id": "id_state", "class": "js-example-basic-single headselect"}
-            ),
+            widget=HorillaSelect(attrs={"id": "id_state"}),
         )
 
         if "address_country" in self.data:
@@ -87,6 +102,21 @@ class ContactFormClass(OwnerQuerysetMixin, HorillaMultiStepForm):
             self.fields["address_state"].choices = get_subdivision_choices(
                 self.instance.address_country.code
             )
+            self.fields["address_state"].initial = resolve_subdivision_choice(
+                self.fields["address_state"].choices, self.instance.address_state
+            )
+
+    def clean_parent_contact(self):
+        """Reject parent contacts that would create a circular hierarchy."""
+        parent_contact = self.cleaned_data.get("parent_contact")
+        if parent_contact and self.instance.pk:
+            if _would_create_cycle(self.instance, parent_contact):
+                raise ValidationError(
+                    _(
+                        "Invalid parent contact. This relationship would create a circular hierarchy."
+                    )
+                )
+        return parent_contact
 
 
 class ContactSingleForm(OwnerQuerysetMixin, HorillaModelForm):
@@ -100,12 +130,12 @@ class ContactSingleForm(OwnerQuerysetMixin, HorillaModelForm):
         "title",
         "first_name",
         "last_name",
-        "phone",
+        "contact_number",
         "email",
-        "secondary_phone",
+        "secondary_contact_number",
         "birth_date",
         "assistant",
-        "assistant_phone",
+        "assistant_contact_number",
         "contact_source",
         "parent_contact",
         "is_primary",
@@ -138,10 +168,9 @@ class ContactSingleForm(OwnerQuerysetMixin, HorillaModelForm):
         )
         self.fields["address_state"] = forms.ChoiceField(
             choices=[],
+            label=self._meta.model._meta.get_field("address_state").verbose_name,
             required=False,
-            widget=forms.Select(
-                attrs={"id": "id_state", "class": "js-example-basic-single headselect"}
-            ),
+            widget=HorillaSelect(attrs={"id": "id_state"}),
         )
 
         if "address_country" in self.data:
@@ -151,6 +180,21 @@ class ContactSingleForm(OwnerQuerysetMixin, HorillaModelForm):
             self.fields["address_state"].choices = get_subdivision_choices(
                 self.instance.address_country.code
             )
+            self.fields["address_state"].initial = resolve_subdivision_choice(
+                self.fields["address_state"].choices, self.instance.address_state
+            )
+
+    def clean_parent_contact(self):
+        """Reject parent contacts that would create a circular hierarchy."""
+        parent_contact = self.cleaned_data.get("parent_contact")
+        if parent_contact and self.instance.pk:
+            if _would_create_cycle(self.instance, parent_contact):
+                raise ValidationError(
+                    _(
+                        "Invalid parent contact. This relationship would create a circular hierarchy."
+                    )
+                )
+        return parent_contact
 
 
 class ChildContactForm(forms.Form):
@@ -161,10 +205,10 @@ class ChildContactForm(forms.Form):
     contact = forms.ModelChoiceField(
         queryset=Contact.objects.none(),  # Will be set in __init__
         label=_("Select Contact"),
-        widget=forms.Select(
+        widget=HorillaSelect(
             attrs={
                 "class": "select2-pagination w-full text-sm",
-                "data-placeholder": "Select Contact",
+                "data-placeholder": select_placeholder_lazy(Contact._meta.verbose_name),
                 "data-url": reverse_lazy(
                     "generics:model_select2",
                     kwargs={"app_label": "contacts", "model_name": "Contact"},
@@ -242,18 +286,18 @@ class ChildContactForm(forms.Form):
         """
         contact = self.cleaned_data.get("contact")
         if not contact:
-            raise forms.ValidationError(_("Please select contact."))
+            raise ValidationError(_("Please select contact."))
 
         # Check if contact already has a parent
         if contact.parent_contact:
-            raise forms.ValidationError(
+            raise ValidationError(
                 _("This contact already has a parent contact assigned.")
             )
 
         # Get parent from hidden field instead of request
         parent_contact = self.cleaned_data.get("parent_contact")
         if parent_contact and str(contact.id) == str(parent_contact.id):
-            raise forms.ValidationError(_("An contact cannot be its own parent."))
+            raise ValidationError(_("An contact cannot be its own parent."))
 
         return contact
 
@@ -263,6 +307,24 @@ class ChildContactForm(forms.Form):
         contact = cleaned_data.get("contact")
 
         if not contact:
-            raise forms.ValidationError(_("Please select a valid contact."))
+            raise ValidationError(_("Please select a valid contact."))
 
         return cleaned_data
+
+
+class InboxAddAsContactForm(OwnerQuerysetMixin, forms.ModelForm):
+    """Owner picker shown when an inbox email is added as a Contact."""
+
+    class Meta:
+        """Meta class for InboxAddAsContactForm"""
+
+        model = Contact
+        fields = ["contact_owner"]
+
+    def __init__(self, *args, request=None, **kwargs):
+        self.request = request
+        super().__init__(*args, **kwargs)
+        owner = self.fields["contact_owner"]
+        owner.required = True
+        owner.initial = getattr(request, "user", None) and request.user.pk
+        owner.widget.attrs.update({"class": SELECT2_CLASS, "style": "width: 100%"})

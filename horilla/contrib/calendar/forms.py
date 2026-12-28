@@ -7,108 +7,40 @@ import json
 from django import forms
 
 # First party imports (Horilla)
-from horilla.apps import apps
-from horilla.contrib.core.models import HorillaContentType
+from horilla.auth.models import User
+from horilla.contrib.core.models import HorillaContentType, Role
 from horilla.contrib.generics.forms import HorillaModelForm
-from horilla.urls import reverse
-from horilla.utils.choices import DISPLAYABLE_FIELD_TYPES
+from horilla.contrib.utils.middlewares import get_active_company
+from horilla.core.exceptions import ValidationError
+from horilla.urls import reverse, reverse_lazy
+from horilla.utils import timezone
 from horilla.utils.translation import gettext_lazy as _
 
-from .models import CustomCalendar
+from .models import CustomCalendar, UserAvailability, calendar_activity_type_choices
 
 # Local imports
 from .module_registry import get_custom_calendar_models
 
 
-def _resolve_model_from_module_value(module_value):
-    """Resolve a Django model from HorillaContentType pk or registry key."""
-    if not module_value:
-        return None
-    if str(module_value).isdigit():
-        try:
-            ct = HorillaContentType.objects.get(pk=module_value)
-            module_key = (ct.model or "").strip().lower()
-        except HorillaContentType.DoesNotExist:
-            return None
-    else:
-        module_key = str(module_value).strip().lower()
-    if not module_key:
-        return None
-    for key, model_cls in get_custom_calendar_models():
-        if key == module_key:
-            return model_cls
-    for app_config in apps.get_app_configs():
-        try:
-            return apps.get_model(app_label=app_config.label, model_name=module_key)
-        except LookupError:
-            continue
-    return None
-
-
-def _date_field_choices(model):
-    choices = [("", "---------")]
-    if not model:
-        return choices
-    for field in model._meta.get_fields():
-        if not getattr(field, "concrete", False):
-            continue
-        if getattr(field, "is_relation", False):
-            continue
-        if not hasattr(field, "get_internal_type"):
-            continue
-        ft = field.get_internal_type()
-        if ft not in ("DateField", "DateTimeField"):
-            continue
-        label = field.verbose_name or field.name.replace("_", " ").title()
-        choices.append((field.name, str(label)))
-    return choices
-
-
-def _display_field_choices(model):
-    """Fields suitable for calendar titles (same idea as dashboard column picker)."""
-    choices = [("", "---------")]
-    if not model:
-        return choices
-    for field in model._meta.get_fields():
-        if field.is_relation and getattr(field, "many_to_one", False):
-            field_name = field.name
-            field_label = field.verbose_name or field.name
-            choices.append((field_name, str(field_label)))
-            continue
-        if not getattr(field, "concrete", False):
-            continue
-        if getattr(field, "is_relation", False):
-            continue
-        if not hasattr(field, "get_internal_type"):
-            continue
-        field_type = field.get_internal_type()
-        if field_type in DISPLAYABLE_FIELD_TYPES:
-            label = field.verbose_name or field.name.replace("_", " ").title()
-            choices.append((field.name, str(label)))
-        elif hasattr(field, "choices") and field.choices:
-            label = field.verbose_name or field.name.replace("_", " ").title()
-            choices.append((field.name, str(label)))
-    return choices
-
-
 class CustomCalendarForm(HorillaModelForm):
-    """Single-step form: module, date fields, display field, color, and generic conditions."""
+    """Single-step form: module, activity types, color, and generic conditions."""
 
     htmx_field_choices_url = "generics:get_model_field_choices"
+
+    field_order = [
+        "name",
+        "color",
+        "module",
+        "activity_types",
+        "is_selected",
+    ]
 
     class Meta:
         """Field list and widgets for creating or editing a custom calendar."""
 
         model = CustomCalendar
-        fields = [
-            "name",
-            "color",
-            "module",
-            "start_date_field",
-            "end_date_field",
-            "display_name_field",
-            "is_selected",
-        ]
+        fields = "__all__"
+        exclude = ["user"]
         widgets = {
             "color": forms.TextInput(
                 attrs={
@@ -135,33 +67,15 @@ class CustomCalendarForm(HorillaModelForm):
                 initial = dict(initial)
             q = request.GET
             for key in q.keys():
-                initial[key] = q.get(key)
+                # A multi-select posts several values under one key.
+                initial[key] = q.getlist(key) if key == "activity_types" else q.get(key)
             kwargs["initial"] = initial
         super().__init__(*args, **kwargs)
-
-        module_val = None
-        if self.data:
-            module_val = self.data.get("module")
-        if not module_val and getattr(self, "initial", None):
-            module_val = self.initial.get("module")
-        if not module_val and self.request:
-            module_val = self.request.GET.get("module") or self.request.POST.get(
-                "module"
-            )
-        if (
-            not module_val
-            and self.instance
-            and self.instance.pk
-            and self.instance.module_id
-        ):
-            module_val = str(self.instance.module_id)
-
-        model = _resolve_model_from_module_value(module_val)
 
         if "module" in self.fields and self.request and hasattr(self.request, "user"):
             user = self.request.user
             allowed_pks = []
-            for module_key, model_cls in get_custom_calendar_models():
+            for _key, model_cls in get_custom_calendar_models():
                 app_label = model_cls._meta.app_label
                 meta_model_name = model_cls._meta.model_name
                 view_perm = f"{app_label}.view_{meta_model_name}"
@@ -179,7 +93,7 @@ class CustomCalendarForm(HorillaModelForm):
             self.fields["module"].required = False
             self.fields["module"].empty_label = "---------"
             # Refresh this single-form view when module changes,
-            # so date/display field choices are rebuilt from selected model.
+            # so the condition rows are rebuilt from the selected model.
             reload_path = self.request.path
             pk = getattr(getattr(self, "instance", None), "pk", None)
             if pk:
@@ -196,41 +110,27 @@ class CustomCalendarForm(HorillaModelForm):
                 }
             )
 
-        date_choices = _date_field_choices(model)
-        display_choices = _display_field_choices(model)
-
-        for fname in ("start_date_field", "end_date_field", "display_name_field"):
-            self.fields[fname] = forms.ChoiceField(
-                choices=(
-                    date_choices if fname != "display_name_field" else display_choices
-                ),
-                required=fname != "end_date_field",
-                widget=forms.Select(
-                    attrs={
-                        "class": "js-example-basic-single headselect",
-                        "id": f"id_{fname}",
-                    }
-                ),
-            )
-        self.fields["start_date_field"].label = CustomCalendar._meta.get_field(
-            "start_date_field"
-        ).verbose_name
-        self.fields["end_date_field"].label = CustomCalendar._meta.get_field(
-            "end_date_field"
-        ).verbose_name
-        self.fields["display_name_field"].label = CustomCalendar._meta.get_field(
-            "display_name_field"
-        ).verbose_name
-        self.fields["name"].label = CustomCalendar._meta.get_field("name").verbose_name
-        self.fields["color"].label = CustomCalendar._meta.get_field(
-            "color"
-        ).verbose_name
-        self.fields["module"].label = CustomCalendar._meta.get_field(
-            "module"
-        ).verbose_name
-        self.fields["is_selected"].label = CustomCalendar._meta.get_field(
-            "is_selected"
-        ).verbose_name
+        # Stored as a comma-separated string; the widget needs a list to show
+        # the saved types selected (every type on a new calendar).
+        self.activity_type_choices = calendar_activity_type_choices()
+        self.fields["activity_types"].widget = forms.SelectMultiple(
+            choices=self.activity_type_choices,
+            attrs={
+                "class": "js-example-basic-multiple headselect w-full",
+                "id": "id_activity_types",
+                "data-placeholder": _("Select Activity Types"),
+                "multiple": "multiple",
+            },
+        )
+        saved_types = self.initial.get("activity_types")
+        if isinstance(saved_types, str):
+            self.initial["activity_types"] = [
+                t.strip() for t in saved_types.split(",") if t.strip()
+            ]
+        elif not saved_types:
+            self.initial["activity_types"] = [
+                value for value, _label in self.activity_type_choices
+            ]
         # Keep native color swatch appearance with compact boxed styling.
         self.fields["color"].widget.attrs.pop("placeholder", None)
         self.fields["color"].widget.attrs[
@@ -241,14 +141,92 @@ class CustomCalendarForm(HorillaModelForm):
         cleaned_data = super().clean()
         if not cleaned_data.get("module"):
             self.add_error("module", _("Please select a module."))
-        start = cleaned_data.get("start_date_field")
-        end = cleaned_data.get("end_date_field")
-        if start and end and start == end:
-            self.add_error(
-                "end_date_field",
-                _("End date field must differ from start date field."),
-            )
         return cleaned_data
+
+    def clean_activity_types(self):
+        """Store the selected types as a comma-separated string."""
+        selected = self.data.getlist("activity_types")
+        valid = {value for value, _label in self.activity_type_choices}
+        if any(item not in valid for item in selected):
+            raise ValidationError(_("Select a valid activity type."))
+        return ",".join(selected)
+
+
+class UserAvailabilityForm(HorillaModelForm):
+    """Mark Unavailability form: the period cannot be in the past."""
+
+    class Meta:
+        """Every field; the view hides user, company and the like."""
+
+        model = UserAvailability
+        fields = "__all__"
+
+    def clean(self):
+        """
+        Reject unavailability on a day that is over, like activities.
+
+        Both the start and the end are checked by day only: either may be any
+        time today (a whole-day block starts at 00:00) but not an earlier day.
+        A value left unchanged on an existing record is skipped, so an old one
+        can still be edited.
+        """
+        cleaned_data = super().clean()
+        from_datetime = cleaned_data.get("from_datetime")
+        to_datetime = cleaned_data.get("to_datetime")
+        if (
+            from_datetime
+            and timezone.localtime(from_datetime).date() < timezone.localdate()
+            and not self._unchanged("from_datetime", from_datetime)
+        ):
+            self.add_error("from_datetime", _("From cannot be in the past."))
+        if (
+            to_datetime
+            and timezone.localtime(to_datetime).date() < timezone.localdate()
+            and not self._unchanged("to_datetime", to_datetime)
+        ):
+            self.add_error("to_datetime", _("To cannot be in the past."))
+        # An inverted range would never overlap anything, so the person would
+        # look available while they believe they are away.
+        if from_datetime and to_datetime and to_datetime < from_datetime:
+            self.add_error("to_datetime", _("To cannot be earlier than From."))
+        return cleaned_data
+
+    def _unchanged(self, field_name, value):
+        """True when editing a saved record and the field keeps its saved value."""
+        return bool(self.instance.pk) and value == self.initial.get(field_name)
+
+
+class TeamMembersForm(forms.Form):
+    """
+    The members the Team calendar can be narrowed to.
+
+    Not rendered: the calendar's members filter opens the generic user picker
+    with this form so the picker lists only these users.
+    """
+
+    members = forms.ModelMultipleChoiceField(
+        queryset=User.objects.none(), required=False
+    )
+
+    @classmethod
+    def user_can_use(cls, user):
+        """
+        The picker opens for anyone who can view activities (the form has no
+        model whose add/change rights could decide); what it lists is
+        ``_team_members()``, nobody when the Team view adds nothing.
+        """
+        return user.has_perm("activity.view_activity") or user.has_perm(
+            "activity.view_own_activity"
+        )
+
+    def __init__(self, *args, request=None, **kwargs):
+        kwargs.pop("instance", None)
+        super().__init__(*args, **kwargs)
+        if request is not None:
+            # Imported here: views imports this module.
+            from .views import _team_members
+
+            self.fields["members"].queryset = _team_members(request)
 
 
 class GoogleSyncDirectionForm(forms.ModelForm):
@@ -298,13 +276,98 @@ class GoogleCredentialsUploadForm(forms.Form):
         f = self.cleaned_data["credentials_file"]
         try:
             data = json.loads(f.read().decode("utf-8"))
-        except (ValueError, UnicodeDecodeError):
-            raise forms.ValidationError(_("Invalid JSON file."))
+        except (ValueError, UnicodeDecodeError) as exc:
+            raise ValidationError(_("Invalid JSON file.")) from exc
         if "web" not in data and "installed" not in data:
-            raise forms.ValidationError(
+            raise ValidationError(
                 _(
                     "Not a valid Google OAuth2 credentials file. "
                     "Expected a JSON with a 'web' or 'installed' key."
                 )
             )
         return data  # Returns parsed dict, not the raw file
+
+
+_SINGLE_FORM_VIEW_KWARGS = (
+    "full_width_fields",
+    "dynamic_create_fields",
+    "hidden_fields",
+    "condition_fields",
+    "condition_model",
+    "condition_field_choices",
+    "condition_hx_include",
+    "condition_related_name",
+    "condition_related_name_candidates",
+    "field_permissions",
+    "duplicate_mode",
+    "request",
+)
+
+
+def _pop_single_form_view_kwargs(form_instance, kwargs):
+    """Remove all extra kwargs injected by HorillaSingleFormView.get_form_kwargs()."""
+    for key in _SINGLE_FORM_VIEW_KWARGS:
+        val = kwargs.pop(key, None)
+        if val is not None:
+            setattr(form_instance, key, val)
+
+
+class GoogleAccessRolesForm(forms.Form):
+    """Select roles that can connect Google Calendar."""
+
+    allowed_roles = forms.ModelMultipleChoiceField(
+        queryset=Role.objects.none(),
+        label=_("Roles"),
+        widget=forms.SelectMultiple(
+            attrs={
+                "class": "select2-pagination w-full",
+                "data-url": reverse_lazy(
+                    "generics:model_select2",
+                    kwargs={"app_label": "core", "model_name": "role"},
+                ),
+                "data-placeholder": _("Select Roles"),
+                "multiple": "multiple",
+                "data-field-name": "allowed_roles",
+                "id": "id_allowed_roles",
+            }
+        ),
+    )
+
+    def __init__(self, *args, **kwargs):
+        _pop_single_form_view_kwargs(self, kwargs)
+        super().__init__(*args, **kwargs)
+
+
+class GoogleAccessUsersForm(forms.Form):
+    """Select users that can connect Google Calendar."""
+
+    allowed_users = forms.ModelMultipleChoiceField(
+        queryset=User.objects.none(),
+        label=_("Users"),
+        widget=forms.SelectMultiple(
+            attrs={
+                "class": "select2-pagination w-full",
+                "data-url": reverse_lazy(
+                    "generics:model_select2",
+                    kwargs={
+                        "app_label": User._meta.app_label,
+                        "model_name": User._meta.model_name,
+                    },
+                ),
+                "data-placeholder": _("Select Users"),
+                "multiple": "multiple",
+                "data-field-name": "allowed_users",
+                "id": "id_allowed_users",
+            }
+        ),
+    )
+
+    def __init__(self, *args, **kwargs):
+        request = kwargs.pop("request", None)
+        _pop_single_form_view_kwargs(self, kwargs)
+        super().__init__(*args, **kwargs)
+        if request is not None:
+            company = get_active_company(request)
+            self.fields["allowed_users"].queryset = User.objects.filter(
+                company=company, is_active=True
+            )

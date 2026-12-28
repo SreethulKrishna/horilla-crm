@@ -3,6 +3,9 @@ Module providing forgot password and password reset functionality for Horilla us
 Includes HTMX support for dynamic interactions.
 """
 
+# Standard library imports
+import logging
+
 # Third-party imports (Django)
 from django.conf import settings
 from django.contrib import messages
@@ -12,9 +15,7 @@ from django.contrib.auth.tokens import default_token_generator
 from django.core.mail import EmailMessage
 from django.template.loader import render_to_string
 from django.utils.encoding import force_bytes, force_str
-from django.utils.html import strip_tags
 from django.utils.http import urlsafe_base64_decode, urlsafe_base64_encode
-from django.views import View
 
 from horilla.auth.models import User
 from horilla.contrib.mail.models import HorillaMailConfiguration
@@ -22,11 +23,18 @@ from horilla.core.exceptions import ValidationError
 
 # First party imports (Horilla)
 from horilla.db.models import Q
-from horilla.http import HttpResponse
 from horilla.shortcuts import redirect, render
+from horilla.utils.branding import load_branding
+from horilla.utils.html import strip_tags
+from horilla.utils.translation import gettext_lazy as _
+from horilla.utils.urls import build_absolute_url
+from horilla.views.generic import View
+from horilla.web import HttpResponse
 
 # Local imports
 from ..models import Company
+
+logger = logging.getLogger(__name__)
 
 
 class ForgotPasswordView(View):
@@ -56,7 +64,9 @@ class ForgotPasswordView(View):
             token = default_token_generator.make_token(user)
             uid = urlsafe_base64_encode(force_bytes(user.pk))
 
-            reset_link = request.build_absolute_uri(f"/reset-password/{uid}/{token}/")
+            reset_link = build_absolute_url(
+                f"/reset-password/{uid}/{token}/", request=request
+            )
 
             primary_config = HorillaMailConfiguration.objects.filter(
                 is_primary=True, company=user.company
@@ -69,10 +79,11 @@ class ForgotPasswordView(View):
                         is_primary=True, company=hq_company
                     ).first()
 
+            product_name = load_branding()["TITLE"]
             context = {
                 "user": user,
                 "reset_link": reset_link,
-                "site_name": getattr(settings, "SITE_NAME", "Horilla"),
+                "site_name": getattr(settings, "SITE_NAME", product_name),
             }
 
             html_message = render_to_string(
@@ -81,7 +92,7 @@ class ForgotPasswordView(View):
             plain_message = strip_tags(html_message)
 
             email = EmailMessage(
-                subject="Password Reset Request - Horilla",
+                subject=f"Password Reset Request - {product_name}",
                 body=plain_message,
                 from_email=(
                     primary_config.from_email
@@ -95,18 +106,18 @@ class ForgotPasswordView(View):
             email.body = html_message
 
             email.send(fail_silently=False)
-            return render(request, self.success_template)
 
         except User.DoesNotExist:
-            messages.error(request, "User with this email or username does not exist.")
-
-        except Exception as e:
-            messages.error(
-                request, "An error occurred. Please try again later. %s", str(e)
+            # Intentionally silent — do not reveal whether account exists
+            logger.info(
+                "Password reset requested for unknown account: %s", email_or_username
             )
-        return render(
-            request, self.template_name, {"email_or_username": email_or_username}
-        )
+
+        except Exception:
+            logger.exception("Password reset email failed for: %s", email_or_username)
+
+        # Always return the same success response regardless of account existence
+        return render(request, self.success_template)
 
 
 class PasswordResetConfirmView(View):
@@ -157,9 +168,9 @@ class PasswordResetConfirmView(View):
             confirm_password = request.POST.get("confirm_password")
 
             if not new_password or not confirm_password:
-                messages.error(request, "Please fill in all password fields.")
+                messages.error(request, _("Please fill in all password fields."))
             elif new_password != confirm_password:
-                messages.error(request, "Passwords do not match.")
+                messages.error(request, _("Passwords do not match."))
             else:
                 try:
                     validate_password(new_password, user=user)
@@ -192,6 +203,6 @@ class PasswordResetConfirmView(View):
             return render(request, self.template_name, context)
 
         except (TypeError, ValueError, OverflowError, User.DoesNotExist):
-            messages.error(request, "Invalid password reset link.")
+            messages.error(request, _("Invalid password reset link."))
             context = {"validlink": False}
             return render(request, self.template_name, context)

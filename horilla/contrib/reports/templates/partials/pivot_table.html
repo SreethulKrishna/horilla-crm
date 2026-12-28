@@ -1,8 +1,7 @@
 {% load reports_tags %}
-{% load i18n %}
 {% if configuration_type == "0_row_0_col" %}
     <div class="bg-white p-6 rounded-lg shadow-sm border border-[#efefef]">
-        <h3 class="text-lg font-semibold mb-4">{% trans 'Summary Report' %}</h3>
+        <h3 class="text-lg font-semibold mb-4">{% trans "Summary Report" %}</h3>
         <div class="text-center">
             <div
                 class="text-3xl font-bold text-primary-600 mb-2"
@@ -10,11 +9,11 @@
                 hx-target="#details-table"
                 hx-swap="innerHTML"
             >
-                {% trans 'Total Count' %} - {{ total_count }}
+                {% trans "Total Count" %} - {{ total_count }}
             </div>
             {% for agg in aggregate_columns %}
                 <div class="text-gray-600 mt-2">
-                    {{ agg.name }}: {{ agg.value|floatformat:2 }}
+                    {{ agg.name|aggregate_label }}: {{ agg.value|pivot_number }}
                 </div>
             {% endfor %}
         </div>
@@ -25,17 +24,17 @@
         <thead class="sticky top-0 bg-primary-300 text-primary-600">
             <tr>
                 <th
-                    class="text-sm sticky top-0 font-bold text-left p-3 rounded-tl-md whitespace-nowrap"
+                    class="text-sm sticky top-0 font-bold text-start p-3 rounded-ss-md whitespace-nowrap"
                     style="width: 300px"
                 >
-                    {{ row_group_verbose_names.0 }}
+                    {% pivot_sort_header report row_group_verbose_names.0 "__row__" pivot_sort_field pivot_sort_direction %}
                 </th>
                 {% for col in pivot_columns %}
                     <th
-                        class="text-sm sticky top-0 font-bold text-center p-3 {% if forloop.last %}rounded-tr-md{% endif %} whitespace-nowrap"
+                        class="text-sm sticky top-0 font-bold text-center p-3 {% if forloop.last %}rounded-se-md{% endif %} whitespace-nowrap"
                         style="width: 120px"
                     >
-                        {{ col|get_display_text }}
+                        {% pivot_sort_header report col|get_display_text col pivot_sort_field pivot_sort_direction %}
                     </th>
                 {% endfor %}
             </tr>
@@ -43,7 +42,7 @@
         <tbody>
             {% for row in pivot_index %}
                 <tr>
-                    <td class="text-sm border border-[solid] border-[#efefef] text-left p-3">
+                    <td class="text-sm border border-[solid] border-[#efefef] text-start p-3">
                         {{ row|get_display_text }}
                     </td>
                     {% for col in pivot_columns %}
@@ -53,13 +52,13 @@
                             hx-target="#details-table"
                             hx-swap="innerHTML"
                         >
-                            {{ pivot_table|get_item:row|get_item:col|default:"0" }}
+                            {% with cell_value=pivot_table|get_item:row|get_item:col|default:"0" %}{% pivot_currency_number cell_value col %}{% endwith %}
                         </td>
                     {% endfor %}
                 </tr>
             {% endfor %}
             <tr class="font-bold bg-[#e54f3808]">
-                <td class="text-sm border border-[solid] border-[#efefef] text-left p-3">{% trans "Total" %}</td>
+                <td class="text-sm border border-[solid] border-[#efefef] text-start p-3">{% trans "Total" %}</td>
                 {% for col in pivot_columns %}
                     <td
                         class="text-sm border border-[solid] border-[#efefef] text-center p-3"
@@ -67,7 +66,7 @@
                         hx-target="#details-table"
                         hx-swap="innerHTML"
                     >
-                        {{ pivot_table|column_sum:col|default:"0" }}
+                        {% column_total pivot_table col aggregate_columns %}
                     </td>
                 {% endfor %}
             </tr>
@@ -80,31 +79,32 @@
         <thead class="sticky top-0 bg-primary-300 text-primary-600">
             <tr>
                 <th
-                    class="text-sm sticky top-0 font-bold text-left p-3 rounded-tl-md whitespace-nowrap"
+                    class="text-sm sticky top-0 font-bold text-start p-3 rounded-ss-md whitespace-nowrap"
                     style="width: 200px"
                 >
-                    {{ row_group_verbose_names.0 }}
+                    {% pivot_sort_header report row_group_verbose_names.0 "__row__" pivot_sort_field pivot_sort_direction %}
                 </th>
                 {% for col in pivot_columns %}
                     <th
-                        class="text-sm sticky top-0 font-bold text-center p-3 {% if forloop.last %}rounded-tr-md{% endif %} whitespace-nowrap"
+                        class="text-sm sticky top-0 font-bold text-center p-3 {% if forloop.last %}rounded-se-md{% endif %} whitespace-nowrap"
                         style="width: 100px"
                     >
-                        {{ col|get_display_text }}
+                        {{ col|get_display_text|pivot_col_label }}
                     </th>
                 {% endfor %}
                 <th
-                    class="text-sm sticky top-0 font-bold text-center p-3 rounded-tr-md whitespace-nowrap"
+                    class="text-sm sticky top-0 font-bold text-center p-3 rounded-se-md whitespace-nowrap"
                     style="width: 100px"
                 >
-                    {% trans "Total" %}
+                    {% trans "Total" as total_label %}
+                    {% pivot_sort_header report total_label "total" pivot_sort_field pivot_sort_direction %}
                 </th>
             </tr>
         </thead>
         <tbody>
             {% for row in pivot_index %}
                 <tr>
-                    <td class="text-sm border border-[solid] border-[#efefef] text-left p-3">
+                    <td class="text-sm border border-[solid] border-[#efefef] text-start p-3">
                         {{ row|get_display_text }}
                     </td>
                     {% for col in pivot_columns %}
@@ -114,7 +114,7 @@
                             hx-target="#details-table"
                             hx-swap="innerHTML"
                         >
-                            {{ pivot_table|get_item:row|get_item:col|default:"0" }}
+                            {% with cell_value=pivot_table|get_item:row|get_item:col|default:"0" %}{% pivot_currency_number cell_value col %}{% endwith %}
                         </td>
                     {% endfor %}
                     <td
@@ -123,12 +123,12 @@
                         hx-target="#details-table"
                         hx-swap="innerHTML"
                     >
-                        {{ pivot_table|get_item:row|get_item:'total'|default:"0" }}
+                        {{ pivot_table|get_item:row|get_item:'total'|default:"0"|pivot_number }}
                     </td>
                 </tr>
             {% endfor %}
             <tr class="font-bold bg-[#e54f3808]">
-                <td class="text-sm border border-[solid] border-[#efefef] text-left p-3">{% trans "Total" %}</td>
+                <td class="text-sm border border-[solid] border-[#efefef] text-start p-3">{% trans "Total" %}</td>
                 {% for col in pivot_columns %}
                     <td
                         class="text-sm border border-[solid] border-[#efefef] text-center p-3"
@@ -136,7 +136,7 @@
                         hx-target="#details-table"
                         hx-swap="innerHTML"
                     >
-                        {{ pivot_table|column_sum:col|default:"0" }}
+                        {% column_total pivot_table col aggregate_columns %}
                     </td>
                 {% endfor %}
                 <td
@@ -145,9 +145,7 @@
                     hx-target="#details-table"
                     hx-swap="innerHTML"
                 >
-                    {% with agg_names=aggregate_columns|aggregate_names %}
-                        {{ pivot_table|total_sum_excluding_aggregate:agg_names|default:"0" }}
-                    {% endwith %}
+                    {{ pivot_table|total_sum_excluding_aggregate:"total"|default:"0" }}
                 </td>
             </tr>
         </tbody>
@@ -159,7 +157,7 @@
         <thead class="sticky top-0 bg-primary-300 text-primary-600">
             <tr class="border-b border-white">
                 <th
-                    class="text-sm sticky top-0 font-bold text-left p-3 border-r border-white border-2 whitespace-nowrap"
+                    class="text-sm sticky top-0 font-bold text-start p-3 border-e border-white border-2 whitespace-nowrap"
                     rowspan="2"
                     style="width: 200px"
                 >
@@ -168,14 +166,14 @@
                 {% regroup column_hierarchy by level1 as level1_groups %}
                 {% for level1_group in level1_groups %}
                     <th
-                        class="text-sm sticky top-0 font-bold text-center p-3 border-r border-white border-2 whitespace-nowrap"
+                        class="text-sm sticky top-0 font-bold text-center p-3 border-e border-white border-2 whitespace-nowrap"
                         colspan="{{ level1_group.list|length }}"
                     >
                         {{ level1_group.grouper|get_display_text }}
                     </th>
                 {% endfor %}
                 <th
-                    class="text-sm sticky top-0 font-bold text-center p-3 rounded-tr-md border border-white border-2 whitespace-nowrap"
+                    class="text-sm sticky top-0 font-bold text-center p-3 rounded-se-md border border-white border-2 whitespace-nowrap"
                     rowspan="2"
                     style="width: 100px"
                 >
@@ -185,7 +183,7 @@
             <tr>
                 {% for col_info in column_hierarchy %}
                     <th
-                        class="text-sm sticky top-0 font-bold text-center p-3 border-r border-white border-2 whitespace-nowrap"
+                        class="text-sm sticky top-0 font-bold text-center p-3 border-e border-white border-2 whitespace-nowrap"
                         style="width: 80px"
                     >
                         {{ col_info.level2|get_display_text }}
@@ -196,7 +194,7 @@
         <tbody>
             {% for row in pivot_index %}
                 <tr>
-                    <td class="text-sm border border-[solid] border-[#efefef] text-left p-3">
+                    <td class="text-sm border border-[solid] border-[#efefef] text-start p-3">
                         {{ row|get_display_text }}
                     </td>
                     {% for col_info in column_hierarchy %}
@@ -206,7 +204,7 @@
                             hx-target="#details-table"
                             hx-swap="innerHTML"
                         >
-                            {{ pivot_table|get_item:row|get_item:col_info.key|default:"0" }}
+                            {% with cell_value=pivot_table|get_item:row|get_item:col_info.key|default:"0" %}{% pivot_currency_number cell_value col_info.key %}{% endwith %}
                         </td>
                     {% endfor %}
                     <td
@@ -215,12 +213,12 @@
                         hx-target="#details-table"
                         hx-swap="innerHTML"
                     >
-                        {{ pivot_table|get_item:row|get_item:'total'|default:"0" }}
+                        {{ pivot_table|get_item:row|get_item:'total'|default:"0"|pivot_number }}
                     </td>
                 </tr>
             {% endfor %}
             <tr class="font-bold bg-[#e54f3808]">
-                <td class="text-sm border border-[solid] border-[#efefef] text-left p-3">{% trans "Total" %}</td>
+                <td class="text-sm border border-[solid] border-[#efefef] text-start p-3">{% trans "Total" %}</td>
                 {% for col_info in column_hierarchy %}
                     <td
                         class="text-sm border border-[solid] border-[#efefef] text-center p-3"
@@ -228,7 +226,7 @@
                         hx-target="#details-table"
                         hx-swap="innerHTML"
                     >
-                        {{ pivot_table|column_sum:col_info.key|default:"0" }}
+                        {% column_total pivot_table col_info.key aggregate_columns %}
                     </td>
                 {% endfor %}
                 <td
@@ -237,9 +235,7 @@
                     hx-target="#details-table"
                     hx-swap="innerHTML"
                 >
-                    {% with agg_names=aggregate_columns|aggregate_names %}
-                        {{ pivot_table|total_sum_excluding_aggregate:agg_names|default:"0" }}
-                    {% endwith %}
+                    {{ pivot_table|total_sum_excluding_aggregate:"total"|default:"0" }}
                 </td>
             </tr>
         </tbody>
@@ -251,24 +247,24 @@
         <thead class="sticky top-0 bg-primary-300 text-primary-600">
             <tr>
                 <th
-                    class="text-sm sticky top-0 font-bold text-left p-3 rounded-tl-md whitespace-nowrap"
+                    class="text-sm sticky top-0 font-bold text-start p-3 rounded-ss-md whitespace-nowrap"
                     style="width: 200px"
                 >
                     {{ row_group_verbose_names.0 }}
                 </th>
-                <th class="text-sm sticky top-0 font-bold text-left p-3 whitespace-nowrap" style="width: 250px">
+                <th class="text-sm sticky top-0 font-bold text-start p-3 whitespace-nowrap" style="width: 250px">
                     {{ row_group_verbose_names.1 }}
                 </th>
                 {% for col in pivot_columns %}
                     <th
-                        class="text-sm sticky top-0 font-bold text-center p-3 {% if forloop.last %}rounded-tr-md{% endif %} whitespace-nowrap"
+                        class="text-sm sticky top-0 font-bold text-center p-3 {% if forloop.last %}rounded-se-md{% endif %} whitespace-nowrap"
                         style="width: 100px"
                     >
-                        {{ col }}
+                        {{ col|pivot_col_label }}
                     </th>
                 {% endfor %}
                 <th
-                    class="text-sm sticky top-0 font-bold text-center p-3 rounded-tr-md whitespace-nowrap"
+                    class="text-sm sticky top-0 font-bold text-center p-3 rounded-se-md whitespace-nowrap"
                     style="width: 100px"
                 >
                     {% trans "Total" %}
@@ -281,13 +277,13 @@
                     <tr>
                         {% if forloop.first %}
                             <td
-                                class="text-sm border border-[solid] border-[#efefef] text-left p-3 font-bold"
+                                class="text-sm border border-[solid] border-[#efefef] text-start p-3 font-bold"
                                 rowspan="{{ group.items|length|add:1 }}"
                             >
                                 {{ group.primary_group|get_display_text }}
                             </td>
                         {% endif %}
-                        <td class="text-sm border border-[solid] border-[#efefef] text-left p-3 pl-6">
+                        <td class="text-sm border border-[solid] border-[#efefef] text-start p-3 ps-6">
                             {{ item.secondary_group|get_display_text }}
                         </td>
                         {% for col in pivot_columns %}
@@ -297,7 +293,7 @@
                                 hx-target="#details-table"
                                 hx-swap="innerHTML"
                             >
-                                {{ item.values|get_item:col|default:"0" }}
+                                {% with cell_value=item.values|get_item:col|default:"0" %}{% pivot_currency_number cell_value col %}{% endwith %}
                             </td>
                         {% endfor %}
                         <td
@@ -311,7 +307,7 @@
                     </tr>
                 {% endfor %}
                 <tr class="font-bold">
-                    <td class="text-sm border border-[solid] border-[#efefef] text-left p-3 pl-6">
+                    <td class="text-sm border border-[solid] border-[#efefef] text-start p-3 ps-6">
                         <strong>{% trans "Subtotal" %}</strong>
                     </td>
                     {% for col in pivot_columns %}
@@ -321,7 +317,7 @@
                             hx-target="#details-table"
                             hx-swap="innerHTML"
                         >
-                            <strong>{{ group.items|get_column_subtotal:col }}</strong>
+                            <strong>{% get_column_subtotal group.items col aggregate_columns %}</strong>
                         </td>
                     {% endfor %}
                     <td
@@ -330,12 +326,12 @@
                         hx-target="#details-table"
                         hx-swap="innerHTML"
                     >
-                        <strong>{{ group.subtotal }}</strong>
+                        <strong>{{ group.subtotal|pivot_number }}</strong>
                     </td>
                 </tr>
             {% endfor %}
             <tr class="font-bold bg-[#e54f3808]">
-                <td class="text-sm border border-[solid] border-[#efefef] text-left p-3" colspan="2">
+                <td class="text-sm border border-[solid] border-[#efefef] text-start p-3" colspan="2">
                     <strong>{% trans "Grand Total" %}</strong>
                 </td>
                 {% for col in pivot_columns %}
@@ -345,7 +341,7 @@
                         hx-target="#details-table"
                         hx-swap="innerHTML"
                     >
-                        <strong>{{ hierarchical_data|get_grand_column_total:col }}</strong>
+                        <strong>{% get_grand_column_total hierarchical_data col aggregate_columns %}</strong>
                     </td>
                 {% endfor %}
                 <td
@@ -354,7 +350,7 @@
                     hx-target="#details-table"
                     hx-swap="innerHTML"
                 >
-                    <strong>{{ hierarchical_data.grand_total }}</strong>
+                    <strong>{{ hierarchical_data.grand_total|pivot_number }}</strong>
                 </td>
             </tr>
         </tbody>
@@ -366,24 +362,24 @@
         <thead class="sticky top-0 bg-primary-300 text-primary-600">
             <tr>
                 <th
-                    class="text-sm sticky top-0 font-bold text-left p-3 rounded-tl-md whitespace-nowrap"
+                    class="text-sm sticky top-0 font-bold text-start p-3 rounded-ss-md whitespace-nowrap"
                     style="width: 200px"
                 >
                     {{ row_group_verbose_names.0 }}
                 </th>
-                <th class="text-sm sticky top-0 font-bold text-left p-3 whitespace-nowrap" style="width: 250px">
+                <th class="text-sm sticky top-0 font-bold text-start p-3 whitespace-nowrap" style="width: 250px">
                     {{ row_group_verbose_names.1 }}
                 </th>
                 {% for col in pivot_columns %}
                     <th
-                        class="text-sm sticky top-0 font-bold text-center p-3 {% if forloop.last %}rounded-tr-md{% endif %} whitespace-nowrap"
+                        class="text-sm sticky top-0 font-bold text-center p-3 {% if forloop.last %}rounded-se-md{% endif %} whitespace-nowrap"
                         style="width: 100px"
                     >
                         {{ col|get_display_text }}
                     </th>
                 {% endfor %}
                 <th
-                    class="text-sm sticky top-0 font-bold text-center p-3 rounded-tr-md whitespace-nowrap"
+                    class="text-sm sticky top-0 font-bold text-center p-3 rounded-se-md whitespace-nowrap"
                     style="width: 100px"
                 >
                     {% trans "Total" %}
@@ -396,13 +392,13 @@
                     <tr>
                         {% if forloop.first %}
                             <td
-                                class="text-sm border border-[solid] border-[#efefef] text-left p-3 font-bold"
+                                class="text-sm border border-[solid] border-[#efefef] text-start p-3 font-bold"
                                 rowspan="{{ group.items|length|add:1 }}"
                             >
                                 {{ group.primary_group|get_display_text }}
                             </td>
                         {% endif %}
-                        <td class="text-sm border border-[solid] border-[#efefef] text-left p-3 pl-6">
+                        <td class="text-sm border border-[solid] border-[#efefef] text-start p-3 ps-6">
                             {{ item.secondary_group|get_display_text }}
                         </td>
                         {% for col in pivot_columns %}
@@ -412,7 +408,7 @@
                                 hx-target="#details-table"
                                 hx-swap="innerHTML"
                             >
-                                {{ item.values|get_item:col|default:"0" }}
+                                {% with cell_value=item.values|get_item:col|default:"0" %}{% pivot_currency_number cell_value col %}{% endwith %}
                             </td>
                         {% endfor %}
                         <td
@@ -426,7 +422,7 @@
                     </tr>
                 {% endfor %}
                 <tr class="font-bold">
-                    <td class="text-sm border border-[solid] border-[#efefef] text-left p-3 pl-6">
+                    <td class="text-sm border border-[solid] border-[#efefef] text-start p-3 ps-6">
                         <strong>{% trans "Subtotal" %}</strong>
                     </td>
                     {% for col in pivot_columns %}
@@ -436,7 +432,7 @@
                             hx-target="#details-table"
                             hx-swap="innerHTML"
                         >
-                            <strong>{{ group.items|get_column_subtotal:col }}</strong>
+                            <strong>{% get_column_subtotal group.items col aggregate_columns %}</strong>
                         </td>
                     {% endfor %}
                     <td
@@ -445,12 +441,12 @@
                         hx-target="#details-table"
                         hx-swap="innerHTML"
                     >
-                        <strong>{{ group.subtotal }}</strong>
+                        <strong>{{ group.subtotal|pivot_number }}</strong>
                     </td>
                 </tr>
             {% endfor %}
             <tr class="font-bold bg-[#e54f3808]">
-                <td class="text-sm border border-[solid] border-[#efefef] text-left p-3" colspan="2">
+                <td class="text-sm border border-[solid] border-[#efefef] text-start p-3" colspan="2">
                     <strong>{% trans "Grand Total" %}</strong>
                 </td>
                 {% for col in pivot_columns %}
@@ -460,7 +456,7 @@
                         hx-target="#details-table"
                         hx-swap="innerHTML"
                     >
-                        <strong>{{ hierarchical_data|get_grand_column_total:col }}</strong>
+                        <strong>{% get_grand_column_total hierarchical_data col aggregate_columns %}</strong>
                     </td>
                 {% endfor %}
                 <td
@@ -469,7 +465,7 @@
                     hx-target="#details-table"
                     hx-swap="innerHTML"
                 >
-                    <strong>{{ hierarchical_data.grand_total }}</strong>
+                    <strong>{{ hierarchical_data.grand_total|pivot_number }}</strong>
                 </td>
             </tr>
         </tbody>
@@ -481,15 +477,15 @@
         <thead class="sticky top-0 bg-primary-300 text-primary-600">
             <tr>
                 <th
-                    class="text-sm sticky top-0 font-bold text-left p-3 rounded-tl-md whitespace-nowrap"
+                    class="text-sm sticky top-0 font-bold text-start p-3 rounded-ss-md whitespace-nowrap"
                     style="width: 150px"
                 >
                     {{ row_group_verbose_names.0 }}
                 </th>
-                <th class="text-sm sticky top-0 font-bold text-left p-3 whitespace-nowrap" style="width: 200px">
+                <th class="text-sm sticky top-0 font-bold text-start p-3 whitespace-nowrap" style="width: 200px">
                     {{ row_group_verbose_names.1 }}
                 </th>
-                <th class="text-sm sticky top-0 font-bold text-left p-3 whitespace-nowrap" style="width: 250px">
+                <th class="text-sm sticky top-0 font-bold text-start p-3 whitespace-nowrap" style="width: 250px">
                     {{ row_group_verbose_names.2 }}
                 </th>
                 <th class="text-sm sticky top-0 font-bold text-center p-3 whitespace-nowrap" style="width: 120px">
@@ -497,10 +493,10 @@
                 </th>
                 {% for agg in aggregate_columns %}
                     <th
-                        class="text-sm sticky top-0 font-bold text-center p-3 {% if forloop.last %}rounded-tr-md{% endif %}"
+                        class="text-sm sticky top-0 font-bold text-center p-3 {% if forloop.last %}rounded-se-md{% endif %}"
                         style="width: 120px"
                     >
-                        {{ agg.name }}
+                        {{ agg.name|aggregate_label }}
                     </th>
                 {% endfor %}
             </tr>
@@ -511,21 +507,21 @@
                     {% for level3_item in level2_group.level3_items %}
                         <tr>
                             {% if forloop.parentloop.first and forloop.first %}
-                                <td class="text-sm border border-[solid] border-[#efefef] text-left p-3 font-bold">
+                                <td class="text-sm border border-[solid] border-[#efefef] text-start p-3 font-bold">
                                     {{ level1_group.level1_group|get_display_text }}
                                 </td>
                             {% else %}
-                                <td class="text-sm border border-[solid] border-[#efefef] text-left p-3"></td>
+                                <td class="text-sm border border-[solid] border-[#efefef] text-start p-3"></td>
                             {% endif %}
                             {% if forloop.first %}
-                                <td class="text-sm border border-[solid] border-[#efefef] text-left p-3 pl-4">
+                                <td class="text-sm border border-[solid] border-[#efefef] text-start p-3 ps-4">
                                     {{ level2_group.level2_group|get_display_text }}
                                 </td>
                             {% else %}
-                                <td class="text-sm border border-[solid] border-[#efefef] text-left p-3"></td>
+                                <td class="text-sm border border-[solid] border-[#efefef] text-start p-3"></td>
                             {% endif %}
                             <td
-                                class="text-sm border border-[solid] border-[#efefef] text-left p-3 pl-8"
+                                class="text-sm border border-[solid] border-[#efefef] text-start p-3 ps-8"
                                 hx-get="{% url 'reports:report_detail_filtered' report.pk %}?row_group1={{ level1_group.level1_group|urlencode }}&row_group2={{ level2_group.level2_group|urlencode }}&row_group3={{ level3_item.level3_group|urlencode }}&{{request.GET.urlencode}}"
                                 hx-target="#details-table"
                                 hx-swap="innerHTML"
@@ -547,24 +543,24 @@
                                     hx-target="#details-table"
                                     hx-swap="innerHTML"
                                 >
-                                    {{ level3_item.aggregate_values|get_item:agg.name|default:"0" }}
+                                    {% with cell_value=level3_item.aggregate_values|get_item:agg.name|default:"0" %}{% pivot_currency_number cell_value agg.name %}{% endwith %}
                                 </td>
                             {% endfor %}
                         </tr>
                     {% endfor %}
                     <tr class="font-semibold bg-gray-50">
-                        <td class="text-sm border border-[solid] border-[#efefef] text-left p-3"></td>
-                        <td class="text-sm border border-[solid] border-[#efefef] text-left p-3 pl-4">
+                        <td class="text-sm border border-[solid] border-[#efefef] text-start p-3"></td>
+                        <td class="text-sm border border-[solid] border-[#efefef] text-start p-3 ps-4">
                             <strong>{{ level2_group.level2_group|get_display_text }} {% trans "Total" %}</strong>
                         </td>
-                        <td class="text-sm border border-[solid] border-[#efefef] text-left p-3"></td>
+                        <td class="text-sm border border-[solid] border-[#efefef] text-start p-3"></td>
                         <td
                             class="text-sm border border-[solid] border-[#efefef] text-center p-3 bg-[#e54f3815]"
                             hx-get="{% url 'reports:report_detail_filtered' report.pk %}?row_group1={{ level1_group.level1_group|urlencode }}&row_group2={{ level2_group.level2_group|urlencode }}&{{request.GET.urlencode}}"
                             hx-target="#details-table"
                             hx-swap="innerHTML"
                         >
-                            <strong>{{ level2_group.level2_total }}</strong>
+                            <strong>{{ level2_group.level2_total|pivot_number }}</strong>
                         </td>
                         {% for agg in aggregate_columns %}
                             <td
@@ -585,17 +581,17 @@
                     </tr>
                 {% endfor %}
                 <tr class="font-bold bg-[#e54f3808]">
-                    <td class="text-sm border border-[solid] border-[#efefef] text-left p-3">
+                    <td class="text-sm border border-[solid] border-[#efefef] text-start p-3">
                         <strong>{{ level1_group.level1_group|get_display_text }} {% trans "Total" %}</strong>
                     </td>
-                    <td class="text-sm border border-[solid] border-[#efefef] text-left p-3" colspan="2"></td>
+                    <td class="text-sm border border-[solid] border-[#efefef] text-start p-3" colspan="2"></td>
                     <td
                         class="text-sm border border-[solid] border-[#efefef] text-center p-3"
                         hx-get="{% url 'reports:report_detail_filtered' report.pk %}?row_group1={{ level1_group.level1_group|urlencode }}&{{request.GET.urlencode}}"
                         hx-target="#details-table"
                         hx-swap="innerHTML"
                     >
-                        <strong>{{ level1_group.level1_total }}</strong>
+                        <strong>{{ level1_group.level1_total|pivot_number }}</strong>
                     </td>
                     {% for agg in aggregate_columns %}
                         <td
@@ -616,7 +612,7 @@
                 </tr>
             {% endfor %}
             <tr class="font-bold bg-[#e54f3808]">
-                <td class="text-sm border border-[solid] border-[#efefef] text-left p-3" colspan="3">
+                <td class="text-sm border border-[solid] border-[#efefef] text-start p-3" colspan="3">
                     <strong>{% trans "Overall Grand Total" %}</strong>
                 </td>
                 <td
@@ -625,7 +621,7 @@
                     hx-target="#details-table"
                     hx-swap="innerHTML"
                 >
-                    <strong>{{ three_level_data.grand_total }}</strong>
+                    <strong>{{ three_level_data.grand_total|pivot_number }}</strong>
                 </td>
                 {% for agg in aggregate_columns %}
                     <td
@@ -647,8 +643,8 @@
         </tbody>
     </table>
 {% else %}
-    <div class="bg-red-50 border border-red-200 rounded-lg p-4">
-        <p class="text-red-800">
+    <div class="bg-red-50 text-red-500 rounded px-4 py-3 text-sm mb-4">
+        <p>
             {% if error %}
                 {% trans "Error" %}: {{ error }}
             {% else %}
@@ -657,3 +653,32 @@
         </p>
     </div>
 {% endif %}
+
+<style>
+    .pivot-cell-active {
+        outline-offset: -2px;
+        font-weight: 600;
+    }
+    [hx-target='#details-table'] {
+        cursor: pointer;
+    }
+    #pivot-filter-badge {
+        display: none;
+        animation: fadeIn 0.2s ease-in;
+    }
+    #pivot-filter-badge.visible {
+        display: inline-flex;
+    }
+    @keyframes fadeIn {
+        0% {
+            transform: translateY(-4px);
+            opacity: 0;
+        }
+        100% {
+            transform: translateY(0);
+            opacity: 1;
+        }
+    }
+</style>
+
+<script src="{% static 'reports/js/report_pivot_drilldown.js' %}"></script>

@@ -6,12 +6,13 @@ Signals for the keys app
 import logging
 
 # Third-party imports (Django)
-from django.db.models.signals import post_migrate, post_save
 from django.dispatch import receiver
 
-# First party imports (Horilla)
 from horilla.apps import apps
 from horilla.auth.models import User
+
+# First party imports (Horilla)
+from horilla.db.models.signals import post_migrate, post_save
 from horilla.urls import NoReverseMatch, reverse_lazy
 
 # Local imports
@@ -83,6 +84,17 @@ def normalize_shortcut_pages_on_migrate(sender, **kwargs):
             updated += 1
     if updated:
         logger.info("Normalized %d shortcut key page URL(s)", updated)
+
+
+@receiver(post_save, sender=User)
+def sync_shortcut_keys_on_company_change(sender, instance, created, **kwargs):
+    """
+    When a user's company changes, update all their shortcut keys to the new company
+    so they remain visible regardless of which active company is selected.
+    """
+    if created:
+        return
+    ShortcutKey.all_objects.filter(user=instance).update(company=instance.company)
 
 
 @receiver(post_save, sender=User)

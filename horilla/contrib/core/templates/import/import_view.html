@@ -1,15 +1,18 @@
 {% extends "settings/settings.html" %}
-{% load static i18n horilla_tags %}
-
 {% block settings %}
     {% has_perm "core.can_view_horilla_import" as view_horilla_import %}
     {% if view_horilla_import %}
-        <div id="import-view">
-            <div class="flex justify-between items-center mb-2">
-                <h3 class="text-md font-semibold">{% trans 'Import Wizard' %}</h3>
+        <div id="import-view" class="h-full flex flex-col">
+            <div
+                id="navBar"
+                class="flex-shrink-0 mb-2"
+                hx-get="{% url 'core:import_nav_view' %}"
+                hx-trigger="load"
+            >
             </div>
 
             <div
+                class="border border-primary-300 rounded-lg border-t-0 pb-3 flex-1 min-h-0 flex flex-col"
                 hx-push-url="false"
                 hx-get="{% url 'core:import_tab_view' %}?{{request.GET.urlencode}}"
                 hx-trigger="load"

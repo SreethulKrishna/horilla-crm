@@ -8,15 +8,10 @@ from urllib.parse import urlencode
 
 # Third-party imports (Django)
 from django.contrib import messages
-from django.contrib.auth.mixins import LoginRequiredMixin
-from django.contrib.auth.views import redirect_to_login
-from django.utils import timezone
-from django.views import View
-from django.views.generic import TemplateView
-
-from horilla.contrib.activity.models import Activity
 
 # First party imports (Horilla)
+from horilla.auth.mixins import LoginRequiredMixin, login_redirect
+from horilla.contrib.activity.models import Activity
 from horilla.contrib.generics.views import (
     HorillaListView,
     HorillaNavView,
@@ -24,29 +19,47 @@ from horilla.contrib.generics.views import (
     HorillaTabView,
 )
 from horilla.db.models import Case, CharField, Q, Value, When
-
-# First party imports (Horilla)
-from horilla.http import HttpResponse
 from horilla.shortcuts import get_object_or_404, render
 from horilla.urls import reverse_lazy
+from horilla.utils import timezone
 from horilla.utils.decorators import (
     htmx_required,
     method_decorator,
     permission_required_or_denied,
 )
 from horilla.utils.translation import gettext_lazy as _
+from horilla.views.generic import TemplateView, View
+from horilla.web import HttpNotFound, HttpResponse, ScriptResponse
 
 # Local imports
 from ..filters import ApprovalInstanceFilter
 from ..models import ApprovalDecision, ApprovalInstance
 from ..utils import (
+    can_change_approval_instance,
+    can_view_approval_instance,
     get_cycle_started_at,
     get_first_user_step,
     get_rejected_policy,
     safe_content_object,
-    user_matches_approver_step,
+    user_has_approval_model_perm,
 )
 from ..views.jobs_detail import ApprovalJobReviewView
+
+
+def _can_view_history(user, instance):
+    """Requester, approver, or Approval Instance view/change permission."""
+    return bool(
+        (instance.requested_by_id and instance.requested_by_id == user.id)
+        or can_view_approval_instance(user, instance)
+    )
+
+
+def _can_manage_history(user, instance):
+    """Requester, approver, or Approval Instance change permission."""
+    return bool(
+        (instance.requested_by_id and instance.requested_by_id == user.id)
+        or can_change_approval_instance(user, instance)
+    )
 
 
 @method_decorator(htmx_required, name="dispatch")
@@ -55,8 +68,8 @@ class ApprovalHistoryNavbar(LoginRequiredMixin, HorillaNavView):
 
     nav_title = _("Approval History")
     search_url = reverse_lazy("approvals:approval_history_list_view")
+    filterset_class = ApprovalInstanceFilter
     main_url = reverse_lazy("approvals:approval_job_view")
-    gap_enabled = False
     all_view_types = False
     recently_viewed_option = False
     filter_option = False
@@ -79,9 +92,7 @@ class ApprovalHistoryListView(LoginRequiredMixin, HorillaListView):
     list_column_visibility = False
     bulk_select_option = True
     bulk_update_option = False
-    table_width = False
     enable_sorting = False
-    table_height_as_class = "h-[calc(_100vh_-_350px_)]"
     columns = ["rule", "content_object", "status", "requested_by", "updated_at"]
     actions = [
         {
@@ -108,7 +119,7 @@ class ApprovalHistoryListView(LoginRequiredMixin, HorillaListView):
             .exclude(status="pending")
         )
         user = self.request.user
-        if user.is_superuser:
+        if user.is_superuser or user_has_approval_model_perm(user):
             return qs
         role_q = Q()
         role = getattr(user, "role", None)
@@ -166,7 +177,7 @@ class ApprovalHistoryDeleteView(LoginRequiredMixin, HorillaSingleDeleteView):
     model = ApprovalInstance
 
     def get_post_delete_response(self):
-        return HttpResponse("<script>$('#reloadButton').click();</script>")
+        return ScriptResponse(reload=True)
 
 
 class ApprovalHistoryDetailView(LoginRequiredMixin, TemplateView):
@@ -187,16 +198,20 @@ class ApprovalHistoryDetailView(LoginRequiredMixin, TemplateView):
             )
             if is_htmx:
                 resp = HttpResponse()
-                resp["HX-Redirect"] = f"{base_url}?section=approval-history"
+                resp["HX-Redirect"] = f"{base_url}?section=my_jobs"
                 return resp
             return HttpResponse(
-                f'<html><body><script>window.location.replace("{base_url}?section=approval-history");</script></body></html>'
+                f'<html><body><script>window.location.replace("{base_url}?section=my_jobs");</script></body></html>'
             )
 
         # Direct (non-HTMX) page loads can't render the fragment properly.
         if not is_htmx:
-            return HttpResponse(
-                f'<html><body><script>window.location.replace("{base_url}?section=approval-history");</script></body></html>'
+            query = request.GET.copy()
+            query.setdefault("section", "my_jobs")
+            return render(
+                request,
+                "approval_detail_page.html",
+                {"query_string": query.urlencode()},
             )
 
         if obj.status == "pending":
@@ -215,7 +230,7 @@ class ApprovalHistoryDetailView(LoginRequiredMixin, TemplateView):
                 ),
             )
             resp = HttpResponse()
-            resp["HX-Redirect"] = f"{base_url}?section=approval-history"
+            resp["HX-Redirect"] = f"{base_url}?section=my_jobs"
             return resp
         return super().get(request, *args, **kwargs)
 
@@ -229,27 +244,12 @@ class ApprovalHistoryDetailView(LoginRequiredMixin, TemplateView):
             pk=self.kwargs["pk"],
         )
         user = self.request.user
-        if not user.is_superuser:
-            allowed = (
-                obj.requested_by_id == user.id
-                or ApprovalDecision.objects.filter(
-                    instance=obj, decided_by=user
-                ).exists()
-                or (
-                    obj.current_step_id
-                    and user_matches_approver_step(user, obj.current_step)
-                )
-            )
-            if not allowed:
-
-                return render(self.request, "403.html")
+        if not _can_view_history(user, obj):
+            return render(self.request, "403.html")
         record = safe_content_object(obj)
         can_edit_record = bool(
             record
-            and (
-                user.is_superuser
-                or (obj.requested_by_id and obj.requested_by_id == user.id)
-            )
+            and _can_manage_history(user, obj)
             and obj.status in ("approved", "rejected")
         )
         field_permissions = {}
@@ -290,12 +290,7 @@ class ApprovalHistoryDetailView(LoginRequiredMixin, TemplateView):
         context["can_update"] = can_edit_record
         context["pipeline_field"] = None
         context["can_resubmit"] = bool(
-            obj.status == "rejected"
-            and record
-            and (
-                user.is_superuser
-                or (obj.requested_by_id and obj.requested_by_id == user.id)
-            )
+            obj.status == "rejected" and record and _can_manage_history(user, obj)
         )
         context["tab_url"] = reverse_lazy(
             "approvals:approval_history_detail_tab_view",
@@ -313,6 +308,18 @@ class ApprovalHistoryDetailView(LoginRequiredMixin, TemplateView):
 class ApprovalHistoryResubmitView(LoginRequiredMixin, View):
     """Resubmit a rejected approval  after optional edits."""
 
+    @staticmethod
+    def _reload_response(pk):
+        """Reload the history detail tab in place, showing any queued messages."""
+        url = reverse_lazy("approvals:approval_history_detail_view", kwargs={"pk": pk})
+        return ScriptResponse(
+            msgs=True,
+            extra=(
+                f"htmx.ajax('GET', '{url}?section=my_jobs',"
+                "{target:'#mainContent',swap:'outerHTML',select:'#mainContent'});"
+            ),
+        )
+
     def post(self, request, pk):
         """Resubmit a rejected approval instance, resetting it to pending."""
         instance = get_object_or_404(
@@ -320,13 +327,11 @@ class ApprovalHistoryResubmitView(LoginRequiredMixin, View):
             pk=pk,
             status="rejected",
         )
-        if not (
-            request.user.is_superuser
-            or (
-                instance.requested_by_id and instance.requested_by_id == request.user.id
+        if not _can_manage_history(request.user, instance):
+            messages.error(
+                request, _("You do not have permission to resubmit this record.")
             )
-        ):
-            return HttpResponse("<script>window.alert('Not allowed');</script>")
+            return self._reload_response(pk)
 
         process_rule = (
             getattr(instance.current_step, "approval_process_rule", None)
@@ -357,9 +362,8 @@ class ApprovalHistoryResubmitView(LoginRequiredMixin, View):
         if not first_step and process_rule:
             first_step = process_rule.steps.all().order_by("order", "id").first()
         if not first_step:
-            return HttpResponse(
-                "<script>window.alert('No approver step configured');</script>"
-            )
+            messages.error(request, _("No approver step configured."))
+            return self._reload_response(pk)
 
         # Start a fresh run for this same instance while retaining prior timeline.
         # Current run logic uses this timestamp boundary.
@@ -388,32 +392,42 @@ class ApprovalHistoryResubmitView(LoginRequiredMixin, View):
 class ApprovalHistoryTaskStatusUpdateView(LoginRequiredMixin, View):
     """Update task status from approval history task tab."""
 
+    @staticmethod
+    def _reload_response(pk):
+        """Reload the history detail tab in place, showing any queued messages."""
+        url = reverse_lazy("approvals:approval_history_detail_view", kwargs={"pk": pk})
+        return ScriptResponse(
+            msgs=True,
+            extra=(
+                f"htmx.ajax('GET', '{url}?section=my_jobs',"
+                "{target:'#mainContent',swap:'outerHTML',select:'#mainContent'});"
+            ),
+        )
+
     def post(self, request, pk):
         """Toggle the task status for an activity linked to a completed approval instance."""
         instance = get_object_or_404(
             ApprovalInstance.objects.select_related("requested_by", "content_type"),
             pk=pk,
         )
-        if not (
-            request.user.is_superuser
-            or (
-                instance.requested_by_id and instance.requested_by_id == request.user.id
+        if not _can_manage_history(request.user, instance):
+            messages.error(
+                request, _("You do not have permission to update this task.")
             )
-        ):
-            return HttpResponse("<script>window.alert('Not allowed');</script>")
+            return self._reload_response(pk)
 
         task_id = (request.POST.get("task_id") or "").strip()
         new_status = (request.POST.get("status") or "").strip()
         valid_statuses = {choice[0] for choice in Activity.STATUS_CHOICES}
         if not task_id or new_status not in valid_statuses:
-            return HttpResponse("<script>window.alert('Invalid task status');</script>")
+            messages.error(request, _("Invalid task status."))
+            return self._reload_response(pk)
 
         try:
             related_object_id = int(instance.object_id)
         except Exception:
-            return HttpResponse(
-                "<script>window.alert('Invalid related record');</script>"
-            )
+            messages.error(request, _("Invalid related record."))
+            return self._reload_response(pk)
 
         task = get_object_or_404(
             Activity.objects.filter(
@@ -427,26 +441,23 @@ class ApprovalHistoryTaskStatusUpdateView(LoginRequiredMixin, View):
         task.updated_by = request.user
         task.save(update_fields=["status", "updated_by", "updated_at"])
         messages.success(request, _("Task status updated successfully."))
-        return HttpResponse(
-            f"<script>htmx.ajax('GET', '{reverse_lazy('approvals:approval_history_detail_view', kwargs={'pk': pk})}?section=my_jobs',"
-            "{target:'#mainContent',swap:'outerHTML',select:'#mainContent'});$('#reloadMessagesButton').click();</script>"
-        )
+        return self._reload_response(pk)
 
 
 @method_decorator(htmx_required, name="dispatch")
-class ApprovalHistoryDetailTabView(LoginRequiredMixin, HorillaTabView):
+class ApprovalHistoryDetailTabView(HorillaTabView):
     """Tab container view for the approval history detail page."""
 
     view_id = "approval-history-detail-tab-view"
-    tab_class = "h-[calc(_100vh_-_370px_)] overflow-hidden"
 
     def dispatch(self, request, *args, **kwargs):
         """Ensure the user is authenticated before rendering tabs."""
         if not request.user.is_authenticated:
-            return redirect_to_login(request.get_full_path())
+            return login_redirect(request)
         return TemplateView.dispatch(self, request, *args, **kwargs)
 
     def setup(self, request, *args, **kwargs):
+        """Configure approval history detail tabs."""
         super().setup(request, *args, **kwargs)
         self.tabs = [
             {
@@ -486,12 +497,11 @@ class ApprovalHistoryDetailDetailsTabView(LoginRequiredMixin, TemplateView):
         obj = get_object_or_404(ApprovalInstance, pk=pk)
         record = safe_content_object(obj)
         user = self.request.user
+        if not _can_view_history(user, obj):
+            raise HttpNotFound(_("You do not have access to this approval."))
         can_edit_record = bool(
             record
-            and (
-                user.is_superuser
-                or (obj.requested_by_id and obj.requested_by_id == user.id)
-            )
+            and _can_manage_history(user, obj)
             and obj.status in ("approved", "rejected")
         )
         body = ApprovalJobReviewView._detail_tab_body(record)
@@ -550,34 +560,21 @@ class ApprovalHistoryDetailTimelineTabView(LoginRequiredMixin, HorillaListView):
     bulk_delete_enabled = False
     filterset_class = None
     enable_sorting = False
-    table_width = False
-    table_height_as_class = "h-[calc(_100vh_-_350px_)]"
     columns = [
-        (_("Step"), "step"),
+        "step",
         (_("Cycle"), "cycle_label"),
-        (_("Decision"), "get_decision_display"),
-        (_("Decided By"), "decided_by"),
-        (_("Comment"), "comment"),
-        (_("Decided At"), "decided_at"),
+        "get_decision_display",
+        "decided_by",
+        "comment",
+        "decided_at",
     ]
 
     def get_queryset(self):
         pk = self.request.GET.get("pk")
         obj = get_object_or_404(ApprovalInstance, pk=pk)
         user = self.request.user
-        if not user.is_superuser:
-            allowed = (
-                obj.requested_by_id == user.id
-                or ApprovalDecision.objects.filter(
-                    instance=obj, decided_by=user
-                ).exists()
-                or (
-                    obj.current_step_id
-                    and user_matches_approver_step(user, obj.current_step)
-                )
-            )
-            if not allowed:
-                return ApprovalDecision.objects.none()
+        if not _can_view_history(user, obj):
+            return ApprovalDecision.objects.none()
         qs = (
             super()
             .get_queryset()
@@ -617,16 +614,14 @@ class ApprovalHistoryDetailTasksTabView(LoginRequiredMixin, HorillaListView):
     bulk_delete_enabled = False
     filterset_class = None
     enable_sorting = False
-    table_width = False
-    table_height_as_class = "h-[calc(_100vh_-_520px_)]"
     search_url = reverse_lazy("approvals:approval_history_detail_tasks_tab_view")
     main_url = reverse_lazy("approvals:approval_history_detail_tasks_tab_view")
     view_id = "approval-history-tasks-list"
     columns = [
-        (_("Subject"), "subject"),
-        (_("Status"), "get_status_update_html"),
-        (_("Priority"), "get_task_priority_display"),
-        (_("Due Date"), "due_datetime"),
+        "subject",
+        ("status", "get_status_update_html"),
+        "get_task_priority_display",
+        "due_datetime",
     ]
     col_attrs = [
         {
@@ -650,7 +645,10 @@ class ApprovalHistoryDetailTasksTabView(LoginRequiredMixin, HorillaListView):
                 "approvals:approval_history_task_status_update_view",
                 kwargs={"pk": obj.pk},
             )
-            tasks = list(ApprovalJobReviewView._related_tasks(obj))
+            if _can_view_history(self.request.user, obj):
+                tasks = list(ApprovalJobReviewView._related_tasks(obj))
+            else:
+                tasks = []
             for task in tasks:
                 task._status_update_url = status_update_url
 

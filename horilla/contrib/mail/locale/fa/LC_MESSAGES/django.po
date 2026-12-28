@@ -3,16 +3,15 @@
 # This file is distributed under the same license as the PACKAGE package.
 # FIRST AUTHOR <EMAIL@ADDRESS>, YEAR.
 #
-#, fuzzy
 msgid ""
 msgstr ""
 "Project-Id-Version: PACKAGE VERSION\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-02-21 07:51+0000\n"
-"PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
+"POT-Creation-Date: 2026-08-18 14:05+0000\n"
+"PO-Revision-Date: 2026-08-01 12:00+0330\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
-"Language: \n"
+"Language: fa\n"
 "MIME-Version: 1.0\n"
 "Content-Type: text/plain; charset=UTF-8\n"
 "Content-Transfer-Encoding: 8bit\n"
@@ -22,488 +21,977 @@ msgid ""
 "Module for managing incoming and outgoing emails through mail servers and "
 "Outlook."
 msgstr ""
+"ماژول برای مدیریت ایمیل‌های ورودی و خروجی از طریق سرورهای ایمیل و Outlook."
+
+msgid ""
+"Email pills and suggestions templates accept override URLs so non-Mail "
+"callers are not forced through Mail permission checks. Clear the suggestions"
+" dropdown on blur regardless of whether the typed value is a valid email."
+msgstr ""
+
+msgid "Registered Mail for export_data."
+msgstr ""
+
+msgid ""
+"Added send_by ForeignKey on Mail to record the sending user. Introduced Mail"
+" History settings view with filter, navbar, and list actions for sent, "
+"scheduled, and draft mails. Parent-record access gates mail compose, draft "
+"save/discard, and delete flows. Standardized exception chaining across "
+"serializers, backends, and template views."
+msgstr ""
+
+msgid ""
+"Fixed mail preview context leak, false-positive XSS block, and IDOR access "
+"check. Corrected MailTemplateListView permissions and row-attr shape. "
+"Persist rendered subject and body snapshot at send time. Fixed mail preview "
+"modal styling inconsistencies."
+msgstr ""
+
+msgid ""
+"Fixed mail and notification template creation by assigning created_by and "
+"updated_by before save when _thread_local.request is unavailable. Added mail"
+" configuration detail modal with list row click-through and channel-specific"
+" edit and delete URLs. Sanitize mail subject and body XSS with shared "
+"helpers and centralized sanitize_html in preview and detail views. Clear "
+"mail template body on validation errors to prevent re-displaying rejected "
+"content."
+msgstr ""
+
+#| msgid ""
+#| "Security: fixed SSTI information disclosure and IDOR in the preview endpoint"
+#| " by blocking dangerous template paths and adding a per-object permission "
+#| "check. HorillaMail permissions replaced admin-config perms with correct "
+#| "add/view/change/delete own-record permissions across all mail views and the "
+#| "activity email tab. Standardized first-party imports and added docstrings "
+#| "for pylint compliance."
+msgid ""
+"Security: fixed SSTI information disclosure and IDOR in the preview endpoint"
+" by blocking dangerous template paths and adding a per-object permission "
+"check. Mail permissions replaced admin-config perms with correct "
+"add/view/change/delete own-record permissions across all mail views and the "
+"activity email tab. Standardized first-party imports and added docstrings "
+"for pylint compliance."
+msgstr ""
+"امنیت: افشای اطلاعات SSTI و IDOR در نقطه پایانی پیش‌نمایش با مسدود کردن "
+"مسیرهای قالب خطرناک و افزودن بررسی مجوز هر شیء برطرف شد. مجوزهای HorillaMail"
+" با مجوزهای add/view/change/delete رکورد خود در تمام نمایش‌های ایمیل و برگه "
+"ایمیل فعالیت جایگزین شدند. واردات طرف اول استاندارد شدند و مستندسازی برای "
+"انطباق با pylint اضافه شد."
+
+#| msgid ""
+#| "Mail forms aligned with HorillaModelForm / ModelForm layout: field_order, "
+#| "Meta.fields = \"__all__\", Meta.exclude, and keep_on_form on configuration "
+#| "forms."
+msgid ""
+"Mail forms aligned with ModelForm layout: field_order, Meta.fields = "
+"\"__all__\", Meta.exclude, and keep_on_form on configuration forms."
+msgstr ""
+"فرم‌های ایمیل با چیدمان HorillaModelForm / ModelForm هماهنگ شدند: "
+"field_order، Meta.fields = \"__all__\"، Meta.exclude و keep_on_form در "
+"فرم‌های پیکربندی."
+
+msgid ""
+"Release 1.10: mail ships under the contrib package tree with Django app "
+"label mail. Imports, API routes, URLs, permissions, templates, and static "
+"asset paths updated to drop the legacy prefixed mail app name."
+msgstr ""
+"نسخه ۱.۱۰: ایمیل تحت درخت بسته contrib با برچسب برنامه mail ارائه می‌شود. "
+"واردات، مسیرهای API، URLها، مجوزها، قالب‌ها و مسیرهای دارایی استاتیک برای "
+"حذف نام برنامه ایمیل دارای پیشوند قدیمی به‌روزرسانی شدند."
+
+msgid ""
+"Improved mail template standardization, async mail handling with background "
+"thread execution, and enhanced notification and mail action separation for "
+"approval workflows."
+msgstr ""
+"استانداردسازی قالب ایمیل، مدیریت ایمیل ناهمگام با اجرای نخ پس‌زمینه و "
+"جداسازی بهبودیافته اعلان و اقدام ایمیل برای گردش‌های کاری تأیید بهبود یافت."
+
+msgid ""
+"Minor compatibility improvements and internal stability updates to align "
+"with the enhanced generics framework and visualization system."
+msgstr ""
+"بهبودهای سازگاری جزئی و به‌روزرسانی‌های پایداری داخلی برای هماهنگی با چارچوب"
+" عمومی پیشرفته و سیستم نمایش."
+
+#| msgid ""
+#| "Migrated from Django AppConfig to Horilla AppLauncher and and replacedDjango"
+#| " utilities with horilla.utils.decorators, horilla.utils.translation, and "
+#| "horilla.shortcuts where applicable."
+msgid ""
+"Migrated from AppConfig to AppLauncher and and replacedutilities with "
+"utils.decorators, utils.translation, and shortcuts where applicable."
+msgstr ""
+"از Django AppConfig به Horilla AppLauncher مهاجرت داده شد و ابزارهای Django "
+"با horilla.utils.decorators، horilla.utils.translation و horilla.shortcuts "
+"در صورت لزوم جایگزین شدند."
 
 msgid "Mail System"
-msgstr ""
+msgstr "سیستم ایمیل"
 
 msgid "To Email"
-msgstr ""
+msgstr "به ایمیل"
 
 msgid "Enter email address to send test email"
-msgstr ""
+msgstr "آدرس ایمیل را برای ارسال ایمیل آزمایشی وارد کنید"
 
 msgid "Enter the email address where you want to send the test email."
-msgstr ""
+msgstr "آدرس ایمیلی که می‌خواهید ایمیل آزمایشی را به آن ارسال کنید وارد کنید."
 
 msgid "Please enter a valid email address."
-msgstr ""
+msgstr "لطفاً یک آدرس ایمیل معتبر وارد کنید."
+
+msgid "Template title is required."
+msgstr "عنوان قالب الزامی است."
+
+msgid "Template body is required."
+msgstr "بدنه قالب الزامی است."
+
+msgid "Select Mail Template"
+msgstr "انتخاب قالب ایمیل"
+
+msgid "Choose a template"
+msgstr "یک قالب انتخاب کنید"
+
+msgid "Body content cannot be empty."
+msgstr "محتوای بدنه نمی‌تواند خالی باشد."
 
 msgid "Enter app password"
-msgstr ""
+msgstr "رمز عبور برنامه را وارد کنید"
 
 msgid "Enter the app-specific password for your mail account."
-msgstr ""
+msgstr "رمز عبور مخصوص برنامه را برای حساب ایمیل خود وارد کنید."
 
 msgid "Enter the app-specific password  for your mail account."
-msgstr ""
+msgstr "رمز عبور مخصوص برنامه را برای حساب ایمیل خود وارد کنید."
 
 msgid "Enter client secret"
-msgstr ""
+msgstr "راز کلاینت را وارد کنید"
 
 msgid ""
 "Enter the client secret generated from your Microsoft Azure app "
 "registration. This secret is used to authenticate your Outlook integration "
 "securely."
 msgstr ""
-
-msgid "Related Model"
-msgstr ""
-
-msgid "Update Mail Template"
-msgstr ""
-
-msgid "Update Template"
-msgstr ""
-
-msgid "Create Mail Template"
-msgstr ""
-
-msgid "Save Template"
-msgstr ""
-
-msgid "Mail template \"{}\" updated successfully."
-msgstr ""
-
-msgid "Mail template \"{}\" created successfully."
-msgstr ""
-
-msgid "Token not refreshed, Login required"
-msgstr ""
-
-msgid "Token refreshed successfully"
-msgstr ""
-
-#, python-brace-format
-msgid "Token refresh failed: {error}. Please re-authenticate."
-msgstr ""
-
-#, python-brace-format
-msgid "Token refresh failed: {error}"
-msgstr ""
-
-msgid "Incoming Mail Configurations"
-msgstr ""
+"راز کلاینت تولید شده از ثبت برنامه Microsoft Azure خود را وارد کنید. این راز"
+" برای احراز هویت امن یکپارچه‌سازی Outlook شما استفاده می‌شود."
 
 msgid "Mail"
-msgstr ""
+msgstr "ایمیل"
 
 msgid "Outgoing Mail Server"
-msgstr ""
+msgstr "سرور ایمیل خروجی"
 
 msgid "Incoming Mail Server"
-msgstr ""
+msgstr "سرور ایمیل ورودی"
 
 msgid "Mail Template"
-msgstr ""
+msgstr "قالب ایمیل"
+
+msgid "Mail History"
+msgstr "تاریخچه ایمیل"
 
 msgid "Outlook"
-msgstr ""
+msgstr "آوت‌لوک"
 
 msgid "Incoming"
-msgstr ""
+msgstr "ورودی"
 
 msgid "Outgoing"
-msgstr ""
+msgstr "خروجی"
 
 msgid "Type"
-msgstr ""
+msgstr "نوع"
 
 msgid "Mail Channel"
-msgstr ""
+msgstr "کانال ایمیل"
 
 msgid ""
 "Specifies whether this configuration handles incoming,outgoing, or both "
 "types of emails."
 msgstr ""
+"مشخص می‌کند که این پیکربندی ایمیل‌های ورودی، خروجی یا هر دو نوع را مدیریت "
+"می‌کند."
 
 msgid "Host"
-msgstr ""
+msgstr "میزبان"
 
 msgid "Port"
-msgstr ""
+msgstr "پورت"
 
 msgid "Default From Mail"
-msgstr ""
+msgstr "ایمیل پیش‌فرض فرستنده"
 
 msgid "Email Host Username"
-msgstr ""
+msgstr "نام کاربری میزبان ایمیل"
 
 msgid "Display Name"
-msgstr ""
+msgstr "نام نمایشی"
 
 msgid "Email Authentication Password"
-msgstr ""
+msgstr "رمز عبور احراز هویت ایمیل"
 
 msgid "Use TLS"
-msgstr ""
+msgstr "استفاده از TLS"
 
 msgid "Use SSL"
-msgstr ""
+msgstr "استفاده از SSL"
 
 msgid "Fail Silently"
-msgstr ""
+msgstr "شکست بی‌صدا"
 
 msgid "Primary Mail Server"
-msgstr ""
+msgstr "سرور ایمیل اصلی"
 
-msgid "By enabling this the display name will take from who triggered the mail"
+msgid ""
+"By enabling this the display name will take from who triggered the mail"
 msgstr ""
+"با فعال کردن این، نام نمایشی از کسی که ایمیل را راه‌اندازی کرده است گرفته "
+"می‌شود"
 
 msgid "Email Send Timeout (seconds)"
-msgstr ""
+msgstr "زمان انتظار ارسال ایمیل (ثانیه)"
 
 msgid "Client ID"
-msgstr ""
+msgstr "شناسه کلاینت"
 
 msgid "Client Secret"
-msgstr ""
+msgstr "راز کلاینت"
 
 msgid "Tenant ID"
-msgstr ""
+msgstr "شناسه مستأجر"
 
 msgid "Redirect URi"
-msgstr ""
+msgstr "URI بازگردانی"
 
 msgid "OAuth authorization endpoint"
-msgstr ""
+msgstr "نقطه پایانی مجوز OAuth"
 
 msgid "OAuth token endpoint"
-msgstr ""
+msgstr "نقطه پایانی توکن OAuth"
 
 msgid "Microsoft Graph API endpoint"
-msgstr ""
+msgstr "نقطه پایانی Microsoft Graph API"
 
 msgid "This field is required"
-msgstr ""
+msgstr "این فیلد الزامی است"
 
 msgid "Mail Configuration"
-msgstr ""
+msgstr "پیکربندی ایمیل"
 
 msgid "Mail Configurations"
-msgstr ""
+msgstr "پیکربندی‌های ایمیل"
 
 msgid "Draft"
-msgstr ""
+msgstr "پیش‌نویس"
 
 msgid "Scheduled"
-msgstr ""
+msgstr "زمان‌بندی شده"
 
 msgid "Sent"
-msgstr ""
+msgstr "ارسال شد"
+
+msgid "Delivered"
+msgstr "تحویل داده شد"
+
+msgid "Bounced"
+msgstr "برگشت خورد"
+
+msgid "Opened"
+msgstr "باز شد"
 
 msgid "Failed"
-msgstr ""
+msgstr "ناموفق"
 
 msgid "From"
-msgstr ""
+msgstr "از"
 
 msgid "Comma separated recipient email addresses"
-msgstr ""
+msgstr "آدرس‌های ایمیل گیرنده با کاما جدا شده"
 
 msgid "To"
-msgstr ""
+msgstr "به"
 
 msgid "Cc"
-msgstr ""
+msgstr "رونوشت"
 
 msgid "Bcc"
-msgstr ""
+msgstr "رونوشت پنهان"
 
 msgid "Subject"
-msgstr ""
+msgstr "موضوع"
 
 msgid "Body"
+msgstr "بدنه"
+
+msgid "Rendered subject saved at send time."
+msgstr ""
+
+msgid "Rendered body saved at send time."
 msgstr ""
 
 msgid "When the mail should be sent (for scheduled mails)."
-msgstr ""
+msgstr "زمانی که ایمیل باید ارسال شود (برای ایمیل‌های زمان‌بندی شده)."
 
-msgid ""
-"Subject contains potentially dangerous content (XSS detected). Please remove "
-"any scripts or malicious code."
-msgstr ""
-
-msgid ""
-"Body contains potentially dangerous content (XSS detected). Please remove "
-"any scripts or malicious code."
-msgstr ""
+#| msgid "Sent"
+msgid "Sent By"
+msgstr "ارسال شده توسط"
 
 msgid "Mails"
-msgstr ""
+msgstr "ایمیل‌ها"
 
 msgid "Mail Attachment"
-msgstr ""
+msgstr "پیوست ایمیل"
 
 msgid "Mail Attachments"
-msgstr ""
+msgstr "پیوست‌های ایمیل"
 
 msgid "Template title"
-msgstr ""
+msgstr "عنوان قالب"
+
+msgid "Related Model"
+msgstr "مدل مرتبط"
 
 msgid "Mail Templates"
-msgstr ""
-
-msgid "Outgoing Mail Configurations"
-msgstr ""
-
-msgid "Mail sent successfully"
-msgstr ""
+msgstr "قالب‌های ایمیل"
 
 msgid "Save Changes?"
-msgstr ""
+msgstr "تغییرات ذخیره شوند؟"
 
 msgid "Do you want to save your changes as a draft or discard them?"
 msgstr ""
+"آیا می‌خواهید تغییرات خود را به عنوان پیش‌نویس ذخیره کنید یا آنها را کنار "
+"بگذارید؟"
 
 msgid "Discard"
-msgstr ""
+msgstr "کنار گذاشتن"
 
 msgid "Save as Draft"
-msgstr ""
+msgstr "ذخیره به عنوان پیش‌نویس"
 
 msgid "No emails found for"
-msgstr ""
+msgstr "هیچ ایمیلی برای یافت نشد"
 
 msgid "Start typing to search emails..."
-msgstr ""
+msgstr "برای جستجوی ایمیل‌ها تایپ کنید..."
 
 msgid "Insert Fields"
-msgstr ""
+msgstr "درج فیلدها"
 
 msgid "Close"
-msgstr ""
+msgstr "بستن"
 
 msgid "Select fields to insert into your email template."
-msgstr ""
+msgstr "فیلدهایی را برای درج در قالب ایمیل خود انتخاب کنید."
 
 msgid "Instance"
-msgstr ""
+msgstr "نمونه"
 
 msgid "User"
-msgstr ""
+msgstr "کاربر"
 
 msgid "Company"
-msgstr ""
+msgstr "شرکت"
 
 msgid "Request"
-msgstr ""
+msgstr "درخواست"
 
 msgid "Direct Fields"
-msgstr ""
+msgstr "فیلدهای مستقیم"
 
 msgid "User Fields"
-msgstr ""
+msgstr "فیلدهای کاربر"
 
 msgid "Company Fields"
-msgstr ""
+msgstr "فیلدهای شرکت"
 
 msgid "Request Fields"
-msgstr ""
+msgstr "فیلدهای درخواست"
 
 msgid "Related Fields"
-msgstr ""
+msgstr "فیلدهای مرتبط"
 
 msgid "Reverse Related Fields"
-msgstr ""
+msgstr "فیلدهای مرتبط معکوس"
 
 msgid "No fields available for this model"
-msgstr ""
+msgstr "هیچ فیلدی برای این مدل در دسترس نیست"
 
 msgid "Insert Selected Fields"
-msgstr ""
+msgstr "درج فیلدهای انتخاب شده"
 
 msgid "Test Email Configuration"
-msgstr ""
+msgstr "پیکربندی ایمیل آزمایشی"
 
 msgid "Loading..."
-msgstr ""
+msgstr "در حال بارگذاری..."
 
 msgid "Send Test Email"
-msgstr ""
+msgstr "ارسال ایمیل آزمایشی"
 
 msgid "Select Mail Server Type"
-msgstr ""
+msgstr "انتخاب نوع سرور ایمیل"
 
 msgid "Outlook Mail Server"
-msgstr ""
+msgstr "سرور ایمیل آوت‌لوک"
 
 msgid "Configure using Microsoft Azure/Office 365 OAuth authentication"
-msgstr ""
+msgstr "پیکربندی با استفاده از احراز هویت Microsoft Azure/Office 365 OAuth"
 
 msgid "Select Outlook"
-msgstr ""
+msgstr "انتخاب آوت‌لوک"
 
 msgid "mail"
-msgstr ""
+msgstr "ایمیل"
 
 msgid "Other Mail Servers"
-msgstr ""
+msgstr "سایر سرورهای ایمیل"
 
 msgid "Configure SMTP, Gmail, Yahoo, or any other mail server"
-msgstr ""
+msgstr "پیکربندی SMTP، Gmail، Yahoo یا هر سرور ایمیل دیگر"
 
 msgid "Select Other"
-msgstr ""
+msgstr "انتخاب سایر"
 
-msgid "Refresh"
-msgstr ""
+msgid "Refresh Token"
+msgstr "تجدید توکن"
 
 msgid "Login"
-msgstr ""
+msgstr "ورود"
+
+msgid "Send Test Mail"
+msgstr "ارسال ایمیل آزمایشی"
 
 msgid "Edit"
-msgstr ""
+msgstr "ویرایش"
 
 msgid "Delete"
-msgstr ""
+msgstr "حذف"
 
 msgid "Mail Configuration Required"
-msgstr ""
+msgstr "پیکربندی ایمیل الزامی است"
 
 msgid "Cannot send email"
-msgstr ""
+msgstr "امکان ارسال ایمیل وجود ندارد"
 
 msgid "Mail can only be sent after outgoing mail is configured."
-msgstr ""
+msgstr "ایمیل فقط پس از پیکربندی ایمیل خروجی قابل ارسال است."
 
 msgid "Configure Outgoing Mail"
-msgstr ""
+msgstr "پیکربندی ایمیل خروجی"
 
 msgid "Please contact your administrator to configure outgoing mail settings."
-msgstr ""
+msgstr "لطفاً برای پیکربندی تنظیمات ایمیل خروجی با مدیر خود تماس بگیرید."
 
 msgid "Send Mail"
-msgstr ""
+msgstr "ارسال ایمیل"
 
 msgid "No mail server configured"
-msgstr ""
+msgstr "هیچ سرور ایمیلی پیکربندی نشده است"
+
+msgid "Enter Subject"
+msgstr "موضوع را وارد کنید"
 
 msgid "Related to"
-msgstr ""
+msgstr "مرتبط با"
 
 msgid "Message"
-msgstr ""
+msgstr "پیام"
+
+msgid "Insert Field"
+msgstr "درج فیلد"
+
+msgid "Add mail template"
+msgstr "افزودن قالب ایمیل"
+
+msgid "Save as template"
+msgstr "ذخیره به عنوان قالب"
+
+msgid "Preview"
+msgstr "پیش‌نمایش"
+
+msgid "Preview Error"
+msgstr "خطای پیش‌نمایش"
+
+msgid "Error generating preview:"
+msgstr "خطا در تولید پیش‌نمایش:"
 
 msgid "Mail Preview"
-msgstr ""
+msgstr "پیش‌نمایش ایمیل"
 
 msgid "Email Snapshot"
-msgstr ""
+msgstr "تصویر لحظه‌ای ایمیل"
 
 msgid "From:"
-msgstr ""
+msgstr "از:"
 
 msgid "No sender configured"
+msgstr "هیچ فرستنده‌ای پیکربندی نشده است"
+
+msgid "To:"
+msgstr "به:"
+
+msgid "No recipient specified"
 msgstr ""
 
 msgid "No subject"
-msgstr ""
+msgstr "بدون موضوع"
 
 msgid "No message content"
-msgstr ""
+msgstr "بدون محتوای پیام"
 
 msgid "This is how your email will look when sent"
-msgstr ""
+msgstr "ایمیلی شما هنگام ارسال به این شکل خواهد بود"
+
+msgid "Enter template title"
+msgstr "عنوان قالب را وارد کنید"
 
 msgid "Enter email subject (optional)"
-msgstr ""
+msgstr "موضوع ایمیل را وارد کنید (اختیاری)"
 
 msgid "Select content type (optional)"
-msgstr ""
+msgstr "نوع محتوا را انتخاب کنید (اختیاری)"
 
 msgid "Save as mail template"
-msgstr ""
+msgstr "ذخیره به عنوان قالب ایمیل"
+
+msgid "Save as Mail Template"
+msgstr "ذخیره به عنوان قالب ایمیل"
 
 msgid "Title"
-msgstr ""
+msgstr "عنوان"
 
-msgid "Select Mail Template"
-msgstr ""
+msgid "Enter title"
+msgstr "عنوان را وارد کنید"
+
+msgid "Save Template"
+msgstr "ذخیره قالب"
 
 msgid "Select Template"
-msgstr ""
+msgstr "انتخاب قالب"
 
 msgid "Email Template Preview"
-msgstr ""
+msgstr "پیش‌نمایش قالب ایمیل"
 
 msgid "No content to preview"
-msgstr ""
+msgstr "هیچ محتوایی برای پیش‌نمایش وجود ندارد"
 
 msgid "Schedule Email"
-msgstr ""
+msgstr "زمان‌بندی ایمیل"
 
 msgid "Schedule Date"
-msgstr ""
+msgstr "تاریخ زمان‌بندی"
 
 msgid "Schedule"
-msgstr ""
+msgstr "زمان‌بندی"
 
 msgid "Cannot send email. Outgoing mail must be configured first."
-msgstr ""
+msgstr "امکان ارسال ایمیل وجود ندارد. ابتدا باید ایمیل خروجی پیکربندی شود."
 
 msgid "To email is required"
-msgstr ""
+msgstr "ایمیل مقصد الزامی است"
 
 msgid "From mail configuration is required"
-msgstr ""
+msgstr "پیکربندی ایمیل فرستنده الزامی است"
 
 msgid ""
-"Both model_name and object_id are required to send mail related to an object."
+"Both model_name and object_id are required to send mail related to an "
+"object."
 msgstr ""
+"برای ارسال ایمیل مرتبط با یک شیء، هم model_name و هم object_id الزامی هستند."
 
 msgid ""
 "Cannot send mail: model information is missing. Please try again from the "
 "opportunity page."
 msgstr ""
+"امکان ارسال ایمیل وجود ندارد: اطلاعات مدل缺失 است. لطفاً از صفحه فرصت دوباره "
+"امتحان کنید."
+
+msgid "Mail sent successfully"
+msgstr "ایمیل با موفقیت ارسال شد"
+
+msgid "Mail bounced: "
+msgstr "ایمیل برگشت خورد: "
 
 msgid "Failed to send mail: "
-msgstr ""
+msgstr "ارسال ایمیل ناموفق بود: "
 
 msgid "Error sending mail: "
-msgstr ""
+msgstr "خطا در ارسال ایمیل: "
+
+msgid "Subject contains dangerous content."
+msgstr "موضوع حاوی محتوای خطرناک است."
+
+msgid "Message body contains dangerous content."
+msgstr "بدنه پیام حاوی محتوای خطرناک است."
+
+msgid "You do not have permission to access this record."
+msgstr "شما مجوز دسترسی به این رکورد را ندارید."
 
 msgid "Draft saved successfully"
-msgstr ""
+msgstr "پیش‌نویس با موفقیت ذخیره شد"
 
 msgid "Error saving draft: "
-msgstr ""
+msgstr "خطا در ذخیره پیش‌نویس: "
 
 msgid "Draft discarded"
-msgstr ""
+msgstr "پیش‌نویس کنار گذاشته شد"
 
 msgid "Error discarding draft: "
-msgstr ""
+msgstr "خطا در کنار گذاشتن پیش‌نویس: "
+
+#| msgid "Mail sent successfully"
+msgid "Mail deleted successfully."
+msgstr "ایمیل با موفقیت حذف شد."
 
 msgid "Schedule time is required"
-msgstr ""
+msgstr "زمان زمان‌بندی الزامی است"
 
 msgid "Scheduled time must be in the future"
-msgstr ""
+msgstr "زمان زمان‌بندی شده باید در آینده باشد"
 
 msgid "Invalid date/time format"
-msgstr ""
+msgstr "قالب تاریخ/زمان نامعتبر است"
 
 msgid "Scheduled mail not found or you don't have permission"
-msgstr ""
+msgstr "ایمیل زمان‌بندی شده یافت نشد یا شما مجوز ندارید"
+
+msgid "You do not have permission to reschedule this mail."
+msgstr "شما مجوز تغییر زمان این ایمیل را ندارید."
 
 msgid "Mail rescheduled successfully for "
-msgstr ""
+msgstr "ایمیل با موفقیت برای زمان‌بندی مجدد شد "
 
 msgid "Invalid mail configuration selected"
-msgstr ""
+msgstr "پیکربندی ایمیل انتخاب شده نامعتبر است"
+
+msgid "You do not have permission to send mail for this record."
+msgstr "شما مجوز ارسال ایمیل برای این رکورد را ندارید."
 
 msgid "Mail scheduled successfully for "
-msgstr ""
+msgstr "ایمیل با موفقیت برای زمان‌بندی شد "
 
 msgid "Error scheduling mail: "
+msgstr "خطا در زمان‌بندی ایمیل: "
+
+msgid "Incoming Mail Configurations"
+msgstr "پیکربندی‌های ایمیل ورودی"
+
+msgid "Configure the IMAP server used to receive incoming emails."
+msgstr "پیکربندی سرور IMAP مورد استفاده برای دریافت ایمیل‌های ورودی."
+
+msgid "Channel"
+msgstr "کانال"
+
+msgid "Primary"
+msgstr "اصلی"
+
+msgid "From Email"
+msgstr "از ایمیل"
+
+msgid "Dynamic Display Name"
+msgstr "نام نمایشی پویا"
+
+msgid "Timeout (seconds)"
+msgstr "زمان انتظار (ثانیه)"
+
+msgid "Redirect URI"
+msgstr "URI بازگردانی"
+
+msgid "Authorization URL"
+msgstr "URL مجوز"
+
+msgid "Token URL"
+msgstr "URL توکن"
+
+msgid "API Endpoint"
+msgstr "نقطه پایانی API"
+
+msgid "Token Last Refreshed"
+msgstr "آخرین تجدید توکن"
+
+msgid "Review emails sent and received through Horilla."
 msgstr ""
+
+msgid "Status"
+msgstr ""
+
+#| msgid "Sent"
+msgid "Sent At"
+msgstr "ارسال شده در"
+
+msgid "Create reusable email templates for common messages."
+msgstr "ایجاد قالب‌های ایمیل قابل استفاده مجدد برای پیام‌های رایج."
+
+#| msgid "Update Mail Template"
+msgid "Edit Mail Template"
+msgstr "ویرایش قالب ایمیل"
+
+#| msgid "Update Template"
+msgid "Edit Template"
+msgstr "ویرایش قالب"
+
+msgid "Create Mail Template"
+msgstr "ایجاد قالب ایمیل"
+
+msgid "Mail template \"{}\" updated successfully."
+msgstr "قالب ایمیل \"{}\" با موفقیت به‌روزرسانی شد."
+
+msgid "Mail template \"{}\" created successfully."
+msgstr "قالب ایمیل \"{}\" با موفقیت ایجاد شد."
+
+msgid "Outgoing Mail Configurations"
+msgstr "پیکربندی‌های ایمیل خروجی"
+
+msgid "Configure the SMTP server used to send outgoing emails."
+msgstr "پیکربندی سرور SMTP مورد استفاده برای ارسال ایمیل‌های خروجی."
+
+msgid "Outgoing Mail Server Configuration"
+msgstr "پیکربندی سرور ایمیل خروجی"
+
+msgid "Something went wrong:"
+msgstr ""
+
+msgid "Not configured outlook"
+msgstr "آوت‌لوک پیکربندی نشده است"
+
+msgid "Outlook Client ID is not configured"
+msgstr "شناسه کلاینت آوت‌لوک پیکربندی نشده است"
+
+msgid "Outlook Redirect URI is not configured"
+msgstr "URI بازگردانی آوت‌لوک پیکربندی نشده است"
+
+msgid "Outlook Authorization URL is not configured"
+msgstr "URL مجوز آوت‌لوک پیکربندی نشده است"
+
+msgid "Invalid Outlook configuration"
+msgstr "پیکربندی آوت‌لوک نامعتبر است"
+
+msgid "Outlook Token URL is not configured"
+msgstr "URL توکن آوت‌لوک پیکربندی نشده است"
+
+msgid "Outlook Client Secret is not configured"
+msgstr "راز کلاینت آوت‌لوک پیکربندی نشده است"
+
+msgid "Unable to build authorization response URI"
+msgstr "امکان ساخت URI پاسخ مجوز وجود ندارد"
+
+msgid "Token not refreshed, Login required"
+msgstr "توکن تجدید نشد، ورود الزامی است"
+
+msgid "Token refreshed successfully"
+msgstr "توکن با موفقیت تجدید شد"
+
+#, python-brace-format
+msgid "Token refresh failed: {error}. Please re-authenticate."
+msgstr "تجدید توکن ناموفق بود: {error}. لطفاً دوباره احراز هویت کنید."
+
+#, python-brace-format
+msgid "Token refresh failed: {error}"
+msgstr "تجدید توکن ناموفق بود: {error}"
+
+msgid "Inbox"
+msgstr "صندوق ورودی"
+
+msgid "Outbox"
+msgstr "صندوق خروجی"
+
+msgid "Review emails fetched from your incoming mailboxes."
+msgstr "ایمیل‌های دریافت‌شده از صندوق‌های پستی ورودی خود را بررسی کنید."
+
+msgid "Review emails sent through Horilla."
+msgstr "ایمیل‌های ارسال‌شده از طریق هورایلا را بررسی کنید."
+
+#, python-format
+msgid "Already added as %(noun)s"
+msgstr "قبلاً به‌عنوان %(noun)s اضافه شده است"
+
+msgid "Already processed"
+msgstr "قبلاً پردازش شده است"
+
+#, python-format
+msgid "\"%(label)s\" will be run for <strong>%(sender)s</strong> (%(email)s)."
+msgstr "«%(label)s» برای <strong>%(sender)s</strong> (%(email)s) اجرا خواهد شد."
+
+msgid "Mailbox"
+msgstr "صندوق پستی"
+
+msgid "Mailbox:"
+msgstr "صندوق پستی:"
+
+msgid "Cc:"
+msgstr "رونوشت:"
+
+msgid "Subject:"
+msgstr "موضوع:"
+
+msgid "Received:"
+msgstr "زمان دریافت:"
+
+msgid "Sender Name"
+msgstr "نام فرستنده"
+
+msgid "Received At"
+msgstr "زمان دریافت"
+
+msgid "Is HTML Body"
+msgstr "بدنه HTML است"
+
+msgid "True if body holds sanitized HTML (rendered as-is in the preview); False if it is plain text (rendered with line breaks preserved)."
+msgstr "اگر بدنه HTML پاک‌سازی‌شده باشد فعال است (در پیش‌نمایش همان‌طور نمایش داده می‌شود)؛ اگر متن ساده باشد غیرفعال است (با حفظ شکست خطوط نمایش داده می‌شود)."
+
+msgid "Incoming Mails"
+msgstr "ایمیل‌های دریافتی"
+
+msgid "Deleted Incoming Message ID"
+msgstr "شناسه پیام ورودی حذف‌شده"
+
+msgid "Deleted Incoming Message IDs"
+msgstr "شناسه‌های پیام ورودی حذف‌شده"
+
+msgid "An attachment must belong to exactly one of an outgoing mail or an incoming mail, not both or neither."
+msgstr "پیوست باید دقیقاً به یکی از ایمیل خروجی یا ایمیل ورودی تعلق داشته باشد، نه هر دو و نه هیچ‌کدام."
+
+msgid "Add a generic Inbox for fetched incoming mail with preview and row actions; keep both Inbox row actions visible (disabled when unavailable)."
+msgstr "افزودن صندوق ورودی عمومی برای ایمیل‌های دریافتی واکشی‌شده همراه با پیش‌نمایش و اقدامات ردیف؛ نمایش همیشگی هر دو اقدام ردیف صندوق ورودی (غیرفعال در صورت در دسترس نبودن)."
+
+msgid "Ask for the owner when adding an inbox email as a Lead or Contact, with rule assignment for leads. Stop counting self-opens and direct visits as email opens. Require add permission on the outgoing server form and an HTMX request on inbox delete. Format the inbox received time with the user's datetime format."
+msgstr "درخواست مالک هنگام افزودن ایمیل صندوق ورودی به‌عنوان سرنخ یا مخاطب، همراه با تخصیص بر اساس قانون برای سرنخ‌ها. شمرده نشدن باز کردن ایمیل توسط خود فرستنده و بازدیدهای مستقیم به‌عنوان باز شدن ایمیل. الزام مجوز افزودن در فرم سرور خروجی و درخواست HTMX برای حذف از صندوق ورودی. قالب‌بندی زمان دریافت در صندوق ورودی با قالب تاریخ و زمان کاربر."
+
+#: horilla/contrib/mail/forms.py:306
+msgid "Use TLS and Use SSL can't both be Yes. Choose one (TLS for port 587, SSL for port 465)."
+msgstr "«استفاده از TLS» و «استفاده از SSL» نمی‌توانند هر دو «بله» باشند. یکی را انتخاب کنید (TLS برای پورت 587، SSL برای پورت 465)."
+
+#: horilla/contrib/mail/models.py:71
+msgid "Your mail provider's SMTP server, e.g. smtp.gmail.com."
+msgstr "سرور SMTP ارائه‌دهنده ایمیل شما، مثلاً smtp.gmail.com."
+
+#: horilla/contrib/mail/models.py:77
+msgid "Usually 587 (with TLS) or 465 (with SSL)."
+msgstr "معمولاً 587 (با TLS) یا 465 (با SSL)."
+
+#: horilla/contrib/mail/models.py:83
+msgid "The email address people see as the sender. For Gmail or Outlook, use the address you log in with, or an alias you have added and verified."
+msgstr "آدرس ایمیلی که گیرندگان به‌عنوان فرستنده می‌بینند. برای Gmail یا Outlook از آدرسی که با آن وارد می‌شوید، یا نام مستعاری که افزوده و تأیید کرده‌اید، استفاده کنید."
+
+#: horilla/contrib/mail/models.py:94
+msgid "The account used to log in to the mail server, usually your full email address."
+msgstr "حسابی که برای ورود به سرور ایمیل استفاده می‌شود؛ معمولاً آدرس کامل ایمیل شما."
+
+#: horilla/contrib/mail/models.py:105
+msgid "The sender name people see, e.g. Acme HR."
+msgstr "نام فرستنده‌ای که گیرندگان می‌بینند، مثلاً منابع انسانی Acme."
+
+#: horilla/contrib/mail/models.py:119
+msgid "Encrypts the connection. Choose Yes for port 587."
+msgstr "اتصال را رمزگذاری می‌کند. برای پورت 587 «بله» را انتخاب کنید."
+
+#: horilla/contrib/mail/models.py:127
+msgid "Encrypts the connection from the start. Choose Yes for port 465, and keep Use TLS on No."
+msgstr "اتصال را از ابتدا رمزگذاری می‌کند. برای پورت 465 «بله» را انتخاب کنید و «استفاده از TLS» را روی «خیر» بگذارید."
+
+#: horilla/contrib/mail/models.py:138
+msgid "No (recommended): you see an error when an email can't be sent. Yes: errors are hidden so users aren't interrupted, but failed emails go unnoticed."
+msgstr "خیر (توصیه‌شده): وقتی ایمیلی ارسال نشود، خطا نمایش داده می‌شود. بله: خطاها پنهان می‌مانند تا کار کاربران قطع نشود، اما ایمیل‌های ناموفق دیده نمی‌شوند."
+
+#: horilla/contrib/mail/models.py:149
+msgid "Use this server by default when sending emails."
+msgstr "هنگام ارسال ایمیل، به‌طور پیش‌فرض از این سرور استفاده شود."
+
+#: horilla/contrib/mail/models.py:154
+msgid "On: emails show the Display Name below as the sender name. Off: emails show the name of the person who triggered them."
+msgstr "روشن: ایمیل‌ها «نام نمایشی» زیر را به‌عنوان نام فرستنده نشان می‌دهند. خاموش: ایمیل‌ها نام کسی را نشان می‌دهند که ارسال آن‌ها را آغاز کرده است."
+
+#: horilla/contrib/mail/models.py:163
+msgid "How long to wait for the mail server before giving up."
+msgstr "مدت انتظار برای پاسخ سرور ایمیل، پیش از توقف تلاش."
+
+#: horilla/contrib/mail/models.py:171
+msgid "The Application (client) ID from your Azure app registration."
+msgstr "شناسه برنامه (کلاینت) از ثبت برنامه شما در Azure."
+
+#: horilla/contrib/mail/models.py:178
+msgid "The secret value created for your Azure app."
+msgstr "مقدار راز ساخته‌شده برای برنامه Azure شما."
+
+#: horilla/contrib/mail/models.py:185
+msgid "The Directory (tenant) ID of your Microsoft organisation."
+msgstr "شناسه دایرکتوری (مستأجر) سازمان Microsoft شما."
+
+#: horilla/contrib/mail/models.py:191
+msgid "Must match the redirect URI set in your Azure app."
+msgstr "باید با URI بازگردانی تنظیم‌شده در برنامه Azure شما یکسان باشد."
+
+#: horilla/contrib/mail/models.py:194
+msgid "OAuth Authorization Endpoint"
+msgstr "نقطه پایانی مجوز OAuth"
+
+#: horilla/contrib/mail/models.py:197
+msgid "Microsoft's sign-in page address. Leave the default."
+msgstr "آدرس صفحه ورود Microsoft. مقدار پیش‌فرض را تغییر ندهید."
+
+#: horilla/contrib/mail/models.py:200
+msgid "OAuth Token Endpoint"
+msgstr "نقطه پایانی توکن OAuth"
+
+#: horilla/contrib/mail/models.py:203
+msgid "Microsoft's token address. Leave the default."
+msgstr "آدرس توکن Microsoft. مقدار پیش‌فرض را تغییر ندهید."
+
+#: horilla/contrib/mail/models.py:206
+msgid "Microsoft Graph API Endpoint"
+msgstr "نقطه پایانی Microsoft Graph API"
+
+#: horilla/contrib/mail/models.py:209
+msgid "Microsoft's mail API address. Leave the default."
+msgstr "آدرس API ایمیل Microsoft. مقدار پیش‌فرض را تغییر ندهید."
+
+msgid "Send as Mail"
+msgstr "ارسال با ایمیل"
+
+msgid "Connect your mail server"
+msgstr "سرور ایمیل خود را متصل کنید"
+
+msgid "Send emails on behalf of {company} straight from the app."
+msgstr "از داخل برنامه، به نام {company} ایمیل بفرستید."
+
+msgid "A mail template with this title already exists in this company."
+msgstr "قالب ایمیلی با این عنوان از قبل در این شرکت وجود دارد."
+
+#, python-brace-format
+msgid "Scheduled export failed: {}"
+msgstr "خروجی زمان‌بندی‌شده ناموفق بود: {}"
+
+msgid "No outgoing mail server is available. Open the schedule and select a mail server."
+msgstr "هیچ سرور ایمیل خروجی در دسترس نیست. زمان‌بندی را باز کنید و یک سرور ایمیل انتخاب کنید."
+
+#, python-brace-format
+msgid "The mail server did not accept the email ({})."
+msgstr "سرور ایمیل این ایمیل را نپذیرفت ({})."
+
+msgid "Outgoing mail server used to email the exported file."
+msgstr "سرور ایمیل خروجی که فایل خروجی با آن ایمیل می‌شود."
+
+msgid "Last Status"
+msgstr "آخرین وضعیت"
+
+msgid "Last Error"
+msgstr "آخرین خطا"
+
+msgid "Last Attempted On"
+msgstr "تاریخ آخرین تلاش"
+
+msgid "Select a mail server."
+msgstr "یک سرور ایمیل انتخاب کنید."
+
+msgid "Cannot schedule export"
+msgstr "زمان‌بندی خروجی ممکن نیست"
+
+msgid "Configure outgoing mail to receive scheduled exports by email."
+msgstr "برای دریافت خروجی‌های زمان‌بندی‌شده با ایمیل، ایمیل خروجی را پیکربندی کنید."
+
+msgid "Send via mail server"
+msgstr "ارسال از طریق سرور ایمیل"
+
+msgid "No mail server is set for this schedule. Choose one to resume sending."
+msgstr "برای این زمان‌بندی سرور ایمیلی تعیین نشده است. برای ادامه ارسال، یکی را انتخاب کنید."

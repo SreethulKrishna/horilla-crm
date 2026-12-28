@@ -6,53 +6,75 @@ Contains form classes and helpers used across the horilla.contrib.generics app.
 
 # Standard library imports
 import logging
+import os
+import re
+import zipfile
+from html import unescape
 
 # Django imports
 # Third-party imports (Django)
 from django import forms
+from django.core.exceptions import ValidationError
+from django.core.files.uploadedfile import UploadedFile
 from django.db.models.fields import Field
 from django.utils.encoding import force_str
-from django.utils.html import format_html
-
-# Third-party imports
-from django_summernote.widgets import SummernoteInplaceWidget
+from django.utils.html import strip_tags
 
 from horilla.contrib.core.models import (
+    GroupByPreference,
     HorillaAttachment,
-    KanbanGroupBy,
+    KanbanPreference,
     ListColumnVisibility,
     TimelineSpanBy,
+)
+from horilla.contrib.generics.forms.rich_text import HorillaSummernoteWidget
+from horilla.contrib.generics.forms.widgets import (
+    PHONE_COUNTRY_CODES,
+    CustomFileInput,
+    HorillaSelect,
+    PhoneWidget,
+    RowFieldWidget,
 )
 from horilla.contrib.utils.middlewares import _thread_local
 
 # Horilla application imports
 # First party imports (Horilla)
+from horilla.utils.date_ranges import get_date_range_choices, get_preset_date_bounds
+from horilla.utils.text import enter_placeholder
+from horilla.utils.translation import get_language_bidi
 from horilla.utils.translation import gettext_lazy as _
+
+# Third-party imports
+
 
 logger = logging.getLogger(__name__)
 
 
-# Define your horilla.contrib.generics forms here
 class KanbanGroupByForm(forms.ModelForm):
     """Form for configuring group-by settings for Kanban or Group By view."""
 
     class Meta:
         """Meta options for KanbanGroupByForm."""
 
-        model = KanbanGroupBy
-        fields = ["model_name", "field_name", "app_label", "view_type"]
+        model = KanbanPreference
+        fields = ["model_name", "field_name", "app_label"]
         widgets = {
             "model_name": forms.HiddenInput(),
             "app_label": forms.HiddenInput(),
-            "view_type": forms.HiddenInput(),
-            "field_name": forms.Select(),
+            "field_name": HorillaSelect(),
         }
+
+    # Not stored on the model; the shared settings template posts it back so the
+    # view knows which settings (kanban or group by) are being edited.
+    view_type = forms.CharField(required=False, widget=forms.HiddenInput())
 
     def __init__(self, *args, **kwargs):
         self.request = getattr(_thread_local, "request")
         exclude_fields = kwargs.pop("exclude_fields", [])
         include_fields = kwargs.pop("include_fields", [])
         super().__init__(*args, **kwargs)
+        self.fields["field_name"].label = _("Field Name")
+        self.fields["field_name"].required = True
 
         # Try to resolve model/app from data, then initial, then instance
         model_name = (
@@ -67,7 +89,7 @@ class KanbanGroupByForm(forms.ModelForm):
         )
 
         if model_name and app_label:
-            temp_instance = KanbanGroupBy(model_name=model_name, app_label=app_label)
+            temp_instance = self._meta.model(model_name=model_name, app_label=app_label)
             user = getattr(self.request, "user", None) if self.request else None
             self.fields["field_name"].choices = temp_instance.get_model_groupby_fields(
                 exclude_fields=exclude_fields,
@@ -77,12 +99,9 @@ class KanbanGroupByForm(forms.ModelForm):
         else:
             self.fields["field_name"].choices = []
 
-        view_type = (
-            self.data.get("view_type")
-            or self.initial.get("view_type")
-            or getattr(self.instance, "view_type", "kanban")
+        self.fields["view_type"].initial = (
+            self.data.get("view_type") or self.initial.get("view_type") or "kanban"
         )
-        self.fields["view_type"].initial = view_type
 
     def clean(self):
         """Validate group-by field and add field_name errors if invalid."""
@@ -92,13 +111,11 @@ class KanbanGroupByForm(forms.ModelForm):
         field_name = cleaned_data.get("field_name")
 
         # Only validate if field_name is filled
-        view_type = cleaned_data.get("view_type") or "kanban"
         if model_name and field_name:
-            temp_instance = KanbanGroupBy(
+            temp_instance = self._meta.model(
                 model_name=model_name,
                 field_name=field_name,
                 app_label=app_label,
-                view_type=view_type,
                 user=self.request.user,
             )
             try:
@@ -107,6 +124,38 @@ class KanbanGroupByForm(forms.ModelForm):
                 self.add_error("field_name", e)
 
         return cleaned_data
+
+
+class GroupByForm(KanbanGroupByForm):
+    """Form for configuring the group-by field of the Group By list view."""
+
+    class Meta:
+        """Meta options for GroupByForm."""
+
+        model = GroupByPreference
+        fields = ["model_name", "field_name", "app_label"]
+        widgets = {
+            "model_name": forms.HiddenInput(),
+            "app_label": forms.HiddenInput(),
+            "field_name": HorillaSelect(),
+        }
+
+    # One ordered multi-select: the first field is the main group, the rest nest
+    # under it. Saved as one comma-separated value.
+    field_name = forms.MultipleChoiceField(required=True, label=_("Group By"))
+
+    def clean_field_name(self):
+        selected = self.cleaned_data.get("field_name") or []
+        # The page posts the order the fields were picked in; a select's own value
+        # order follows the option order, not the pick order.
+        order = [
+            n for n in (self.data.get("field_order") or "").split(",") if n in selected
+        ]
+        names = []
+        for name in order + list(selected):
+            if name not in names:
+                names.append(name)
+        return ",".join(names)
 
 
 class TimelineSpanByForm(forms.ModelForm):
@@ -123,8 +172,8 @@ class TimelineSpanByForm(forms.ModelForm):
         widgets = {
             "model_name": forms.HiddenInput(),
             "app_label": forms.HiddenInput(),
-            "start_field": forms.Select(),
-            "end_field": forms.Select(),
+            "start_field": HorillaSelect(),
+            "end_field": HorillaSelect(),
         }
 
     def __init__(self, *args, **kwargs):
@@ -155,6 +204,7 @@ class TimelineSpanByForm(forms.ModelForm):
             self.fields["end_field"].choices = [("", "---------")]
 
     def clean(self):
+        """Validate timeline start/end fields via TimelineSpanBy model clean."""
         cleaned = super().clean()
         model_name = cleaned.get("model_name")
         app_label = cleaned.get("app_label")
@@ -251,21 +301,23 @@ class ColumnSelectionForm(forms.Form):
             choices.sort(key=lambda x: x[1].lower())
             self.fields["visible_fields"].choices = choices
 
-            if self.data:
+            form_data = getattr(self, "data", None)
+            if form_data:
                 field_names = (
-                    self.data.getlist("visible_fields")
-                    if hasattr(self.data, "getlist")
-                    else self.data.get("visible_fields", [])
+                    form_data.getlist("visible_fields")
+                    if hasattr(form_data, "getlist")
+                    else form_data.get("visible_fields", [])
                 )
                 if not isinstance(field_names, list):
                     field_names = [field_names] if field_names else []
                 valid_field_names = [f for f in field_names if f in unique_field_names]
                 if valid_field_names:
-                    self.data = self.data.copy() if hasattr(self.data, "copy") else {}
-                    if hasattr(self.data, "setlist"):
-                        self.data.setlist("visible_fields", valid_field_names)
+                    form_data = form_data.copy() if hasattr(form_data, "copy") else {}
+                    if hasattr(form_data, "setlist"):
+                        form_data.setlist("visible_fields", valid_field_names)
                     else:
-                        self.data["visible_fields"] = valid_field_names
+                        form_data["visible_fields"] = valid_field_names
+                    self.data = form_data
 
 
 class SaveFilterListForm(forms.Form):
@@ -274,11 +326,11 @@ class SaveFilterListForm(forms.Form):
     list_name = forms.CharField(
         max_length=100,
         required=True,
-        label="List View Name",
+        label=_("List View Name"),
         widget=forms.TextInput(
             attrs={
                 "class": "text-color-600 p-2 placeholder:text-xs  w-full border border-dark-50 rounded-md mt-1 focus-visible:outline-0 placeholder:text-dark-100 text-sm [transition:.3s] focus:border-primary-600",
-                "placeholder": "Specify the list view name",
+                "placeholder": _("Specify the list view name"),
             }
         ),
     )
@@ -290,7 +342,7 @@ class SaveFilterListForm(forms.Form):
     make_public = forms.BooleanField(
         required=False,
         initial=False,
-        label="Make as public",
+        label=_("Make as public"),
         widget=forms.CheckboxInput(
             attrs={
                 "class": "w-4 h-4 bg-[#E9EDF7] rounded-sm accent-[#e54f38]",
@@ -303,122 +355,60 @@ class SaveFilterListForm(forms.Form):
         cleaned_data = super().clean()
         list_name = cleaned_data.get("list_name")
         if not list_name or not list_name.strip():
-            self.add_error("list_name", "List name cannot be empty.")
+            self.add_error("list_name", _("List name cannot be empty."))
         return cleaned_data
 
 
-class PasswordInputWithEye(forms.PasswordInput):
-    """Password input widget with eye icon toggle for showing/hiding password."""
-
-    def __init__(self, attrs=None):
-        """Initialize widget with default styling and optional extra attrs."""
-        default_attrs = {
-            "class": "text-color-600 p-2 placeholder:text-xs font-normal w-full border border-dark-50 rounded-md mt-1 focus-visible:outline-0 placeholder:text-dark-100 text-sm transition duration-300 focus:border-primary-600 pr-10",
-        }
-        if attrs:
-            default_attrs.update(attrs)
-        super().__init__(attrs=default_attrs)
-
-    def render(self, name, value, attrs=None, renderer=None):
-        """Render password input with eye toggle button markup."""
-        password_input = super().render(name, value, attrs, renderer)
-
-        return format_html(
-            """
-            <div class="relative">
-                {}
-                <button type="button" class="absolute inset-y-0 right-0 pr-3 flex items-center"
-                        onclick="togglePassword(this)">
-                    <img src="/static/assets/icons/eye-hide.svg"
-                        alt="Toggle Password"
-                        class="w-4 h-4 text-gray-400 hover:text-gray-600 cursor-pointer" />
-                </button>
-            </div>
-            <script>
-            function togglePassword(btn) {{
-                const container = btn.closest('.relative');
-                const passwordField = container.querySelector('input');
-                const eyeIcon = btn.querySelector('img');
-                if (passwordField.type === 'password') {{
-                    passwordField.type = 'text';
-                    eyeIcon.src = '/static/assets/icons/eye.svg';
-                }} else {{
-                    passwordField.type = 'password';
-                    eyeIcon.src = '/static/assets/icons/eye-hide.svg';
-                }}
-            }}
-            </script>
-            """,
-            password_input,
-        )
-
-
 class HorillaHistoryForm(forms.Form):
-    """Base form for filtering history by date using calendar picker"""
+    """Base form for filtering history by a date range (same options as the dashboard)."""
 
-    filter_date = forms.DateField(
-        required=False,
-        widget=forms.DateInput(
-            attrs={
-                "type": "date",
-                "class": "text-color-600 p-2 placeholder:text-xs pr-[40px] w-full border border-dark-50 rounded-md mt-1 focus-visible:outline-0 placeholder:text-dark-100 text-sm [transition:.3s] focus:border-primary-600",
-                "placeholder": "Select date to filter",
-            }
-        ),
-    )
+    # Named presets (today, this_week, ...) offered in the date-range dropdown.
+    DATE_RANGE_CHOICES = get_date_range_choices()
 
-    def apply_filter(self, history_by_date):
-        """Apply the selected date filter to a sequence of (date, entries) pairs.
+    date_range = forms.CharField(required=False)
+    date_from = forms.DateField(required=False)
+    date_to = forms.DateField(required=False)
 
-        If the form is invalid or no date is selected, the original sequence is returned.
-        """
+    def clean_date_range(self):
+        """Accept only 'all', 'custom' or one of the DATE_RANGE_CHOICES keys."""
+        value = (self.cleaned_data.get("date_range") or "").strip()
+        valid = ["", "all", "custom"] + [key for key, _label in self.DATE_RANGE_CHOICES]
+        if value not in valid:
+            raise forms.ValidationError(_("Invalid date range"))
+        return value
+
+    def is_filtering(self):
+        """Return True when the submitted values narrow the history down."""
         if not self.is_valid():
+            return False
+        date_range = self.cleaned_data.get("date_range")
+        if date_range == "custom":
+            return bool(
+                self.cleaned_data.get("date_from") or self.cleaned_data.get("date_to")
+            )
+        return date_range not in ("", "all")
+
+    def apply_filter(self, history_by_date, today):
+        """Apply the selected date range to a sequence of (date, entries) pairs.
+
+        ``today`` is the current day in the timezone the history days are
+        grouped in. If the form is invalid or no range is selected, the
+        original sequence is returned.
+        """
+        if not self.is_filtering():
             return history_by_date
 
-        filter_date = self.cleaned_data.get("filter_date")
-        if filter_date:
-            return [
-                (date, entries)
-                for date, entries in history_by_date
-                if date == filter_date
-            ]
-        return history_by_date
-
-
-class RowFieldWidget(forms.MultiWidget):
-    """Multi-widget for rendering multiple fields in a single row layout."""
-
-    template_name = "forms/widgets/row_field_widget.html"
-
-    def __init__(self, field_configs, attrs=None):
-        widgets = []
-        self.field_configs = field_configs
-        for config in field_configs:
-            if config["type"] == "select":
-                widgets.append(
-                    forms.Select(
-                        attrs={
-                            "class": "normal-seclect headselect",
-                            "choices": config.get("choices", []),
-                        }
-                    )
-                )
-            elif config["type"] == "text":
-                widgets.append(
-                    forms.TextInput(
-                        attrs={
-                            "class": "h-[35px] text-color-600 p-2 placeholder:text-xs w-full border border-dark-50 rounded-md focus-visible:outline-0 placeholder:text-dark-100 text-sm transition focus:border-primary-600",
-                            "placeholder": config.get("placeholder", "Enter Value"),
-                        }
-                    )
-                )
-        super().__init__(widgets, attrs)
-
-    def get_context(self, name, value, attrs):
-        """Add field_configs to the widget template context."""
-        context = super().get_context(name, value, attrs)
-        context["field_configs"] = self.field_configs
-        return context
+        date_range = self.cleaned_data["date_range"]
+        if date_range == "custom":
+            start = self.cleaned_data.get("date_from")
+            end = self.cleaned_data.get("date_to")
+        else:
+            start, end = get_preset_date_bounds(date_range, today)
+        return [
+            (date, entries)
+            for date, entries in history_by_date
+            if (start is None or date >= start) and (end is None or date <= end)
+        ]
 
 
 class RowField(forms.MultiValueField):
@@ -452,26 +442,127 @@ class RowField(forms.MultiValueField):
         return data_list
 
 
-class CustomFileInput(forms.ClearableFileInput):
-    """Custom file input widget with enhanced display and preview capabilities."""
+class PhoneField(forms.MultiValueField):
+    """Form field that pairs a country-code selector with a phone-number input.
 
-    template_name = "forms/widgets/custom_file_input.html"
+    Compresses into a single string (``+XX NNNNNN``) saved to the CharField.
+    Both sub-fields are optional so the whole field can be blank.
+    """
 
-    def get_context(self, name, value, attrs):
-        """Add selected_filename and other display data to the widget template context."""
-        context = super().get_context(name, value, attrs)
+    widget = PhoneWidget
 
-        selected_filename = None
-        if value:
-            # Check if it's a FieldFile object
-            if hasattr(value, "name") and value.name:
-                # Extract just the filename from the full path
-                selected_filename = value.name.split("/")[-1]
-            elif isinstance(value, str):
-                selected_filename = value.split("/")[-1]
+    def __init__(self, *args, **kwargs):
+        kwargs.setdefault("required", False)
+        fields = [
+            forms.ChoiceField(
+                choices=PHONE_COUNTRY_CODES,
+                required=False,
+            ),
+            forms.CharField(
+                required=False,
+                max_length=50,
+            ),
+        ]
+        super().__init__(fields, *args, **kwargs)
+        if self.label:
+            self.widget.widgets[1].attrs["placeholder"] = enter_placeholder(self.label)
 
-        context["selected_filename"] = selected_filename
-        return context
+    def compress(self, data_list):
+        """Combine dial code and number into a single string."""
+        if not data_list:
+            return ""
+        code = (data_list[0] or "").strip()
+        number = (data_list[1] or "").strip()
+        if not code and not number:
+            return ""
+
+        if number and not re.match(r"^[0-9 \-().]+$", number):
+            raise ValidationError(
+                _("Enter a valid phone number."), code="invalid_phone"
+            )
+
+        if number:
+            import phonenumbers
+
+            try:
+                parsed = phonenumbers.parse(
+                    f"{code} {number}" if code else number, None
+                )
+            except phonenumbers.NumberParseException as exc:
+                raise ValidationError(
+                    _("Enter a valid phone number."), code="invalid_phone"
+                ) from exc
+            if not phonenumbers.is_valid_number(parsed):
+                raise ValidationError(
+                    _("Enter a valid phone number."), code="invalid_phone"
+                )
+
+        if code and number:
+            return f"{code} {number}"
+        return number or code
+
+
+ATTACHMENT_MAX_SIZE = 25 * 1024 * 1024  # 25 MB
+_OLE_MAGIC = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"
+_OOXML_FOLDERS = {"docx": "word/", "xlsx": "xl/", "pptx": "ppt/"}
+_IMAGE_FORMATS = {
+    "png": {"PNG"},
+    "jpg": {"JPEG"},
+    "jpeg": {"JPEG"},
+    "gif": {"GIF"},
+    "webp": {"WEBP"},
+}
+ATTACHMENT_ALLOWED_EXTENSIONS = {
+    "pdf",
+    "doc",
+    "docx",
+    "xls",
+    "xlsx",
+    "ppt",
+    "pptx",
+    "txt",
+    "csv",
+    "zip",
+} | set(_IMAGE_FORMATS)
+
+
+def _content_matches_extension(upload, ext):
+    """Return True when the uploaded bytes really are a file of type ``ext``."""
+    upload.seek(0)
+    head = upload.read(2048)
+    upload.seek(0)
+
+    if ext == "pdf":
+        return b"%PDF-" in head
+    if ext in ("doc", "xls", "ppt"):
+        return head.startswith(_OLE_MAGIC)
+    if ext == "zip":
+        return zipfile.is_zipfile(upload)
+    if ext in _OOXML_FOLDERS:
+        try:
+            with zipfile.ZipFile(upload) as archive:
+                names = archive.namelist()
+        except zipfile.BadZipFile:
+            return False
+        finally:
+            upload.seek(0)
+        return "[Content_Types].xml" in names and any(
+            name.startswith(_OOXML_FOLDERS[ext]) for name in names
+        )
+    if ext in _IMAGE_FORMATS:
+        try:
+            from PIL import Image
+
+            with Image.open(upload) as image:
+                image.verify()
+                return image.format in _IMAGE_FORMATS[ext]
+        except Exception:
+            return False
+        finally:
+            upload.seek(0)
+    if ext in ("txt", "csv"):
+        return b"\x00" not in head
+    return False
 
 
 class HorillaAttachmentForm(forms.ModelForm):
@@ -481,15 +572,16 @@ class HorillaAttachmentForm(forms.ModelForm):
         """Meta options for HorillaAttachmentForm."""
 
         model = HorillaAttachment
-        fields = ["title", "file", "description"]
+        fields = ["title", "file", "description", "is_pinned"]
         labels = {
             "file": "",  # hide label
         }
         widgets = {
+            "is_pinned": forms.CheckboxInput(attrs={"class": "peer sr-only"}),
             "title": forms.TextInput(
                 attrs={
                     "class": "text-color-600 p-2 placeholder:text-xs pr-[40px] w-full border border-dark-50 rounded-md mt-1 focus-visible:outline-0 placeholder:text-dark-100 text-sm [transition:.3s] focus:border-primary-600",
-                    "placeholder": "Enter title",
+                    "placeholder": _("e.g. Signed Contract"),
                 }
             ),
             "file": CustomFileInput(
@@ -498,48 +590,123 @@ class HorillaAttachmentForm(forms.ModelForm):
                     "id": "attachmentUpload",
                 }
             ),
-            "description": SummernoteInplaceWidget(
-                attrs={
-                    "summernote": {
-                        "width": "100%",
-                        "height": "300px",
-                        "airMode": False,
-                        "dialogsInBody": True,
-                        "styleTags": [
-                            "p",
-                            "blockquote",
-                            "pre",
-                            "h1",
-                            "h2",
-                            "h3",
-                            "h4",
-                            "h5",
-                            "h6",
-                            {
-                                "title": "Bold",
-                                "tag": "b",
-                                "className": "font-bold",
-                                "value": "b",
-                            },
-                            {
-                                "title": "Italic",
-                                "tag": "i",
-                                "className": "italic",
-                                "value": "i",
-                            },
-                        ],
-                    }
+            "description": HorillaSummernoteWidget(
+                settings={
+                    "height": "300px",
+                    "styleTags": [
+                        "p",
+                        "blockquote",
+                        "pre",
+                        "h1",
+                        "h2",
+                        "h3",
+                        "h4",
+                        "h5",
+                        "h6",
+                        {
+                            "title": "Bold",
+                            "tag": "b",
+                            "className": "font-bold",
+                            "value": "b",
+                        },
+                        {
+                            "title": "Italic",
+                            "tag": "i",
+                            "className": "italic",
+                            "value": "i",
+                        },
+                    ],
                 }
             ),
         }
 
-    def __init__(self, *args, **kwargs):
+    def __init__(self, *args, inline=False, **kwargs):
         super().__init__(*args, **kwargs)
+        self.inline = inline
+        if inline:
+            # Compact composer on the detail page: title is optional.
+            self.fields["title"].required = False
+            self.fields["title"].label = ""
+            self.fields["title"].widget.attrs.update(
+                {
+                    "class": "notes-title-input w-full bg-primary-50 text-sm font-semibold text-gray-800 placeholder:font-normal placeholder:text-gray-400 focus:outline-none",
+                    "placeholder": _("Title (optional)"),
+                    "autocomplete": "off",
+                }
+            )
+            if self.instance.pk:
+                # Editing in place: the pin state stays as it is. A title that
+                # was derived from the note is not offered as one to edit.
+                self.fields.pop("is_pinned", None)
+                self.initial["title"] = (
+                    self.instance.title_text if self.instance.show_title else ""
+                )
+            self.fields["description"].widget = HorillaSummernoteWidget(
+                preset="chatter",
+                settings={
+                    "placeholder": str(_("Log a note…")),
+                    "disableResizeEditor": True,
+                    "direction": "rtl" if get_language_bidi() else "ltr",
+                },
+            )
+            if self.instance.pk and self.instance.file:
+                self.fields["remove_file"] = forms.BooleanField(
+                    required=False, widget=forms.HiddenInput(attrs={"value": "False"})
+                )
+            file_attrs = {"class": "hidden"}
+            if not self.instance.pk:
+                file_attrs["id"] = "composerFile"
+            self.fields["file"].widget = forms.FileInput(attrs=file_attrs)
 
-        # If editing (instance exists), escape the description content
-        if self.instance and self.instance.pk and self.instance.description:
-            # Replace HTML entities with double-escaped versions
-            escaped_description = self.instance.description.replace(
-                "&lt;", "&amp;lt;"
-            ).replace("&gt;", "&amp;gt;")
-            self.initial["description"] = escaped_description
+    def clean_file(self):
+        """Reject uploads that are too big, of a disallowed type, or not what their extension claims."""
+        upload = self.cleaned_data.get("file")
+        # Only a fresh upload is checked; False (clear) and the stored
+        # FieldFile of an unchanged entry are not UploadedFile instances.
+        if not isinstance(upload, UploadedFile):
+            return upload
+
+        if upload.size > ATTACHMENT_MAX_SIZE:
+            raise ValidationError(
+                _("File is too large. Maximum size is %(mb)s MB."),
+                code="file_too_large",
+                params={"mb": ATTACHMENT_MAX_SIZE // (1024 * 1024)},
+            )
+        ext = os.path.splitext(upload.name)[1].lstrip(".").lower()
+        if ext not in ATTACHMENT_ALLOWED_EXTENSIONS:
+            raise ValidationError(
+                _("This file type is not allowed."), code="file_type_not_allowed"
+            )
+        if not _content_matches_extension(upload, ext):
+            raise ValidationError(
+                _("The file content does not match its extension."),
+                code="file_content_mismatch",
+            )
+        return upload
+
+    def clean(self):
+        """In the inline composer, build the title from the note or file when left blank."""
+        cleaned = super().clean()
+        new_upload = self.files.get(self.add_prefix("file"))
+        removing = bool(self.inline and cleaned.get("remove_file") and not new_upload)
+        if removing:
+            # False tells the model form to clear the stored file.
+            cleaned["file"] = False
+        if self.inline:
+            title = (cleaned.get("title") or "").strip()
+            cleaned["title"] = title or None
+            if not title:
+                # No title is stored for an entry logged without one; it needs a
+                # note or a file instead.
+                has_text = bool(
+                    unescape(strip_tags(cleaned.get("description") or "")).strip()
+                )
+                has_file = bool(
+                    cleaned.get("file") or (self.instance.file and not removing)
+                )
+                if not (has_text or has_file):
+                    self.add_error(
+                        "description", _("Write a note or attach a file to log it.")
+                    )
+                self.errors.pop("title", None)
+        return cleaned

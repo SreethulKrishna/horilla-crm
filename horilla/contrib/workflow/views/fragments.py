@@ -7,16 +7,16 @@ import logging
 
 # Third-party imports (Django)
 from django.contrib import messages
-from django.contrib.auth.mixins import LoginRequiredMixin
 from django.db.models import Q
-from django.views import View
+
+from horilla.apps import apps
 
 # First party imports (Horilla)
-from horilla.apps import apps
+from horilla.auth.mixins import LoginRequiredMixin
 from horilla.auth.models import User
 from horilla.contrib.mail.models import HorillaMailTemplate
 from horilla.contrib.notifications.models import NotificationTemplate
-from horilla.http import HttpResponse
+from horilla.contrib.utils.middlewares import get_active_company
 from horilla.shortcuts import render
 from horilla.utils.decorators import (
     htmx_required,
@@ -24,57 +24,26 @@ from horilla.utils.decorators import (
     permission_required_or_denied,
 )
 from horilla.utils.translation import gettext_lazy as _
+from horilla.views.generic import View
+from horilla.web import HttpResponse, ScriptResponse
 
+from ..action_types import (
+    get_action_channel,
+    get_action_type_choices,
+    get_action_type_label,
+    get_channel_template_kind,
+)
 from ..forms import (
+    _ACTION_CONFIG_FIELD_NAMES,
     WorkflowActionForm,
-    WorkflowConditionForm,
     WorkflowTimeTriggerActionForm,
+    action_config_initials,
 )
 
 # Local imports
-from ..models import (
-    WorkflowAction,
-    WorkflowCondition,
-    WorkflowRule,
-    WorkflowTimeTriggerAction,
-)
+from ..models import WorkflowAction, WorkflowRule, WorkflowTimeTriggerAction
 
 logger = logging.getLogger(__name__)
-
-
-def _get_model_fields(rule):
-    """Return list of (name, label) tuples for editable fields on the rule's model."""
-    if not rule or not rule.model_id:
-        return []
-    model_cls = None
-    try:
-        model_cls = rule.model.model_class()
-    except Exception:
-        pass
-    if model_cls is None:
-        try:
-            model_cls = apps.get_model(rule.model.app_label, rule.model.model)
-        except Exception:
-            pass
-    if model_cls is None:
-        return []
-    skip = {
-        "id",
-        "pk",
-        "created_at",
-        "updated_at",
-        "created_by",
-        "updated_by",
-        "company",
-        "additional_info",
-    }
-    fields = []
-    for f in list(model_cls._meta.fields) + list(model_cls._meta.many_to_many):
-        if f.name in skip or not getattr(f, "editable", True):
-            continue
-        label = str(getattr(f, "verbose_name", f.name)).title()
-        fields.append((f.name, label))
-    return fields
 
 
 def _build_field_meta(rule):
@@ -140,7 +109,9 @@ def _build_field_meta(rule):
         field_meta.append(
             {
                 "name": f.name,
-                "label": str(getattr(f, "verbose_name", f.name)).title(),
+                "label": str(
+                    getattr(f, "verbose_name", None) or f.name.replace("_", " ").title()
+                ),
                 "type": dtype,
                 "choices": choices,
             }
@@ -151,7 +122,9 @@ def _build_field_meta(rule):
             continue
         try:
             if f.get_internal_type() == "EmailField":
-                label = str(getattr(f, "verbose_name", f.name)).title()
+                label = str(
+                    getattr(f, "verbose_name", None) or f.name.replace("_", " ").title()
+                )
                 email_to_choices.append((f"instance.{f.name}", label))
                 notification_to_choices.append((f"instance.{f.name}", label))
         except Exception:
@@ -160,7 +133,9 @@ def _build_field_meta(rule):
             getattr(f, "many_to_one", False)
             and getattr(f, "related_model", None) == User
         ):
-            fk_label = str(getattr(f, "verbose_name", f.name)).title()
+            fk_label = str(
+                getattr(f, "verbose_name", None) or f.name.replace("_", " ").title()
+            )
             email_to_choices.append((f"instance.{f.name}.email", f"{fk_label} Email"))
             notification_to_choices.append((f"instance.{f.name}", fk_label))
 
@@ -189,121 +164,141 @@ def _get_date_field_choices(rule):
             continue
         itype = f.get_internal_type() if hasattr(f, "get_internal_type") else ""
         if itype in ("DateField", "DateTimeField"):
-            label = str(getattr(f, "verbose_name", f.name)).title()
+            label = str(
+                getattr(f, "verbose_name", None) or f.name.replace("_", " ").title()
+            )
             choices.append((f.name, label))
     return choices
 
 
-def _build_tt_context(rule, instance=None, current_values=None):
-    """Build shared context dict for the time-trigger form template."""
+def _rule_model_class(rule):
+    """The model class of the rule's module, or None."""
+    if not rule or not rule.model_id:
+        return None
+    try:
+        model_cls = rule.model.model_class()
+    except Exception:
+        model_cls = None
+    if model_cls is None:
+        try:
+            model_cls = apps.get_model(rule.model.app_label, rule.model.model)
+        except Exception:
+            model_cls = None
+    return model_cls
 
+
+def _get_workflow_rule(rule_pk):
+    """
+    Return the WorkflowRule for ``rule_pk`` (with its model), or None.
+
+    ``rule_pk`` comes from the request, so anything that is not a plain
+    integer fitting the id column is treated as "no such rule" instead of
+    reaching the database lookup, where it would raise.
+    """
+    rule_pk = str(rule_pk or "")
+    if not (rule_pk.isascii() and rule_pk.isdigit() and int(rule_pk) <= 2**63 - 1):
+        return None
+    return WorkflowRule.objects.filter(pk=rule_pk).select_related("model").first()
+
+
+def _is_offered_action_type(action_type, company):
+    """Whether the action picker offers ``action_type`` to ``company``."""
+    return any(key == action_type for key, _label in get_action_type_choices(company))
+
+
+def _action_form_context(request, rule, action_type="", current_values=None):
+    """
+    Context for the action forms and the action fields fragment.
+
+    The action picker lists ``get_action_type_choices()``: the built-ins and
+    the delivery channels available to the active company. For a channel
+    action, ``channel`` is the channel, ``channel_template_kind`` says which
+    template list to show (``"mail"``, ``"notification"`` or none) and
+    ``channel_to_choices`` are its ``get_recipient_choices()``.
+    """
     field_meta, email_to_choices, notification_to_choices = _build_field_meta(rule)
     rule_ct = rule.model if rule and rule.model_id else None
-    active_company = None  # resolved per-request in the view
-
     mail_templates = HorillaMailTemplate.objects.filter(
         Q(content_type__isnull=True) | Q(content_type=rule_ct)
     )
     notification_templates = NotificationTemplate.objects.filter(
         Q(content_type__isnull=True) | Q(content_type=rule_ct)
     )
+    active_company = get_active_company(request)
     users = User.objects.filter(is_active=True)
+    if active_company is not None:
+        users = users.filter(company=active_company)
+        mail_templates = mail_templates.filter(
+            Q(company=active_company) | Q(company__isnull=True)
+        )
+        notification_templates = notification_templates.filter(
+            Q(company=active_company) | Q(company__isnull=True)
+        )
+
+    channel = get_action_channel(action_type)
+    channel_to_choices = (
+        channel.get_recipient_choices(_rule_model_class(rule)) if channel else []
+    )
     return {
         "rule": rule,
+        "rule_pk": rule.pk if rule else "",
+        "action_type_choices": get_action_type_choices(active_company),
         "field_meta": field_meta,
         "mail_templates": mail_templates.distinct(),
         "notification_templates": notification_templates.distinct(),
         "users": users,
         "email_to_choices": email_to_choices,
         "notification_to_choices": notification_to_choices,
+        "channel": channel,
+        "channel_template_kind": get_channel_template_kind(channel),
+        "channel_to_choices": channel_to_choices,
         "current_values": current_values or {},
     }
 
 
-@method_decorator(htmx_required, name="dispatch")
-@method_decorator(
-    permission_required_or_denied("workflow.change_workflowrule"),
-    name="dispatch",
-)
-class WorkflowConditionSaveView(LoginRequiredMixin, View):
-    """HTMX view: GET returns condition form modal; POST saves the condition."""
+def _keep_saved_action_type(context, action_type):
+    """
+    Keep a saved action's type in the picker when it is no longer offered
+    (its channel is not available, or its app is gone), so editing the action
+    does not silently change it.
+    """
+    if not action_type:
+        return
+    choices = context["action_type_choices"]
+    if not any(key == action_type for key, _label in choices):
+        label = get_action_type_label(action_type)
+        context["action_type_choices"] = choices + [(action_type, label)]
 
-    def _get_rule(self, rule_pk):
-        return WorkflowRule.objects.filter(pk=rule_pk).select_related("model").first()
 
-    def get(self, request, rule_pk=None, pk=None):
-        """Render the WorkflowAction form in a modal for creating or editing an action."""
-        instance = None
-        rule = None
-        if pk:
-            instance = (
-                WorkflowCondition.objects.filter(pk=pk)
-                .select_related("rule__model")
-                .first()
-            )
-            if instance:
-                rule = instance.rule
-        if rule_pk and not rule:
-            rule = self._get_rule(rule_pk)
-        if not rule:
-            return HttpResponse(_("Workflow rule not found."), status=404)
+def _posted_current_values(request):
+    """The compose fields as posted, to refill a form that did not validate."""
+    return {name: request.POST.get(name, "") for name in _ACTION_CONFIG_FIELD_NAMES}
 
-        model_fields = _get_model_fields(rule)
-        next_order = rule.conditions.count() + 1
-        form = WorkflowConditionForm(instance=instance, model_fields=model_fields)
-        return render(
-            request,
-            "workflow_condition_form.html",
-            {
-                "form": form,
-                "rule": rule,
-                "next_order": instance.order if instance else next_order,
-                "model_fields": model_fields,
-                "edit_pk": pk,
-            },
+
+class WorkflowAddOrChangePermissionMixin:
+    """
+    Adding an action/trigger to a rule needs add on workflow rules; editing one
+    needs change. The decorator on each view lets either permission in, and this
+    enforces the right one for the mode (a ``pk`` in the URL means edit).
+    """
+
+    def dispatch(self, request, *args, **kwargs):
+        """Require change when editing (pk in URL) and add when creating."""
+        required_perm = (
+            "workflow.change_workflowrule"
+            if kwargs.get("pk")
+            else "workflow.add_workflowrule"
         )
-
-    def post(self, request, rule_pk=None, pk=None):
-        """Save the WorkflowCondition and return HTMX response to close modal and refresh condition list. The form is used for both creating a new condition (when pk is not provided) and editing an existing condition (when pk is provided). The rule_pk is used to associate a new condition with the correct WorkflowRule."""
-        instance = None
-        if pk:
-            instance = (
-                WorkflowCondition.objects.filter(pk=pk)
-                .select_related("rule__model")
-                .first()
-            )
-            rule = instance.rule if instance else None
-        else:
-            rule_id = request.POST.get("rule") or rule_pk
-            rule = self._get_rule(rule_id)
-
-        model_fields = _get_model_fields(rule) if rule else []
-        form = WorkflowConditionForm(
-            request.POST, instance=instance, model_fields=model_fields
-        )
-        if form.is_valid():
-            form.save()
-            messages.success(request, _("Condition saved."))
-            return HttpResponse(
-                "<script>closeModal(); $('#reloadButton').click();</script>"
-            )
-
-        return render(
-            request,
-            "workflow_condition_form.html",
-            {
-                "form": form,
-                "rule": rule,
-                "next_order": request.POST.get("order", 0),
-                "model_fields": model_fields,
-                "edit_pk": pk,
-            },
-        )
+        if not request.user.has_perm(required_perm):
+            return render(request, "403.html", {"modal": True})
+        return super().dispatch(request, *args, **kwargs)
 
 
 @method_decorator(htmx_required, name="dispatch")
 @method_decorator(
-    permission_required_or_denied("workflow.change_workflowrule"),
+    permission_required_or_denied(
+        ["workflow.add_workflowrule", "workflow.change_workflowrule"]
+    ),
     name="dispatch",
 )
 class WorkflowActionFieldsView(LoginRequiredMixin, View):
@@ -313,54 +308,21 @@ class WorkflowActionFieldsView(LoginRequiredMixin, View):
         """Return the appropriate fields for the selected action type, which are rendered in the action configuration popup. The fields differ based on the action type (update_field, assign_task, email, notification) and may include dynamic options based on the rule's model."""
         action = request.GET.get("action_type", "") or request.GET.get("action", "")
         rule_pk = request.GET.get("rule_pk", "")
-        if action not in ("update_field", "assign_task", "email", "notification"):
+        active_company = get_active_company(request)
+        if not _is_offered_action_type(action, active_company):
             return HttpResponse("")
 
-        rule = (
-            WorkflowRule.objects.filter(pk=rule_pk).select_related("model").first()
-            if rule_pk
-            else None
-        )
-        field_meta, email_to_choices, notification_to_choices = _build_field_meta(rule)
-
-        rule_ct = rule.model if rule and rule.model_id else None
-        mail_templates = HorillaMailTemplate.objects.filter(
-            Q(content_type__isnull=True) | Q(content_type=rule_ct)
-        )
-        notification_templates = NotificationTemplate.objects.filter(
-            Q(content_type__isnull=True) | Q(content_type=rule_ct)
-        )
-        active_company = getattr(request, "active_company", None)
-        users = User.objects.filter(is_active=True)
-        if active_company is not None:
-            users = users.filter(company=active_company)
-            mail_templates = mail_templates.filter(
-                Q(company=active_company) | Q(company__isnull=True)
-            )
-            notification_templates = notification_templates.filter(
-                Q(company=active_company) | Q(company__isnull=True)
-            )
-
-        return render(
-            request,
-            "workflow_action_fields_fragment.html",
-            {
-                "action": action,
-                "rule_pk": rule_pk,
-                "field_meta": field_meta,
-                "mail_templates": mail_templates.distinct(),
-                "notification_templates": notification_templates.distinct(),
-                "users": users,
-                "email_to_choices": email_to_choices,
-                "notification_to_choices": notification_to_choices,
-                "current_values": {},
-            },
-        )
+        rule = _get_workflow_rule(rule_pk)
+        context = _action_form_context(request, rule, action)
+        context.update({"action": action, "rule_pk": rule_pk})
+        return render(request, "workflow_action_fields_fragment.html", context)
 
 
 @method_decorator(htmx_required, name="dispatch")
 @method_decorator(
-    permission_required_or_denied("workflow.change_workflowrule"),
+    permission_required_or_denied(
+        ["workflow.add_workflowrule", "workflow.change_workflowrule"]
+    ),
     name="dispatch",
 )
 class WorkflowActionValueWidgetView(LoginRequiredMixin, View):
@@ -370,11 +332,7 @@ class WorkflowActionValueWidgetView(LoginRequiredMixin, View):
         """Return the appropriate input widget configuration for a given field on the rule's model."""
         rule_pk = request.GET.get("rule_pk", "")
         field_name = request.GET.get("field_name", "")
-        rule = (
-            WorkflowRule.objects.filter(pk=rule_pk).select_related("model").first()
-            if rule_pk
-            else None
-        )
+        rule = _get_workflow_rule(rule_pk)
         model_cls = None
         if rule and rule.model_id:
             try:
@@ -444,14 +402,18 @@ class WorkflowActionValueWidgetView(LoginRequiredMixin, View):
 
 @method_decorator(htmx_required, name="dispatch")
 @method_decorator(
-    permission_required_or_denied("workflow.change_workflowrule"),
+    permission_required_or_denied(
+        ["workflow.add_workflowrule", "workflow.change_workflowrule"]
+    ),
     name="dispatch",
 )
-class WorkflowActionSaveView(LoginRequiredMixin, View):
+class WorkflowActionSaveView(
+    WorkflowAddOrChangePermissionMixin, LoginRequiredMixin, View
+):
     """HTMX view: GET returns action selector modal; POST saves the WorkflowAction."""
 
     def _get_rule(self, rule_pk):
-        return WorkflowRule.objects.filter(pk=rule_pk).select_related("model").first()
+        return _get_workflow_rule(rule_pk)
 
     def get(self, request, rule_pk=None, pk=None):
         """Render the WorkflowAction form in a modal for creating or editing an action."""
@@ -468,79 +430,27 @@ class WorkflowActionSaveView(LoginRequiredMixin, View):
         if rule_pk and not rule:
             rule = self._get_rule(rule_pk)
         if not rule:
-            return HttpResponse(_("Workflow rule not found."), status=404)
+            messages.error(request, _("Workflow rule not found."))
+            return ScriptResponse(close=True, reload=True)
 
         next_order = rule.actions.count() + 1
         form = WorkflowActionForm(instance=instance)
-
-        current_values = {}
-        if instance and instance.action_type:
-            cfg = instance.action_config or {}
-            at = instance.action_type
-            if at == "update_field":
-                current_values = {
-                    "update_field": cfg.get("field", ""),
-                    "update_value": cfg.get("value", ""),
-                }
-            elif at == "assign_task":
-                current_values = {
-                    "task_title": cfg.get("title", ""),
-                    "task_due_basis": cfg.get("due_basis", "record_submission_date"),
-                    "task_due_in_days": cfg.get("due_in_days", "1"),
-                    "task_status": cfg.get("status", "not_started"),
-                    "task_priority": cfg.get("priority", "low"),
-                    "task_description": cfg.get("description", ""),
-                }
-            elif at == "email":
-                current_values = {
-                    "email_template_id": cfg.get("template_id", ""),
-                    "email_to": cfg.get("to", ""),
-                    "email_also_send_to": cfg.get("also_send_to", ""),
-                }
-            elif at == "notification":
-                current_values = {
-                    "notification_template_id": cfg.get("template_id", ""),
-                    "notification_to": cfg.get("to", ""),
-                    "notification_also_notify_to": cfg.get("also_notify_to", ""),
-                    "notification_custom_message": cfg.get("custom_message", ""),
-                }
-
-        field_meta, email_to_choices, notification_to_choices = _build_field_meta(rule)
-        rule_ct = rule.model if rule and rule.model_id else None
-        mail_templates = HorillaMailTemplate.objects.filter(
-            Q(content_type__isnull=True) | Q(content_type=rule_ct)
+        action_type = instance.action_type if instance else ""
+        current_values = action_config_initials(
+            action_type,
+            instance.action_config if instance else {},
+            "record_submission_date",
         )
-        notification_templates = NotificationTemplate.objects.filter(
-            Q(content_type__isnull=True) | Q(content_type=rule_ct)
-        )
-        active_company = getattr(request, "active_company", None)
-        users = User.objects.filter(is_active=True)
-        if active_company is not None:
-            users = users.filter(company=active_company)
-            mail_templates = mail_templates.filter(
-                Q(company=active_company) | Q(company__isnull=True)
-            )
-            notification_templates = notification_templates.filter(
-                Q(company=active_company) | Q(company__isnull=True)
-            )
-
-        return render(
-            request,
-            "workflow_action_form.html",
+        context = _action_form_context(request, rule, action_type, current_values)
+        _keep_saved_action_type(context, action_type)
+        context.update(
             {
                 "form": form,
-                "rule": rule,
                 "next_order": instance.order if instance else next_order,
                 "edit_pk": pk,
-                "current_values": current_values,
-                "field_meta": field_meta,
-                "mail_templates": mail_templates.distinct(),
-                "notification_templates": notification_templates.distinct(),
-                "users": users,
-                "email_to_choices": email_to_choices,
-                "notification_to_choices": notification_to_choices,
-            },
+            }
         )
+        return render(request, "workflow_action_form.html", context)
 
     def post(self, request, rule_pk=None, pk=None):
         """Save the WorkflowAction and return HTMX response to close modal and refresh action list."""
@@ -556,42 +466,55 @@ class WorkflowActionSaveView(LoginRequiredMixin, View):
             rule_id = request.POST.get("rule") or rule_pk
             rule = self._get_rule(rule_id)
 
+        if not rule:
+            messages.error(request, _("Workflow rule not found."))
+            return ScriptResponse(close=True, msgs=True)
+
         form = WorkflowActionForm(request.POST, instance=instance)
         if form.is_valid():
             action = form.save(commit=False)
             if not action.pk:
-                action.company = getattr(request, "active_company", None)
+                action.company = get_active_company(request)
             action.save()
             messages.success(request, _("Action saved."))
-            return HttpResponse(
-                "<script>closeModal(); $('#reloadButton').click();</script>"
+            return ScriptResponse(
+                close=True,
+                reload=True,
             )
 
         next_order = rule.actions.count() + 1 if rule else 0
-        return render(
-            request,
-            "workflow_action_form.html",
+        action_type = request.POST.get("action_type", "")
+        context = _action_form_context(
+            request, rule, action_type, _posted_current_values(request)
+        )
+        _keep_saved_action_type(context, instance.action_type if instance else "")
+        context.update(
             {
                 "form": form,
-                "rule": rule,
                 "next_order": request.POST.get("order", next_order),
                 "edit_pk": pk,
-            },
+            }
         )
+        return render(request, "workflow_action_form.html", context)
 
 
 @method_decorator(htmx_required, name="dispatch")
 @method_decorator(
-    permission_required_or_denied("workflow.change_workflowrule"),
+    permission_required_or_denied(
+        ["workflow.add_workflowrule", "workflow.change_workflowrule"]
+    ),
     name="dispatch",
 )
-class WorkflowTimeTriggerSaveView(LoginRequiredMixin, View):
+class WorkflowTimeTriggerSaveView(
+    WorkflowAddOrChangePermissionMixin, LoginRequiredMixin, View
+):
     """GET: render the time-trigger form modal. POST: save the time-trigger action."""
 
     def _get_rule(self, rule_pk):
-        return WorkflowRule.objects.filter(pk=rule_pk).select_related("model").first()
+        return _get_workflow_rule(rule_pk)
 
     def get(self, request, rule_pk=None, pk=None):
+        """Render the time-trigger action form modal for create or edit."""
         instance = None
         rule = None
         if pk:
@@ -613,60 +536,25 @@ class WorkflowTimeTriggerSaveView(LoginRequiredMixin, View):
             instance=instance, date_field_choices=date_choices
         )
 
-        current_values = {}
-        if instance and instance.action_type:
-            cfg = instance.action_config or {}
-            at = instance.action_type
-            if at == "update_field":
-                current_values = {
-                    "update_field": cfg.get("field", ""),
-                    "update_value": cfg.get("value", ""),
-                }
-            elif at == "assign_task":
-                current_values = {
-                    "task_title": cfg.get("title", ""),
-                    "task_due_basis": cfg.get("due_basis", "rule_trigger_date"),
-                    "task_due_in_days": cfg.get("due_in_days", "1"),
-                    "task_status": cfg.get("status", "not_started"),
-                    "task_priority": cfg.get("priority", "low"),
-                    "task_description": cfg.get("description", ""),
-                }
-            elif at == "email":
-                current_values = {
-                    "email_template_id": cfg.get("template_id", ""),
-                    "email_to": cfg.get("to", ""),
-                    "email_also_send_to": cfg.get("also_send_to", ""),
-                }
-            elif at == "notification":
-                current_values = {
-                    "notification_template_id": cfg.get("template_id", ""),
-                    "notification_to": cfg.get("to", ""),
-                    "notification_also_notify_to": cfg.get("also_notify_to", ""),
-                    "notification_custom_message": cfg.get("custom_message", ""),
-                }
-
-        ctx = _build_tt_context(rule, instance=instance, current_values=current_values)
-        active_company = getattr(request, "active_company", None)
-        if active_company is not None:
-            ctx["mail_templates"] = ctx["mail_templates"].filter(
-                Q(company=active_company) | Q(company__isnull=True)
-            )
-            ctx["notification_templates"] = ctx["notification_templates"].filter(
-                Q(company=active_company) | Q(company__isnull=True)
-            )
-            ctx["users"] = ctx["users"].filter(company=active_company)
-
+        action_type = instance.action_type if instance else ""
+        current_values = action_config_initials(
+            action_type,
+            instance.action_config if instance else {},
+            "rule_trigger_date",
+        )
+        ctx = _action_form_context(request, rule, action_type, current_values)
+        _keep_saved_action_type(ctx, action_type)
         ctx.update(
             {
                 "form": form,
                 "next_order": instance.order if instance else next_order,
                 "edit_pk": pk,
-                "rule_pk": rule.pk,
             }
         )
         return render(request, "workflow_time_trigger_form.html", ctx)
 
     def post(self, request, rule_pk=None, pk=None):
+        """Save or re-render the time-trigger action form from POST data."""
         instance = None
         if pk:
             instance = (
@@ -679,6 +567,10 @@ class WorkflowTimeTriggerSaveView(LoginRequiredMixin, View):
             rule_id = request.POST.get("rule") or rule_pk
             rule = self._get_rule(rule_id)
 
+        if not rule:
+            messages.error(request, _("Workflow rule not found."))
+            return ScriptResponse(close=True, msgs=True)
+
         date_choices = _get_date_field_choices(rule) if rule else []
         form = WorkflowTimeTriggerActionForm(
             request.POST, instance=instance, date_field_choices=date_choices
@@ -686,21 +578,27 @@ class WorkflowTimeTriggerSaveView(LoginRequiredMixin, View):
         if form.is_valid():
             tt = form.save(commit=False)
             if not tt.pk:
-                tt.company = getattr(request, "active_company", None)
+                tt.company = get_active_company(request)
             tt.save()
             messages.success(request, _("Time trigger action saved."))
-            return HttpResponse(
-                "<script>closeModal(); $('#reloadButton').click();</script>"
+            return ScriptResponse(
+                close=True,
+                reload=True,
             )
 
         next_order = rule.time_trigger_actions.count() + 1 if rule else 0
-        ctx = _build_tt_context(rule, current_values={})
+        ctx = _action_form_context(
+            request,
+            rule,
+            request.POST.get("action_type", ""),
+            _posted_current_values(request),
+        )
+        _keep_saved_action_type(ctx, instance.action_type if instance else "")
         ctx.update(
             {
                 "form": form,
                 "next_order": request.POST.get("order", next_order),
                 "edit_pk": pk,
-                "rule_pk": rule.pk if rule else "",
             }
         )
         return render(request, "workflow_time_trigger_form.html", ctx)

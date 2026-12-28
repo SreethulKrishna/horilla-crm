@@ -4,33 +4,38 @@
 import logging
 from urllib.parse import urlencode
 
-# Third-party imports (Django)
-from django.contrib.auth.mixins import LoginRequiredMixin
-from django.views import View
-
+# First party imports (Horilla)
+from horilla.auth.mixins import LoginRequiredMixin
 from horilla.contrib.generics.views import HorillaListView
+
+# Local imports
+from horilla.contrib.generics.views.helpers.queryset_utils import get_viewable_queryset
 from horilla.contrib.utils.methods import get_section_info_for_model
 from horilla.db.models import ForeignKey, Q
 from horilla.shortcuts import render
-
-# First party imports (Horilla)
 from horilla.urls import reverse_lazy
 from horilla.utils.choices import TABLE_FALLBACK_FIELD_TYPES
-from horilla.utils.decorators import (
-    htmx_required,
-    method_decorator,
-    permission_required_or_denied,
-)
+from horilla.utils.decorators import method_decorator, permission_required_or_denied
 from horilla.utils.translation import gettext_lazy as _
+from horilla.views.generic import View
 
-# Local imports
 from ..models import Report
-from .toolkit.report_helper import create_temp_report_with_preview
+from ..utils import (
+    NO_VALUE_OPERATORS,
+    annotate_virtual_fields,
+    build_report_filter_q,
+    coerce_virtual_filter_value,
+    resolve_report_field,
+)
+from .toolkit.report_helper import (
+    create_temp_report_with_preview,
+    user_can_access_report,
+)
 
 logger = logging.getLogger(__name__)
 
 
-@method_decorator(htmx_required, name="dispatch")
+# @method_decorator(htmx_required, name="dispatch")
 @method_decorator(
     permission_required_or_denied(["reports.view_report", "reports.view_own_report"]),
     name="dispatch",
@@ -76,7 +81,9 @@ class ReportDetailFilteredView(LoginRequiredMixin, View):
         try:
             report = Report.objects.get(pk=pk)
         except Report.DoesNotExist:
-            return render(request, "list_view.html")
+            return render(request, "404.html", status=404)
+        if not user_can_access_report(request.user, report):
+            return render(request, "403.html", status=403)
 
         # Check if we have preview data in session
         session_key = f"report_preview_{report.pk}"
@@ -86,16 +93,27 @@ class ReportDetailFilteredView(LoginRequiredMixin, View):
         temp_report = self.create_temp_report(report, preview_data)
 
         model_class = temp_report.model_class
-        queryset = model_class.objects.all()
+        queryset = get_viewable_queryset(request.user, model_class)
 
         # Apply original report filters using temp_report
         filters = temp_report.filters_dict
         if filters:
+            queryset = annotate_virtual_fields(
+                queryset,
+                model_class,
+                [
+                    filter_data.get("original_field", field_name)
+                    for field_name, filter_data in filters.items()
+                ],
+            )
             try:
                 # Use the same filter logic as ReportDetailView
                 query = None
                 for index, (field_name, filter_data) in enumerate(filters.items()):
-                    if not filter_data.get("value"):
+                    if (
+                        not filter_data.get("value")
+                        and filter_data.get("operator") not in NO_VALUE_OPERATORS
+                    ):
                         continue  # Skip empty filters
                     operator = filter_data.get("operator", "exact")
                     value = filter_data.get("value")
@@ -105,26 +123,18 @@ class ReportDetailFilteredView(LoginRequiredMixin, View):
 
                     # Use original_field instead of field_name
                     actual_field = filter_data.get("original_field", field_name)
+                    value = coerce_virtual_filter_value(
+                        model_class, actual_field, value
+                    )
 
-                    # Construct filter kwargs
-                    filter_kwargs = {}
-                    if operator == "exact":
-                        filter_kwargs[actual_field] = value
-                    elif operator == "icontains":
-                        filter_kwargs[f"{actual_field}__icontains"] = value
-                    elif operator == "gt":
-                        filter_kwargs[f"{actual_field}__gt"] = value
-                    elif operator == "lt":
-                        filter_kwargs[f"{actual_field}__lt"] = value
-                    elif operator == "gte":
-                        filter_kwargs[f"{actual_field}__gte"] = value
-                    elif operator == "lte":
-                        filter_kwargs[f"{actual_field}__lte"] = value
+                    built_query = build_report_filter_q(
+                        model_class, actual_field, operator, value
+                    )
 
                     # Combine filters with AND or OR
-                    if not filter_kwargs:
+                    if built_query is None:
                         continue
-                    current_query = Q(**filter_kwargs)
+                    current_query = built_query
 
                     if query is None:
                         query = current_query
@@ -188,10 +198,10 @@ class ReportDetailFilteredView(LoginRequiredMixin, View):
 
         def get_filter_value(field_name, value, model):
             """Convert a filter string/value into an actual model field value for lookup."""
-            if not value or not field_name:
+            if value is None or not field_name:
                 return None
             try:
-                field = model._meta.get_field(field_name)
+                field = resolve_report_field(model, field_name)
                 if isinstance(field, ForeignKey):
                     if isinstance(value, str) and "||" in value:
                         parts = value.split("||")
@@ -282,35 +292,64 @@ class ReportDetailFilteredView(LoginRequiredMixin, View):
                 )
                 return None
 
-        if row_group1 and row_fields:
-            filter_value = get_filter_value(row_fields[0], row_group1, model_class)
+        def apply_group_filter(field_name, value, model, fkwargs):
+            """Apply a pivot group filter, handling empty/null values correctly."""
+            if field_name is None:
+                return None
+            if value == "":
+                # Empty string means the field is null or blank — return a Q for OR handling
+                try:
+                    field = resolve_report_field(model, field_name)
+                    if isinstance(field, ForeignKey):
+                        return Q(**{f"{field_name}__isnull": True})
+                    return Q(**{f"{field_name}__isnull": True}) | Q(**{field_name: ""})
+                except Exception:
+                    return Q(**{f"{field_name}__isnull": True})
+            filter_value = get_filter_value(field_name, value, model)
             if filter_value is not None:
-                filter_kwargs[row_fields[0]] = filter_value
-        if row_group2 and len(row_fields) > 1:
-            filter_value = get_filter_value(row_fields[1], row_group2, model_class)
-            if filter_value is not None:
-                filter_kwargs[row_fields[1]] = filter_value
-        if row_group3 and len(row_fields) > 2:
-            filter_value = get_filter_value(row_fields[2], row_group3, model_class)
-            if filter_value is not None:
-                filter_kwargs[row_fields[2]] = filter_value
-        if col and col_fields:
-            filter_value = get_filter_value(col_fields[0], col, model_class)
-            if filter_value is not None:
-                filter_kwargs[col_fields[0]] = filter_value
-        if col1 and col2 and len(col_fields) > 1:
-            filter_value1 = get_filter_value(col_fields[0], col1, model_class)
-            filter_value2 = get_filter_value(col_fields[1], col2, model_class)
-            if filter_value1 is not None:
-                filter_kwargs[col_fields[0]] = filter_value1
-            if filter_value2 is not None:
-                filter_kwargs[col_fields[1]] = filter_value2
+                fkwargs[field_name] = filter_value
+            return None
+
+        null_q_filters = []
+
+        if row_group1 is not None and row_fields:
+            q = apply_group_filter(
+                row_fields[0], row_group1, model_class, filter_kwargs
+            )
+            if q is not None:
+                null_q_filters.append(q)
+        if row_group2 is not None and len(row_fields) > 1:
+            q = apply_group_filter(
+                row_fields[1], row_group2, model_class, filter_kwargs
+            )
+            if q is not None:
+                null_q_filters.append(q)
+        if row_group3 is not None and len(row_fields) > 2:
+            q = apply_group_filter(
+                row_fields[2], row_group3, model_class, filter_kwargs
+            )
+            if q is not None:
+                null_q_filters.append(q)
+        if col is not None and col_fields:
+            q = apply_group_filter(col_fields[0], col, model_class, filter_kwargs)
+            if q is not None:
+                null_q_filters.append(q)
+        if col1 is not None and col2 is not None and len(col_fields) > 1:
+            q1 = apply_group_filter(col_fields[0], col1, model_class, filter_kwargs)
+            q2 = apply_group_filter(col_fields[1], col2, model_class, filter_kwargs)
+            if q1 is not None:
+                null_q_filters.append(q1)
+            if q2 is not None:
+                null_q_filters.append(q2)
         # if simple_aggregate and temp_report.aggregate_columns_dict.get('field'):
         # filter_kwargs[temp_report.aggregate_columns_dict['field']] = simple_aggregate
 
-        if filter_kwargs:
+        if filter_kwargs or null_q_filters:
             try:
-                queryset = queryset.filter(**filter_kwargs)
+                if filter_kwargs:
+                    queryset = queryset.filter(**filter_kwargs)
+                for q in null_q_filters:
+                    queryset = queryset.filter(q)
             except Exception as e:
                 logger.error("Filter Error: %s", e)
                 queryset = model_class.objects.none()
@@ -318,7 +357,7 @@ class ReportDetailFilteredView(LoginRequiredMixin, View):
         columns = []
         for col in temp_report.selected_columns_list:
             field = model_class._meta.get_field(col)
-            verbose_name = field.verbose_name.title()
+            verbose_name = field.verbose_name
             if field.choices:
                 columns.append((verbose_name, f"get_{col}_display"))
             else:
@@ -333,16 +372,13 @@ class ReportDetailFilteredView(LoginRequiredMixin, View):
             main_url=reverse_lazy(
                 "reports:report_detail_filtered", kwargs={"pk": report.pk}
             ),
-            table_width=False,
             columns=columns,
         )
         list_view.request = request
-        list_view.table_width = False
         list_view.table_auto = True
         list_view.bulk_select_option = False
         list_view.paginate_by = 10
         list_view.list_column_visibility = False
-        list_view.table_height_as_class = "h-[200px]"
         if hasattr(report.model_class, "get_detail_url"):
             list_view.col_attrs = self.col_attrs()
         sort_field = self.request.GET.get("sort")
@@ -357,7 +393,7 @@ class ReportDetailFilteredView(LoginRequiredMixin, View):
 
         # Add no_record_msg if queryset is empty
         if not queryset.exists():
-            context["no_record_msg"] = "No records found"
+            context["no_record_msg"] = _("No records found")
 
         # Render only the list_view.html template
         return render(request, "list_view.html", context)

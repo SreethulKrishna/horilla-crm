@@ -1,17 +1,6 @@
-{% load static i18n horilla_tags %}
-
 <div class="modal-content">
     <div class="p-6">
-        <div class="flex justify-between items-center mb-4">
-            <h2 class="text-lg font-semibold">{% trans "Merge Summary" %}</h2>
-            <button
-                type="button"
-                onclick="closeContentModalSecond()"
-                class="text-gray-500 hover:text-red-500 text-xl cursor-pointer"
-            >
-                <img src="{% static 'assets/icons/close.svg' %}" alt="{% trans 'Close' %}">
-            </button>
-        </div>
+        {% modal_header _("Merge Summary") on_close="closeContentModalSecond()" %}
 
         <div class="mb-4 p-4 bg-yellow-50 rounded-md">
             <p class="text-sm text-yellow-800">
@@ -33,10 +22,10 @@
                 <table class="w-full border-separate border-spacing-0">
                     <thead class="sticky top-0 bg-primary-300 text-primary-600 z-50">
                         <tr>
-                            <th class="sticky left-0 bg-primary-300 z-50 top-0 font-bold text-sm text-left p-3 border-[1px] border-[solid] border-[#efefef]">
+                            <th class="sticky start-0 bg-primary-300 z-50 top-0 font-bold text-sm text-start p-3 border-[1px] border-[solid] border-[#efefef]">
                                 {% trans "Field" %}
                             </th>
-                            <th class="sticky top-0 bg-primary-300 z-50 font-bold text-sm text-left p-3 border-[1px] border-[solid] border-[#efefef]">
+                            <th class="sticky top-0 bg-primary-300 z-50 font-bold text-sm text-start p-3 border-[1px] border-[solid] border-[#efefef]">
                                 {% trans "Selected Value" %}
                             </th>
                         </tr>
@@ -44,10 +33,10 @@
                     <tbody>
                         {% for item in summary_data %}
                             <tr>
-                                <td class="text-sm border-[1px] border-[solid] border-[#efefef] text-left p-3 bg-white">
+                                <td class="text-sm border-[1px] border-[solid] border-[#efefef] text-start p-3 bg-white">
                                     {{ item.field_name }}
                                 </td>
-                                <td class="text-sm border-[1px] border-[solid] border-[#efefef] text-left p-3 bg-white">
+                                <td class="text-sm border-[1px] border-[solid] border-[#efefef] text-start p-3 bg-white">
                                     {{ item.field_value }}
                                 </td>
                             </tr>
@@ -70,24 +59,8 @@
             {% endfor %}
 
             <div class="flex justify-end gap-2 mt-4">
-                <button
-                    type="button"
-                    onclick="closeContentModalSecond()"
-                    class="px-4 py-2 text-sm font-medium text-primary-600 bg-white border border-primary-600 rounded-md"
-                >
-                    {% trans "Cancel" %}
-                </button>
-                <button
-                    type="submit"
-                    class="px-4 py-2 text-sm font-medium text-white bg-primary-600 rounded-md"
-                    hx-post="{% url 'duplicates:merge_duplicates' %}"
-                    hx-include="#merge-final-form"
-                    hx-target="#inner-tab-potential-duplicates-content"
-                    hx-swap="innerHTML"
-                    hx-on::after-request="closeContentModalSecond(); closeContentModal();"
-                >
-                    {% trans "Merge" %}
-                </button>
+                {% url 'duplicates:merge_duplicates' as btn_hx_post_url %}
+                {% btn _("Merge") sizing="px-4 py-2 text-sm" extra_class="font-medium" type="submit" hx_post=btn_hx_post_url hx_include="#merge-final-form" hx_target="#inner-tab-potential-duplicates-content" hx_swap="innerHTML" hx_on__after_request="closeContentModalSecond(); closeContentModal();" %}
             </div>
         </form>
     </div>

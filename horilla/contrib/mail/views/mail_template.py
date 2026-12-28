@@ -7,12 +7,10 @@ from functools import cached_property
 
 # Third-party imports (Django)
 from django.contrib import messages
-from django.contrib.auth.mixins import LoginRequiredMixin
-from django.contrib.auth.views import redirect_to_login
 from django.db import IntegrityError
-from django.views import View
-from django.views.generic import DetailView, FormView, TemplateView
 
+# First party imports (Horilla)
+from horilla.auth.mixins import LoginRequiredMixin, login_redirect
 from horilla.contrib.core.models import HorillaContentType
 from horilla.contrib.generics.views import (
     HorillaListView,
@@ -20,12 +18,10 @@ from horilla.contrib.generics.views import (
     HorillaSingleDeleteView,
     HorillaView,
 )
-from horilla.contrib.utils.middlewares import _thread_local
+from horilla.contrib.utils.methods import sanitize_html
+from horilla.contrib.utils.middlewares import get_active_company
 from horilla.core.exceptions import ValidationError
-from horilla.http import HttpNotFound, HttpResponse, JsonResponse, RefreshResponse
 from horilla.shortcuts import get_object_or_404, render
-
-# First party imports (Horilla)
 from horilla.urls import reverse, reverse_lazy
 from horilla.utils.decorators import (
     htmx_required,
@@ -33,8 +29,9 @@ from horilla.utils.decorators import (
     permission_required_or_denied,
 )
 from horilla.utils.translation import gettext_lazy as _
+from horilla.views.generic import DetailView, FormView, TemplateView, View
+from horilla.web import HttpNotFound, JsonResponse, RefreshResponse, ScriptResponse
 
-# Local imports
 from ..filters import HorillaMailTemplateFilter
 from ..forms import (
     HorillaMailTemplateForm,
@@ -43,9 +40,14 @@ from ..forms import (
 )
 from ..models import HorillaMailTemplate
 
+# Local imports
+from .core.access import record_or_mail_permission_required
+
 
 @method_decorator(
-    permission_required_or_denied(["mail.view_horillamailtemplate"]),
+    permission_required_or_denied(
+        ["mail.view_horillamailtemplate"], wrapper_id="mail-template-view"
+    ),
     name="dispatch",
 )
 class MailTemplateView(LoginRequiredMixin, HorillaView):
@@ -53,7 +55,8 @@ class MailTemplateView(LoginRequiredMixin, HorillaView):
     TemplateView for mail server page.
     """
 
-    template_name = "mail_template/mail_template_view.html"
+    template_name = "settings/settings_list_shell.html"
+    view_id = "mail-template-view"
     nav_url = reverse_lazy("mail:mail_template_navbar_view")
     list_url = reverse_lazy("mail:mail_template_list_view")
 
@@ -68,12 +71,13 @@ class MailTemplateNavbar(LoginRequiredMixin, HorillaNavView):
     navbar view for mail server
     """
 
+    nav_description = _("Create reusable email templates for common messages.")
     search_url = reverse_lazy("mail:mail_template_list_view")
+    filterset_class = HorillaMailTemplateFilter
     main_url = reverse_lazy("mail:mail_template_view")
     model_name = "HorillaMailTemplate"
     model_app_label = "mail"
     nav_width = False
-    gap_enabled = False
     all_view_types = False
     one_view_only = True
     filter_option = False
@@ -85,7 +89,7 @@ class MailTemplateNavbar(LoginRequiredMixin, HorillaNavView):
         """Get the new button configuration if the user has permission to add mail templates"""
         if self.request.user.has_perm("mail.add_horillamailtemplate"):
             return {
-                "url": f"""{ reverse_lazy('mail:mail_template_create_view')}""",
+                "url": f"""{reverse_lazy("mail:mail_template_create_view")}""",
                 "target": "#horillaModalBox",
                 "onclick": "openhorillaModal();",
                 "attrs": {"id": "mail-template-create"},
@@ -108,9 +112,7 @@ class MailTemplateListView(LoginRequiredMixin, HorillaListView):
     search_url = reverse_lazy("mail:mail_template_list_view")
     main_url = reverse_lazy("mail:mail_template_view")
     bulk_update_two_column = True
-    table_width = False
     bulk_delete_enabled = False
-    table_height_as_class = "h-[calc(_100vh_-_260px_)]"
     bulk_select_option = False
     list_column_visibility = False
     filterset_class = HorillaMailTemplateFilter
@@ -119,20 +121,20 @@ class MailTemplateListView(LoginRequiredMixin, HorillaListView):
         """Get the add button configuration when there are no records."""
         if self.request.user.has_perm("mail.add_horillamailtemplate"):
             return {
-                "url": f"""{ reverse_lazy('mail:mail_template_create_view')}""",
+                "url": f"""{reverse_lazy("mail:mail_template_create_view")}""",
                 "target": "#horillaModalBox",
                 "onclick": "openhorillaModal();",
                 "attrs": {"id": "mail-template-create"},
             }
         return None
 
-    columns = ["title", (_("Related Model"), "get_related_model")]
+    columns = ["title", ("content_type", "get_related_model")]
     actions = [
         {
             "action": "Edit",
             "src": "assets/icons/edit.svg",
             "img_class": "w-4 h-4",
-            "permission": "mail.change_horillaemailconfiguration",
+            "permission": "mail.change_horillamailtemplate",
             "attrs": """
                         hx-get="{get_edit_url}"
                         hx-target="#horillaModalBox"
@@ -144,7 +146,7 @@ class MailTemplateListView(LoginRequiredMixin, HorillaListView):
             "action": "Delete",
             "src": "assets/icons/a4.svg",
             "img_class": "w-4 h-4",
-            "permission": "mail.delete_horillaemailconfiguration",
+            "permission": "mail.delete_horillamailtemplate",
             "attrs": """
                     hx-post="{get_delete_url}"
                     hx-target="#modalBox"
@@ -157,23 +159,32 @@ class MailTemplateListView(LoginRequiredMixin, HorillaListView):
     ]
 
     @cached_property
-    def raw_attrs(self):
-        """Get row attributes for HTMX detail view loading"""
+    def col_attrs(self):
+        """Get first-column attributes for HTMX detail view loading"""
         if self.request.user.has_perm("mail.view_horillamailtemplate"):
-            return {
-                "hx-get": "{get_detail_view_url}",
-                "hx-target": "#contentModalBox",
-                "hx-swap": "innerHTML",
-                "hx-on:click": "openContentModal();",
-                "style": "cursor:pointer",
-                "class": "hover:text-primary-600",
-            }
-        return ""
+            return [
+                {
+                    "title": {
+                        "hx-get": "{get_detail_view_url}",
+                        "hx-target": "#contentModalBox",
+                        "hx-swap": "innerHTML",
+                        "hx-on:click": "openContentModal();",
+                        "style": "cursor:pointer",
+                        "class": "hover:text-primary-600",
+                    }
+                }
+            ]
+        return []
 
 
 @method_decorator(htmx_required, name="dispatch")
 @method_decorator(
-    permission_required_or_denied(["mail.add_horillamailtemplate"]),
+    permission_required_or_denied(
+        [
+            "mail.add_horillamailtemplate",
+            "mail.change_horillamailtemplate",
+        ]
+    ),
     name="dispatch",
 )
 class MailTemplateCreateUpdateView(LoginRequiredMixin, FormView):
@@ -190,8 +201,16 @@ class MailTemplateCreateUpdateView(LoginRequiredMixin, FormView):
         self.object = None
 
     def dispatch(self, request, *args, **kwargs):
-        """Resolve template by pk from kwargs and delegate to parent dispatch."""
+        """Check add/change permission, resolve template by pk and delegate to parent."""
         self.template_id = kwargs.get("pk")
+        # Creating needs add; editing needs change (the decorator lets either in).
+        required_perm = (
+            "mail.change_horillamailtemplate"
+            if self.template_id
+            else "mail.add_horillamailtemplate"
+        )
+        if not request.user.has_perm(required_perm):
+            return render(request, "403.html", {"modal": True})
         if self.template_id:
             try:
                 self.object = get_object_or_404(
@@ -202,9 +221,7 @@ class MailTemplateCreateUpdateView(LoginRequiredMixin, FormView):
                     request,
                     e,
                 )
-                return HttpResponse(
-                    "<script>$('#reloadButton').click();closeModal();</script>"
-                )
+                return ScriptResponse(reload=True, close=True)
         else:
             self.object = None
         return super().dispatch(request, *args, **kwargs)
@@ -220,8 +237,8 @@ class MailTemplateCreateUpdateView(LoginRequiredMixin, FormView):
         """Add form title, submit text, and action URL for create/update template form."""
         context = super().get_context_data(**kwargs)
         if self.object:
-            context["form_title"] = _("Update Mail Template")
-            context["submit_text"] = _("Update Template")
+            context["form_title"] = _("Edit Mail Template")
+            context["submit_text"] = _("Edit Template")
 
         else:
             context["form_title"] = _("Create Mail Template")
@@ -242,11 +259,7 @@ class MailTemplateCreateUpdateView(LoginRequiredMixin, FormView):
         """Save mail template with company and user audit fields; return success script."""
         try:
             mail_template = form.save(commit=False)
-            mail_template.company = (
-                getattr(_thread_local, "request", None).active_company
-                if hasattr(_thread_local, "request")
-                else self.request.user.company
-            )
+            mail_template.company = get_active_company()
 
             # Set created_by and updated_by before saving
             # This is required by HorillaCoreModel validation
@@ -256,6 +269,7 @@ class MailTemplateCreateUpdateView(LoginRequiredMixin, FormView):
                 mail_template.updated_by = self.request.user
             else:
                 # Existing object - only update updated_by
+                mail_template.created_by = self.request.user
                 mail_template.updated_by = self.request.user
 
             mail_template.save()
@@ -275,12 +289,14 @@ class MailTemplateCreateUpdateView(LoginRequiredMixin, FormView):
                     ),
                 )
 
-            return HttpResponse(
-                "<script>$('#reloadButton').click();closehorillaModal();</script>"
-            )
+            return ScriptResponse(reload=True, extra="closehorillaModal();")
 
         except ValidationError as e:
-            messages.error(self.request, str(e))
+            if hasattr(e, "error_dict"):
+                for field, errors in e.error_dict.items():
+                    form.add_error(field if field in form.fields else None, errors)
+            else:
+                form.add_error(None, e)
             return self.form_invalid(form)
         except Exception as e:
             messages.error(self.request, f"An error occurred: {str(e)}")
@@ -289,7 +305,7 @@ class MailTemplateCreateUpdateView(LoginRequiredMixin, FormView):
 
 @method_decorator(htmx_required, name="dispatch")
 @method_decorator(
-    permission_required_or_denied(["mail.view_horillamailtemplate"]),
+    record_or_mail_permission_required(["mail.view_horillamailtemplate"]),
     name="dispatch",
 )
 class MailTemplatePreviewView(LoginRequiredMixin, TemplateView):
@@ -307,15 +323,19 @@ class MailTemplatePreviewView(LoginRequiredMixin, TemplateView):
     def post(self, request, *args, **kwargs):
         """Handle POST for large body content"""
         context = self.get_context_data(**kwargs)
+        from django.utils.safestring import mark_safe
+
         body_content = request.POST.get("body")
         subject = request.POST.get("subject")
-        context["body"] = body_content
+        context["body"] = (
+            mark_safe(sanitize_html(body_content)) if body_content else body_content
+        )
         context["subject"] = subject
         return self.render_to_response(context)
 
 
 @method_decorator(
-    permission_required_or_denied(["mail.view_horillamailtemplate"]),
+    record_or_mail_permission_required(["mail.view_horillamailtemplate"]),
     name="dispatch",
 )
 class TemplateContentView(LoginRequiredMixin, View):
@@ -351,7 +371,7 @@ class TemplateContentView(LoginRequiredMixin, View):
 
 @method_decorator(htmx_required, name="dispatch")
 @method_decorator(
-    permission_required_or_denied(["mail.view_horillamailtemplate"]),
+    record_or_mail_permission_required(["mail.view_horillamailtemplate"]),
     name="dispatch",
 )
 class MailTemplateSelectView(LoginRequiredMixin, View):
@@ -369,12 +389,13 @@ class MailTemplateSelectView(LoginRequiredMixin, View):
             {
                 "form": form,
                 "model_name": model_name,
+                "object_id": request.GET.get("object_id", ""),
             },
         )
 
 
 @method_decorator(
-    permission_required_or_denied(["mail.view_horillamailtemplate"]),
+    record_or_mail_permission_required(["mail.view_horillamailtemplate"]),
     name="dispatch",
 )
 class SaveAsMailTemplateView(LoginRequiredMixin, View):
@@ -405,6 +426,8 @@ class SaveAsMailTemplateView(LoginRequiredMixin, View):
             context = {
                 "form": form,
                 "model_name": model_name,
+                "object_id": request.GET.get("object_id", "")
+                or request.POST.get("object_id", ""),
                 "message_content": message_content,
                 "errors": form.errors,
                 "empty_body_error": empty_body_error,
@@ -435,11 +458,9 @@ class SaveAsMailTemplateView(LoginRequiredMixin, View):
                 instance.content_type = HorillaContentType.objects.get(
                     model=model_name.lower()
                 )
-                instance.company = (
-                    getattr(_thread_local, "request", None).active_company
-                    if hasattr(_thread_local, "request")
-                    else self.request.user.company
-                )
+                instance.company = get_active_company()
+                instance.created_by = request.user
+                instance.updated_by = request.user
                 instance.save()
                 messages.success(
                     self.request,
@@ -447,9 +468,7 @@ class SaveAsMailTemplateView(LoginRequiredMixin, View):
                         instance.title
                     ),
                 )
-                return HttpResponse(
-                    "<script>closeModal();$('#reloadMessagesButton').click();</script>"
-                )
+                return ScriptResponse(close=True, msgs=True)
 
             except IntegrityError:
                 form.add_error(
@@ -461,6 +480,7 @@ class SaveAsMailTemplateView(LoginRequiredMixin, View):
         context = {
             "form": form,
             "model_name": request.POST.get("model_name", ""),
+            "object_id": request.POST.get("object_id", ""),
             "message_content": message_content,
             "errors": form.errors,
             "empty_body_error": empty_body_error,
@@ -480,14 +500,14 @@ class MailTemplateDeleteView(LoginRequiredMixin, HorillaSingleDeleteView):
 
     def get_post_delete_response(self):
         """Return HTMX script to reload the list after successful delete."""
-        return HttpResponse("<script>$('#reloadButton').click();</script>")
+        return ScriptResponse(reload=True)
 
 
 @method_decorator(
     permission_required_or_denied(["mail.view_horillamailtemplate"]),
     name="dispatch",
 )
-class MailTemplateDetailView(LoginRequiredMixin, DetailView):
+class MailTemplateDetailView(DetailView):
     """ " View to display mail template details"""
 
     def __init__(self, *args, **kwargs):
@@ -497,16 +517,24 @@ class MailTemplateDetailView(LoginRequiredMixin, DetailView):
     def dispatch(self, request, *args, **kwargs):
         """Ensure user is authenticated and object exists; handle HTMX refresh on error."""
         if not request.user.is_authenticated:
-            return redirect_to_login(request.get_full_path())
+            return login_redirect(request)
         try:
             self.object = self.get_object()
         except Exception as e:
             if request.headers.get("HX-Request") == "true":
                 messages.error(self.request, e)
                 return RefreshResponse(request)
-            raise HttpNotFound(e)
+            raise HttpNotFound(e) from e
         return super().dispatch(request, *args, **kwargs)
 
     model = HorillaMailTemplate
     template_name = "mail_template/mail_template_detail.html"
     context_object_name = "mail_template"
+
+    def get_context_data(self, **kwargs):
+        """Add sanitized HTML body for safe template rendering in detail view."""
+        context = super().get_context_data(**kwargs)
+        from django.utils.safestring import mark_safe
+
+        context["safe_body"] = mark_safe(sanitize_html(self.object.body or ""))
+        return context

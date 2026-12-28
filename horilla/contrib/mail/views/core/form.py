@@ -5,22 +5,20 @@
 import logging
 
 from django.contrib import messages
-from django.contrib.auth.mixins import LoginRequiredMixin
-from django.views.generic import TemplateView
+
+from horilla.apps import apps
 
 # First party imports (Horilla)
-from horilla.apps import apps
+from horilla.auth.mixins import LoginRequiredMixin
 from horilla.contrib.core.models import HorillaContentType
-from horilla.contrib.utils.middlewares import _thread_local
+from horilla.contrib.generics.views.details import check_record_change_access
+from horilla.contrib.utils.middlewares import _thread_local, get_active_company
 from horilla.core.exceptions import ValidationError
-from horilla.http import HttpResponse, JsonResponse
 from horilla.shortcuts import render
-from horilla.utils.decorators import (
-    htmx_required,
-    method_decorator,
-    permission_required_or_denied,
-)
+from horilla.utils.decorators import htmx_required, method_decorator
 from horilla.utils.translation import gettext as _
+from horilla.views.generic import TemplateView
+from horilla.web import HttpResponse, HxTriggerResponse, JsonResponse, ScriptResponse
 
 # Local imports
 from ...models import HorillaMail, HorillaMailAttachment, HorillaMailConfiguration
@@ -31,15 +29,6 @@ logger = logging.getLogger(__name__)
 
 
 @method_decorator(htmx_required, name="dispatch")
-@method_decorator(
-    permission_required_or_denied(
-        [
-            "mail.view_horillamailconfiguration",
-            "mail.add_horillamailconfiguration",
-        ]
-    ),
-    name="dispatch",
-)
 class HorillaMailFormView(LoginRequiredMixin, TemplateView):
     """
     Send mail form view - automatically creates a draft mail
@@ -47,9 +36,46 @@ class HorillaMailFormView(LoginRequiredMixin, TemplateView):
 
     template_name = "mail_form.html"
 
+    def _has_mail_access(self, request):
+        """Return True if user can access the parent record."""
+        user = request.user
+        if user.is_superuser:
+            return True
+        # Try via model_name + object_id in GET params
+        model_name = request.GET.get("model_name")
+        object_id = request.GET.get("object_id")
+        if model_name and object_id:
+            try:
+                ct = HorillaContentType.objects.get(model=model_name.lower())
+                model_class = apps.get_model(ct.app_label, ct.model)
+                related_obj = model_class.objects.get(pk=object_id)
+                return check_record_change_access(user, related_obj)
+            except Exception:
+                pass
+        # Fallback: draft pk in URL kwargs — look up parent via draft's content_type
+        pk = self.kwargs.get("pk") or request.GET.get("pk")
+        if pk:
+            try:
+                draft = HorillaMail.objects.get(pk=pk)
+                if draft.content_type and draft.object_id:
+                    model_class = apps.get_model(
+                        draft.content_type.app_label, draft.content_type.model
+                    )
+                    related_obj = model_class.objects.get(pk=draft.object_id)
+                    return check_record_change_access(user, related_obj)
+            except Exception:
+                pass
+        return False
+
+    def dispatch(self, request, *args, **kwargs):
+        """Require access to the related record before opening the mail form."""
+        if not self._has_mail_access(request):
+            return render(request, "403.html", status=403)
+        return super().dispatch(request, *args, **kwargs)
+
     def get(self, request, *args, **kwargs):
         """Render mail form or config-required message; create draft when pk/cancel provided."""
-        company = request.active_company
+        company = get_active_company(request)
         outgoing_mail_exists = HorillaMailConfiguration.objects.filter(
             mail_channel="outgoing", company=company, is_active=True
         ).exists()
@@ -74,9 +100,7 @@ class HorillaMailFormView(LoginRequiredMixin, TemplateView):
                     draft_mail.save()
             except Exception as e:
                 messages.error(self.request, e)
-                return HttpResponse(
-                    "<script>$('reloadButton').click();closeModal();</script>"
-                )
+                return ScriptResponse(reload=True, close=True)
 
         return super().get(request, *args, **kwargs)
 
@@ -102,7 +126,7 @@ class HorillaMailFormView(LoginRequiredMixin, TemplateView):
             "model_name": model_name,
             "object_id": object_id,
             "pk": pk_value,
-            "company": getattr(request, "active_company", None),
+            "company": get_active_company(request),
         }
 
     def _validate_required_fields(self, form_data):
@@ -218,8 +242,8 @@ class HorillaMailFormView(LoginRequiredMixin, TemplateView):
             "user": request.user,
             "request": request,
         }
-        if hasattr(request, "active_company") and request.active_company:
-            template_context["active_company"] = (request.active_company,)
+        if get_active_company(request):
+            template_context["active_company"] = (get_active_company(request),)
         if content_type and object_id:
             try:
                 model_class = apps.get_model(
@@ -287,10 +311,7 @@ class HorillaMailFormView(LoginRequiredMixin, TemplateView):
                     )
                     if not content_type:
                         # Error already shown in _get_content_type, just return
-                        return HttpResponse(
-                            "<script>closehorillaModal();"
-                            "htmx.trigger('#reloadButton','click');</script>"
-                        )
+                        return HxTriggerResponse(extra="closehorillaModal();")
                 else:
                     if draft_mail and draft_mail.content_type:
                         content_type = draft_mail.content_type
@@ -305,10 +326,22 @@ class HorillaMailFormView(LoginRequiredMixin, TemplateView):
                                 "Both model_name and object_id are required to send mail related to an object."
                             ),
                         )
-                        return HttpResponse(
-                            "<script>closehorillaModal();"
-                            "htmx.trigger('#reloadButton','click');</script>"
-                        )
+                        return HxTriggerResponse(extra="closehorillaModal();")
+
+            if (
+                not request.user.is_superuser
+                and content_type
+                and form_data.get("object_id")
+            ):
+                try:
+                    model_class = apps.get_model(
+                        content_type.app_label, content_type.model
+                    )
+                    related_obj = model_class.objects.get(pk=form_data["object_id"])
+                    if not check_record_change_access(request.user, related_obj):
+                        return render(request, "403.html", status=403)
+                except Exception:
+                    return render(request, "403.html", status=403)
 
             # For sending mail, only use existing draft if pk exists, don't create new draft
             # Create a mail object for sending (will be saved only if successfully sent)
@@ -320,10 +353,7 @@ class HorillaMailFormView(LoginRequiredMixin, TemplateView):
                             "Cannot send mail: model information is missing. Please try again from the opportunity page."
                         ),
                     )
-                    return HttpResponse(
-                        "<script>closehorillaModal();"
-                        "htmx.trigger('#reloadButton','click');</script>"
-                    )
+                    return HxTriggerResponse(extra="closehorillaModal();")
                 # Create mail object for sending (not saved yet, will be saved only if sent successfully)
                 cleaned_message_content, inline_images = extract_inline_images_with_cid(
                     form_data["message_content"]
@@ -419,9 +449,7 @@ class HorillaMailFormView(LoginRequiredMixin, TemplateView):
             logger.error(traceback.format_exc())
 
             messages.error(request, _("Error sending mail: ") + str(e))
-            return HttpResponse(
-                "<script>closehorillaModal();htmx.trigger('#reloadButton','click');</script>"
-            )
+            return HxTriggerResponse(extra="closehorillaModal();")
 
     def get_context_data(self, **kwargs):
         """Build context with draft mail, mail configs, and model/object info for the mail form."""
@@ -464,7 +492,7 @@ class HorillaMailFormView(LoginRequiredMixin, TemplateView):
                         model=model_name.lower()
                     )
 
-                    company = getattr(self.request, "active_company", None)
+                    company = get_active_company(self.request)
 
                     try:
                         draft_mail = HorillaMail.objects.create(

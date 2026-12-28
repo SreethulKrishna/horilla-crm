@@ -4,30 +4,36 @@ Generic views for Horilla, including base view, tab view, history section, and d
 
 # Standard library imports
 import logging
+from functools import update_wrapper
 
 # Third-party imports (Django)
 from django import forms
 from django.contrib import messages
-from django.contrib.auth.mixins import LoginRequiredMixin
 from django.core.paginator import Paginator
-from django.template.loader import render_to_string
-from django.utils.html import escapejs
-from django.views.generic import DetailView, FormView, TemplateView
 
 from horilla.apps import apps
-from horilla.contrib.core.models import ActiveTab
-from horilla.contrib.core.utils import get_field_permissions_for_model
-from horilla.core.exceptions import ImproperlyConfigured
 
 # First party imports (Horilla)
+from horilla.auth.mixins import LoginRequiredMixin
+from horilla.contrib.core.models import ActiveTab
+from horilla.contrib.core.utils import get_field_permissions_for_model
+from horilla.contrib.utils.middlewares import get_active_company
+from horilla.core.exceptions import ImproperlyConfigured
 from horilla.db import models
-from horilla.http import HttpResponse, RefreshResponse
 from horilla.shortcuts import render
+from horilla.urls import reverse
+from horilla.utils import timezone
 from horilla.utils.decorators import htmx_required, method_decorator
+from horilla.utils.html import escapejs
+from horilla.utils.text import title_words
 from horilla.utils.translation import gettext_lazy as _
+from horilla.views.generic import DetailView, FormView, TemplateView
+from horilla.web import HttpResponse, RefreshResponse
 
 # Local imports
 from ..forms import HorillaHistoryForm, HorillaModelForm
+from ..forms.rich_text import HorillaSummernoteWidget
+from ..templatetags.horilla_tags.history_display import collapse_redundant_history
 
 logger = logging.getLogger(__name__)
 
@@ -46,6 +52,8 @@ class HorillaView(TemplateView):
     split_view_url: str = ""
     chart_url: str = ""
     nav_url: str = ""
+    view_id: str = ""
+    custom_layouts: dict = {}
 
     def _validate_required_urls(self):
         """Ensure nav_url and at least one view URL are configured in child class."""
@@ -64,11 +72,15 @@ class HorillaView(TemplateView):
             "split_view_url": getattr(self, "split_view_url", "") or "",
             "chart_url": getattr(self, "chart_url", "") or "",
         }
-        if not any(view_urls.values()):
+        custom_urls = {
+            name: (layout or {}).get("url", "")
+            for name, layout in (getattr(self, "custom_layouts", None) or {}).items()
+        }
+        if not any(view_urls.values()) and not any(custom_urls.values()):
             raise ImproperlyConfigured(
                 f"{self.__class__.__name__} must define at least one non-empty view URL: "
                 "list_url, kanban_url, group_by_url, card_url, timeline_url, "
-                "split_view_url, or chart_url."
+                "split_view_url, chart_url, or an entry in custom_layouts."
             )
 
     def dispatch(self, request, *args, **kwargs):
@@ -89,10 +101,21 @@ class HorillaView(TemplateView):
             "chart": self.chart_url,
             "list": self.list_url,
         }
+        for name, layout_config in (
+            getattr(self, "custom_layouts", None) or {}
+        ).items():
+            mapping[name] = (layout_config or {}).get("url", "")
 
         # If valid layout and URL exists
         if layout in mapping and mapping[layout]:
             return mapping[layout]
+
+        # No explicit layout requested: honor the view's configured default
+        # (kept in sync with HorillaNavView.default_layout so the toggle
+        # icon and the loaded content agree).
+        default_layout = getattr(self, "default_layout", None)
+        if default_layout in mapping and mapping[default_layout]:
+            return mapping[default_layout]
 
         # Fallback logic (same as your template)
         if not self.list_url and self.kanban_url:
@@ -114,14 +137,20 @@ class HorillaView(TemplateView):
         context["timeline_url"] = getattr(self, "timeline_url", "") or ""
         context["split_view_url"] = getattr(self, "split_view_url", "") or ""
         context["chart_url"] = getattr(self, "chart_url", "") or ""
+        context["custom_layouts"] = getattr(self, "custom_layouts", None) or {}
         context["layout_url"] = self.get_layout_url()
+        context["view_id"] = getattr(self, "view_id", "") or ""
         return context
 
 
 @method_decorator(htmx_required, name="dispatch")
 class HorillaTabView(TemplateView):
     """
-    Generic TabView
+    Generic TabView.
+
+    ``as_view`` resolves ``_inherit_tab`` extensions for the concrete subclass
+    on each request (same late-binding idea as list/detail composition).
+    Third-party apps should override ``get_tabs`` via ``TabExtension``.
     """
 
     view_id = ""
@@ -130,6 +159,63 @@ class HorillaTabView(TemplateView):
     background_class = ""
     background_color = ""
     tab_class = ""
+    is_detail_view = False
+
+    @classmethod
+    def as_view(cls, **initkwargs):
+        """Return a callable that resolves ``_inherit_tab`` extensions per request."""
+        if getattr(cls, "__horilla_tab_composed__", False):
+            return super().as_view(**initkwargs)
+
+        base_view = super().as_view(**initkwargs)
+
+        def view(request, *args, **kwargs):
+            from horilla.extension.tab.resolve import resolve_tab_view_class
+
+            resolved = resolve_tab_view_class(cls)
+            if resolved is not cls:
+                if (
+                    getattr(view, "_extended_handler", None) is None
+                    or getattr(view, "_extended_cls", None) is not resolved
+                ):
+                    view._extended_cls = resolved
+                    view._extended_handler = resolved.as_view(**initkwargs)
+                return view._extended_handler(request, *args, **kwargs)
+            return base_view(request, *args, **kwargs)
+
+        update_wrapper(view, base_view)
+        view.view_class = cls
+        view.view_initkwargs = initkwargs
+        return view
+
+    def get_tabs(self):
+        """
+        Return the tab list for this view.
+
+        Prefers instance-assigned ``tabs`` (e.g. from ``setup`` /
+        ``_prepare_detail_tabs``), then subclass ``tabs`` (list or
+        ``@cached_property`` / property). ``_inherit_tab`` extensions should
+        override this method.
+        """
+        if "tabs" in self.__dict__:
+            return self.__dict__["tabs"]
+
+        for cls in type(self).mro():
+            if cls is HorillaTabView:
+                break
+            raw = cls.__dict__.get("tabs", None)
+            if raw is None:
+                continue
+            if isinstance(raw, list):
+                return list(raw)
+            if hasattr(raw, "__get__"):
+                value = raw.__get__(self, type(self))
+                return list(value) if isinstance(value, list) else value
+
+        default = type(self).__dict__.get("tabs")
+        if isinstance(default, list):
+            return list(default)
+        return list(getattr(HorillaTabView, "tabs", []) or [])
 
     def get_context_data(self, **kwargs):
         """Add active_target, tabs, view_id, and tab styling to context."""
@@ -140,11 +226,12 @@ class HorillaTabView(TemplateView):
             ).first()
             if active_tab:
                 context["active_target"] = active_tab.tab_target
-        context["tabs"] = self.tabs
+        context["tabs"] = self.get_tabs()
         context["view_id"] = self.view_id
         context["background_class"] = self.background_class
         context["background_color"] = self.background_color
         context["tab_class"] = self.tab_class
+        context["is_detail_view"] = self.is_detail_view
         return context
 
 
@@ -164,7 +251,32 @@ class HorillaHistorySectionView(DetailView):
         except Exception as e:
             messages.error(self.request, e)
             return RefreshResponse(request)
+        # Like the record's other tabs: the history opens for whoever may view
+        # this record (global, own + owner, or a per-record grant), not merely
+        # for anyone holding a view permission on the model.
+        from .details import check_record_access
+
+        if request.user.is_authenticated and not check_record_access(
+            request.user, self.object
+        ):
+            return render(request, "403.html", status=403)
         return super().dispatch(request, *args, **kwargs)
+
+    def get_history_date(self, timestamp):
+        """
+        Return the day a history timestamp falls on in the timezone its time is
+        shown in (the user's, else the company's), not the stored UTC day, so an
+        entry is never grouped under the day before or after the one it shows.
+        """
+        # Lazy import: avoid cycles with extension bootstrap / generics imports.
+        from horilla.extension.formatting import get_datetime_formatter
+
+        user = self.request.user
+        company = get_active_company(self.request)
+        local_timestamp = get_datetime_formatter()._apply_timezone(
+            timestamp, user=user, company=company
+        )
+        return local_timestamp.date()
 
     def get_context_data(self, **kwargs):
         """Add paginated history by date, filter form, and filter_applied to context."""
@@ -175,7 +287,7 @@ class HorillaHistorySectionView(DetailView):
         history_by_date = []
         date_dict = {}
         for entry in histories:
-            date_key = entry.timestamp.date()
+            date_key = self.get_history_date(entry.timestamp)
             if date_key not in date_dict:
                 date_dict[date_key] = []
             date_dict[date_key].append(entry)
@@ -183,42 +295,41 @@ class HorillaHistorySectionView(DetailView):
         sorted_dates = sorted(date_dict.keys(), reverse=True)
         history_by_date = [(date, date_dict[date]) for date in sorted_dates]
         filter_form = self.filter_form_class(self.request.GET)
-        filter_applied = False
-        if self.request.GET:
-            filter_applied = any(
-                self.request.GET.get(field) not in [None, "", "all"]
-                for field in filter_form.fields
+        filter_applied = filter_form.is_filtering()
+        if filter_applied:
+            history_by_date = filter_form.apply_filter(
+                history_by_date, today=self.get_history_date(timezone.now())
             )
-
-            if filter_form.is_valid() and filter_applied:
-                history_by_date = filter_form.apply_filter(history_by_date)
 
         paginator = Paginator(history_by_date, self.paginate_by)
         page_number = self.request.GET.get("page", 1)
         page_obj = paginator.get_page(page_number)
+        # Collapse the shown days here rather than in the template, so a day
+        # left with nothing to show (e.g. only saves that changed no visible
+        # field) is dropped instead of rendering as an empty group.
+        shown_days = []
+        for date_key, entries in page_obj.object_list:
+            entries = collapse_redundant_history(entries)
+            if entries:
+                shown_days.append((date_key, entries))
+        page_obj.object_list = shown_days
 
         context["page_obj"] = page_obj
         context["actions"] = [str(entry).split()[0].lower() for entry in histories]
         context["filter_form"] = filter_form
         context["filter_applied"] = filter_applied
+        if filter_applied:
+            context["date_range"] = filter_form.cleaned_data["date_range"]
+            context["date_from"] = filter_form.cleaned_data.get("date_from")
+            context["date_to"] = filter_form.cleaned_data.get("date_to")
+        context["date_range_choices"] = filter_form.DATE_RANGE_CHOICES
 
         return context
 
     def get(self, request, *args, **kwargs):
-        """Render history tab or filter form partial when show_filter=true and HX-Request."""
+        """Render the history tab."""
         self.object = self.get_object()
         context = self.get_context_data(**kwargs)
-        if request.GET.get("show_filter") == "true" and request.headers.get(
-            "HX-Request"
-        ):
-            return HttpResponse(
-                render_to_string(
-                    "partials/history_filter_form.html",
-                    {"form": context["filter_form"], "request": request},
-                    request=request,
-                )
-            )
-
         return self.render_to_response(context)
 
 
@@ -232,14 +343,14 @@ class HorillaDynamicCreateView(LoginRequiredMixin, FormView):
     target_model = None
     field_names = None
 
-    def get_permission_from_mapping(self):
-        """Get custom permission from dynamic_create_field_mapping if provided"""
-        permission_param = self.request.GET.get("permission")
-
-        if permission_param:
-            return [p.strip() for p in permission_param.split(",") if p.strip()]
-
-        return None
+    # Never creatable through this endpoint, whatever the caller asks for.
+    SENSITIVE_FIELDS = (
+        "is_superuser",
+        "is_staff",
+        "password",
+        "groups",
+        "user_permissions",
+    )
 
     def get_model_and_fields(self):
         """
@@ -285,7 +396,7 @@ class HorillaDynamicCreateView(LoginRequiredMixin, FormView):
         self.target_model, self.field_names = self.get_model_and_fields()
 
         if not self.target_model:
-            messages.error(self.request, "Invalid model or fields")
+            messages.error(self.request, _("Invalid model or fields"))
             return self._modal_close_with_message_response()
 
         # Validate field names against the model
@@ -299,14 +410,16 @@ class HorillaDynamicCreateView(LoginRequiredMixin, FormView):
                 )
                 return self._modal_close_with_message_response()
 
-        custom_perms = self.get_permission_from_mapping()
+        if self.field_names:
+            blocked = [f for f in self.field_names if f in self.SENSITIVE_FIELDS]
+            if blocked:
+                return render(request, "403.html", {"modal": True})
 
-        if custom_perms:
-            permissions = custom_perms
-        else:
-            app_label = self.target_model._meta.app_label
-            model_name = self.target_model._meta.model_name
-            permissions = [f"{app_label}.add_{model_name}"]
+        # The required permission always comes from the target model, never
+        # from the request.
+        permissions = [
+            f"{self.target_model._meta.app_label}.add_{self.target_model._meta.model_name}"
+        ]
 
         if not any(request.user.has_perm(perm) for perm in permissions):
             return render(request, "403.html", {"modal": True})
@@ -317,11 +430,24 @@ class HorillaDynamicCreateView(LoginRequiredMixin, FormView):
         """Return a dynamic ModelForm class for target_model and optional field_names."""
         target_model, field_names = self.target_model, self.field_names
 
-        class DynamicCreateForm(HorillaModelForm):
+        rich_text_fields = self.get_rich_text_fields()
+        presets = getattr(target_model, "dynamic_create_rich_text_presets", {})
+
+        class DynamicForm(HorillaModelForm):
             """Dynamically generated form for creating related objects."""
 
+            def __init__(self, *args, **kwargs):
+                super().__init__(*args, **kwargs)
+                for name in rich_text_fields:
+                    field = self.fields.get(name)
+                    if field is not None:
+                        field.widget = HorillaSummernoteWidget(
+                            preset=presets.get(name, "full")
+                        )
+                        field.widget.is_required = field.required
+
             class Meta:
-                """Meta options for DynamicCreateForm."""
+                """Meta options for DynamicForm."""
 
                 model = target_model
                 fields = (
@@ -333,6 +459,7 @@ class HorillaDynamicCreateView(LoginRequiredMixin, FormView):
                     "created_by",
                     "updated_by",
                     "additional_info",
+                    *HorillaDynamicCreateView.SENSITIVE_FIELDS,
                 ]
                 widgets = {
                     field.name: forms.DateInput(attrs={"type": "date"})
@@ -340,7 +467,38 @@ class HorillaDynamicCreateView(LoginRequiredMixin, FormView):
                     if isinstance(field, models.DateField)
                 }
 
-        return DynamicCreateForm
+        return DynamicForm
+
+    def get_field_tools(self):
+        """
+        Normalize the target model's ``dynamic_create_field_tools`` into
+        ``{field: [params, ...]}`` for ``components/field_tools/toolbar.html``.
+
+        A tool is a name from ``components/field_tools/`` (e.g. ``"insert_field"``),
+        a template path (contains ``/``), or a dict with ``tool`` plus optional
+        ``url_name``, ``query``, ``include``, ``multipart`` and ``before_request``.
+        """
+        declared = getattr(self.target_model, "dynamic_create_field_tools", {})
+        field_tools = {}
+        for field_name, tools in declared.items():
+            items = []
+            for tool in tools:
+                spec = {"tool": tool} if isinstance(tool, str) else dict(tool)
+                name = spec.pop("tool")
+                spec["template"] = (
+                    name if "/" in name else f"components/field_tools/{name}.html"
+                )
+                url_name = spec.pop("url_name", None)
+                if url_name:
+                    spec["url"] = reverse(url_name)
+                items.append(spec)
+            field_tools[field_name] = items
+        return field_tools
+
+    def get_rich_text_fields(self):
+        """Get field names to render with the rich text (Summernote) editor."""
+        param = self.request.GET.get("rich_text_fields", "")
+        return [f.strip() for f in param.split("?")[0].split(",") if f.strip()]
 
     def get_full_width_fields(self):
         """Get full width fields from URL parameter."""
@@ -355,9 +513,9 @@ class HorillaDynamicCreateView(LoginRequiredMixin, FormView):
         """Add form_title, target_field, form_url, full_width_fields, and field_permissions to context."""
         context = super().get_context_data(**kwargs)
         if self.target_model:
-            context["form_title"] = (
-                f"Create {self.target_model._meta.verbose_name.title()}"
-            )
+            context["form_title"] = _("Create %(name)s") % {
+                "name": title_words(self.target_model._meta.verbose_name)
+            }
             context["target_field"] = self.request.GET.get("target_field")
             query_string = self.request.GET.urlencode()
             context["form_url"] = (
@@ -366,6 +524,7 @@ class HorillaDynamicCreateView(LoginRequiredMixin, FormView):
                 else self.request.path
             )
             context["full_width_fields"] = self.get_full_width_fields()
+            context["field_tools"] = self.get_field_tools()
 
             # Add field permissions to context
             field_permissions = get_field_permissions_for_model(
@@ -420,17 +579,12 @@ class HorillaDynamicCreateView(LoginRequiredMixin, FormView):
 
     def form_valid(self, form):
         """Save the new instance and return script to add option to target select and close modal."""
-        if not self.request.user.is_authenticated:
-            messages.error(
-                self.request, "You must be logged in to perform this action."
-            )
-            return self.form_invalid(form)
 
         instance = form.save(commit=False)
         instance.created_by = self.request.user
         instance.updated_by = self.request.user
         instance.company = form.cleaned_data.get("company") or (
-            getattr(self.request, "active_company", None) or self.request.user.company
+            get_active_company(self.request)
         )
         instance.save()
         form.save_m2m()
@@ -460,5 +614,5 @@ class HorillaDynamicCreateView(LoginRequiredMixin, FormView):
 
     def form_invalid(self, form):
         """Show error message and re-render form with validation errors."""
-        messages.error(self.request, "Please correct the errors below.")
+        messages.error(self.request, _("Please correct the errors below."))
         return super().form_invalid(form)

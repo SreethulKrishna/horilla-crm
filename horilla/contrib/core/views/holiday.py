@@ -5,29 +5,28 @@ A generic class-based view for rendering the home page.
 # Standard library imports
 import logging
 
-# Third-party imports (Django)
-from django.contrib.auth.mixins import LoginRequiredMixin
-from django.utils.functional import cached_property  # type: ignore
-from django.views.generic import TemplateView
-
+# First party imports (Horilla)
+from horilla.auth.mixins import LoginRequiredMixin
 from horilla.contrib.generics.views import (
     HorillaListView,
     HorillaModalDetailView,
+    HorillaNavView,
     HorillaSingleDeleteView,
     HorillaSingleFormView,
 )
-
-# First party imports (Horilla)
-from horilla.http import HttpResponse
 from horilla.urls import reverse_lazy
 from horilla.utils.decorators import (
     htmx_required,
     method_decorator,
     permission_required_or_denied,
 )
+from horilla.utils.functional import cached_property  # type: ignore
 from horilla.utils.translation import gettext_lazy as _
+from horilla.views.generic import TemplateView
+from horilla.web import HttpResponse, ScriptResponse
 
 # Local imports
+from ..filters import HolidayFilter
 from ..forms import HolidayForm
 from ..models import Holiday
 
@@ -46,6 +45,66 @@ class HolidayView(LoginRequiredMixin, TemplateView):
 
 @method_decorator(htmx_required, name="dispatch")
 @method_decorator(permission_required_or_denied("core.view_holiday"), name="dispatch")
+class HolidayNavbar(LoginRequiredMixin, HorillaNavView):
+    """
+    Navbar for the holidays tab, providing search for holidays.
+    """
+
+    nav_title = _("Holidays")
+    nav_description = _("Manage the holidays observed by your company.")
+    search_url = reverse_lazy("core:holiday_list_view")
+    main_url = reverse_lazy("core:holiday_view")
+    filterset_class = HolidayFilter
+    model_name = "Holiday"
+    model_app_label = "core"
+    nav_width = False
+    one_view_only = True
+    all_view_types = False
+    filter_option = False
+    reload_option = False
+    search_push_url = False
+    enable_actions = True
+
+    @cached_property
+    def actions(self):
+        """
+        The gear menu: import holidays from a file. It opens the same single import as the
+        other lists (Leads, Campaigns, ...), with Holiday already chosen. Only this action is
+        offered: the generic ones (columns, quick filters) do not apply to this list.
+        """
+        user = self.request.user
+        if not (
+            user.has_perm("core.add_holiday")
+            and user.has_perm("core.can_view_horilla_import")
+        ):
+            return []
+        return [
+            {
+                "action": _("Import"),
+                "attrs": f"""
+                    hx-get="{reverse_lazy("core:import_data")}?single_import=true&model_name=Holiday&app_label=core"
+                    onclick="openModal()"
+                    hx-target="#modalBox"
+                    hx-swap="innerHTML"
+                """,
+            }
+        ]
+
+    @cached_property
+    def new_button(self):
+        """
+        Get the configuration for the "Add Holidays" button.
+        """
+        if self.request.user.has_perm("core.add_holiday"):
+            return {
+                "url": reverse_lazy("core:holiday_create_form"),
+                "title": _("Add"),
+            }
+        return None
+
+
+@method_decorator(htmx_required, name="dispatch")
+@method_decorator(permission_required_or_denied("core.view_holiday"), name="dispatch")
 class HolidayListView(LoginRequiredMixin, HorillaListView):
     """
     List View for holiday list.
@@ -53,12 +112,28 @@ class HolidayListView(LoginRequiredMixin, HorillaListView):
 
     model = Holiday
     view_id = "holiday-list-view"
-    table_height_as_class = "h-[calc(_100vh_-_410px_)]"
-    table_width = False
+    filterset_class = HolidayFilter
+    filter_panel_option = False
     search_url = reverse_lazy("core:holiday_list_view")
+    main_url = reverse_lazy("core:holiday_view")
+    # A tab inside Company Information: the list's own URL is a partial and must never
+    # reach the address bar (the applied-filter tag would push it when closed)
+    filter_url_push = False
     store_ordered_ids = True
     list_column_visibility = False
     bulk_update_option = False
+
+    @cached_property
+    def no_record_add_button(self):
+        """
+        Get the configuration for the "Add" button when no record exist.
+        """
+        if self.request.user.has_perm("core.add_holiday"):
+            return {
+                "url": f"""{reverse_lazy("core:holiday_create_form")}?new=true""",
+                "attrs": 'id="holiday-create"',
+            }
+        return None
 
     columns = ["name", "start_date", "end_date", "is_recurring"]
 
@@ -151,10 +226,11 @@ class HolidayFormView(LoginRequiredMixin, HorillaSingleFormView):
     model = Holiday
     form_class = HolidayForm
     view_id = "holiday-form-view"
-    form_title = "Holiday Form"
-    full_width_fields = ["name"]
-    return_response = HttpResponse(
-        "<script>closeModal();$('#detailViewReloadButton').click();$('#tab-holidays-view').click();</script>"
+    full_width_fields = ["name", "weekly_days"]
+    return_response = ScriptResponse(
+        close=True,
+        reload=True,
+        extra="$('#detailViewReloadButton').click();$('#tab-holidays-view').click();",
     )
 
     @cached_property
@@ -201,13 +277,22 @@ class HolidayFormView(LoginRequiredMixin, HorillaSingleFormView):
             )
 
         else:
-            initial["all_users"] = False
+            initial["all_users"] = True
             initial["is_recurring"] = False
             initial["frequency"] = ""
             initial["monthly_repeat_type"] = ""
             initial["yearly_repeat_type"] = ""
 
-        initial.update(self.request.GET.dict())
+        protected = {
+            "all_users",
+            "is_recurring",
+            "frequency",
+            "monthly_repeat_type",
+            "yearly_repeat_type",
+        }
+        for key, value in self.request.GET.items():
+            if key not in protected:
+                initial[key] = value
 
         return initial
 
@@ -228,33 +313,20 @@ class HolidayDetailView(LoginRequiredMixin, HorillaModalDetailView):
     }
 
     body = [
-        (_("Holiday Start Date"), "start_date"),
-        (_("Holiday End Date"), "end_date"),
-        (_("Specific Users"), "specific_users_enable"),
-        (_("Recurring"), "is_recurring_holiday"),
+        "start_date",
+        "end_date",
+        ("specific_users", "specific_users_enable"),
+        ("is_recurring", "get_recurrence_description"),
     ]
 
     actions = [
-        {
-            "action": "Edit",
-            "src": "assets/icons/edit_white.svg",
-            "img_class": "w-3 h-3 flex gap-4 filter brightness-0 invert",
-            "permission": "core.change_holiday",
-            "attrs": """
-                class="w-24 justify-center px-4 py-2 bg-primary-600 text-white rounded-md text-xs flex items-center gap-2 hover:bg-primary-800 transition duration-300 disabled:cursor-not-allowed"
-                hx-get="{get_edit_url}"
-                hx-target="#modalBox"
-                hx-swap="innerHTML"
-                onclick="openModal();"
-            """,
-        },
         {
             "action": "Delete",
             "src": "assets/icons/a4.svg",
             "img_class": "svg-themed w-3 h-3",
             "permission": "core.delete_holiday",
             "attrs": """
-                    class="w-24 justify-center px-4 py-2 bg-[white] rounded-md text-xs flex items-center gap-2 border border-primary-500 hover:border-primary-600 transition duration-300 disabled:cursor-not-allowed text-primary-600"
+                    class="outline outline-1 outline-offset-[-1px] outline-primary-600 rounded-md hover:bg-primary-300 transition duration-300 text-primary-600 w-24 justify-center bg-[white] flex items-center gap-2 disabled:cursor-not-allowed cursor-pointer text-xs px-4 py-2"
                     hx-post="{get_delete_url}"
                     hx-target="#modalBox"
                     hx-swap="innerHTML"
@@ -262,5 +334,18 @@ class HolidayDetailView(LoginRequiredMixin, HorillaModalDetailView):
                     hx-vals='{{"check_dependencies": "false"}}'
                     onclick="openModal()"
                 """,
+        },
+        {
+            "action": "Edit",
+            "src": "assets/icons/edit_white.svg",
+            "img_class": "w-3 h-3 flex gap-4 filter brightness-0 invert",
+            "permission": "core.change_holiday",
+            "attrs": """
+                class="w-24 justify-center px-4 py-2 bg-primary-600 text-white rounded-md text-xs flex items-center gap-2 hover:bg-primary-800 transition duration-300 disabled:cursor-not-allowed cursor-pointer"
+                hx-get="{get_edit_url}"
+                hx-target="#modalBox"
+                hx-swap="innerHTML"
+                onclick="openModal();"
+            """,
         },
     ]

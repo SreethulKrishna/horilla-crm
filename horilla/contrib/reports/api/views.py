@@ -12,15 +12,11 @@ from drf_yasg.utils import swagger_auto_schema
 from rest_framework import permissions, viewsets
 from rest_framework.decorators import action
 
-from horilla.contrib.core.api.docs import (
-    BULK_DELETE_DOCS,
-    BULK_UPDATE_DOCS,
-    SEARCH_FILTER_DOCS,
-)
-from horilla.contrib.core.api.mixins import BulkOperationsMixin, SearchFilterMixin
+from horilla.api.docs import BULK_DELETE_DOCS, BULK_UPDATE_DOCS, SEARCH_FILTER_DOCS
+from horilla.api.mixins import BulkOperationsMixin, SearchFilterMixin
 
 # First party imports (Horilla)
-from horilla.contrib.core.api.permissions import IsCompanyMember
+from horilla.api.permissions import HorillaModelPermissions, IsCompanyMember
 
 # Local imports
 from ..models import Report, ReportFolder
@@ -72,7 +68,14 @@ class ReportFolderViewSet(
 
     queryset = ReportFolder.objects.all()
     serializer_class = ReportFolderSerializer
-    permission_classes = [permissions.IsAuthenticated, IsCompanyMember]
+    permission_classes = [
+        permissions.IsAuthenticated,
+        IsCompanyMember,
+        HorillaModelPermissions,
+    ]
+    # Supporting model with no permissions of its own: see horilla.api.permissions.
+    permission_model = Report
+    scope_list_to_view_permission = True
 
     def get_serializer_class(self):
         """Return the serializer class for the view"""
@@ -88,7 +91,6 @@ class ReportFolderViewSet(
 
     # Filtering on key fields and common core fields
     filterset_fields = [
-        "is_favourite",
         "report_folder_owner",
         "parent",
         "company",
@@ -135,7 +137,12 @@ class ReportViewSet(SearchFilterMixin, BulkOperationsMixin, viewsets.ModelViewSe
 
     queryset = Report.objects.all()
     serializer_class = ReportSerializer
-    permission_classes = [permissions.IsAuthenticated, IsCompanyMember]
+    permission_classes = [
+        permissions.IsAuthenticated,
+        IsCompanyMember,
+        HorillaModelPermissions,
+    ]
+    scope_list_to_view_permission = True
 
     def get_serializer_class(self):
         """Return the serializer class for the view"""
@@ -154,7 +161,6 @@ class ReportViewSet(SearchFilterMixin, BulkOperationsMixin, viewsets.ModelViewSe
     filterset_fields = [
         "report_owner",
         "folder",
-        "is_favourite",
         "company",
         "created_by",
         "module",

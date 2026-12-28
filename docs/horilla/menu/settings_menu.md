@@ -14,6 +14,8 @@ The `horilla.menu.settings_menu` module provides:
 
 It is the standard way for any Horilla app to add a collapsible group of links to the **Settings** sidebar without modifying core templates.
 
+**Where users open it (v1.20.0):** the Settings page (`core:settings_view`) is reached from the **Settings** item in the main sidebar, shown below the last section (My Jobs) to users with `core.can_view_horilla_settings`. It is no longer a header button or a floating button. While any page that renders `#settings-sidebar` is open, the sidebar item is highlighted by `SidebarManager.syncSettingsNavLink()` (see [main_section_menu.md](main_section_menu.md#settings-item-v1200)). Groups registered here fill that page's own `#settings-sidebar`.
+
 **Note:** Code examples below use **explicit arguments** (including optional ones) so the full call shape is visible at a glance.
 
 ---
@@ -133,7 +135,7 @@ Iterates `settings_registry` (pre-sorted by `order`), instantiates each class, a
 - Surviving items are **sorted by their own `order`** key.
 
 **Step 4 — Group permission check:**
-- `perm` values are collected from all surviving items.
+- `perm` values are collected from all surviving items. A `perm` that is a list or tuple (any-of) contributes each of its strings to the list.
 - The group is included only if `request.user.has_any_perms(perm_list)` is `True` — the user needs **at least one** permission, not all.
 - Unauthenticated users are always excluded.
 
@@ -159,7 +161,7 @@ Iterates `settings_registry` (pre-sorted by `order`), instantiates each class, a
 |-----|------|-------------|
 | `label` | `str` | Visible link text |
 | `url` | `str` | HTMX GET target URL |
-| `perm` | `str` | Django permission string — used for group-level `has_any_perms` check and template `has_perm` tag |
+| `perm` | `str` or `list`/`tuple` | Django permission string, or an any-of list (the item shows when the user holds one of them) — used for group-level `has_any_perms` check and template `has_perm` tag. Empty means no permission is required |
 | `order` | `int` | Controls order within the group |
 | `condition` | `bool` or `callable` | Item-level visibility (optional) |
 | *(any HTMX key)* | `str` | Rendered verbatim as HTML attributes on the `<a>` element |
@@ -175,7 +177,7 @@ groups = get_settings_menu(request=request)
 #       "title": "Automations",
 #       "icon": "/assets/icons/automation.svg",
 #       "items": [
-#           {"label": "Mail & Notifications", "url": "/automations/", "perm": "...", ...},
+#           {"label": "Message Automations", "url": "/automations/", "perm": "...", ...},
 #       ]
 #     },
 #     ...
@@ -205,6 +207,7 @@ def menu_context_processor(request):
         "settings_menu": get_settings_menu(request),   # ← injected here
         "floating_menu": get_floating_menu(request),
         "my_settings_menu": get_my_settings_menu(request),
+        "header_menu": get_header_menu(request),
         "current_section": section_param,
         "current_app_label": current_app_label,
     }
@@ -292,7 +295,7 @@ class AutomationSettings:
     order = 4
     items = [
         {
-            "label": _("Mail & Notifications"),
+            "label": _("Message Automations"),
             "url": reverse_lazy("horilla_automations:automation_view"),
             "hx-target": "#settings-content",
             "hx-push-url": "true",
@@ -357,7 +360,7 @@ This executes the `@settings_menu.register` decorator, appending `AutomationSett
 |-----|------|----------|-------------|
 | `label` | `str` or lazy string | ✅ | Visible link text in the sidebar |
 | `url` | `str` or `reverse_lazy(...)` | ✅ | HTMX GET endpoint |
-| `perm` | `str` | ✅ | Django permission string — used for both group inclusion and template `{% has_perm %}` |
+| `perm` | `str` or `list`/`tuple` | ✅ | Django permission string, or an any-of list (for example Roles and Permissions uses `auth.view_permission`, `auth.view_group`, `auth.change_permission`, `auth.change_group`) — used for both group inclusion and template `{% has_perm %}` (which returns true when any listed permission is held) |
 | `order` | `int` | ❌ | Controls order within the group |
 | `condition` | `bool` or `callable` | ❌ | Item-level visibility |
 | `hx-target` | `str` | ❌ | CSS selector for HTMX swap target |

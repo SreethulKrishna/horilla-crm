@@ -1,22 +1,22 @@
 """
-Timeline settings persisted per user (TimelineSpanBy), KanbanGroupBy-style FormView.
+Timeline settings persisted per user (TimelineSpanBy), KanbanPreference-style FormView.
 """
 
 # Standard library imports
 from urllib.parse import parse_qs, urlencode
 
-# Third-party imports (Django)
-from django.views.generic import FormView
-
 from horilla.contrib.core.models import TimelineSpanBy
-
-# First party imports (Horilla)
-from horilla.http import HttpResponse
 from horilla.utils.decorators import htmx_required, method_decorator
 from horilla.utils.translation import gettext_lazy as _
+from horilla.views.generic import FormView
+
+# First party imports (Horilla)
+from horilla.web import ScriptResponse
 
 # Local imports
 from ...forms.generics import TimelineSpanByForm
+
+# Third-party imports (Django)
 
 
 @method_decorator(htmx_required, name="dispatch")
@@ -27,6 +27,7 @@ class TimelineSettingsFormView(FormView):
     form_class = TimelineSpanByForm
 
     def get_form_kwargs(self):
+        """Build form kwargs with instance/initial from GET and saved TimelineSpanBy row."""
         kwargs = super().get_form_kwargs()
         model_name = self.request.GET.get("model") or self.request.POST.get(
             "model_name"
@@ -75,11 +76,13 @@ class TimelineSettingsFormView(FormView):
         return kwargs
 
     def get_context_data(self, **kwargs):
+        """Add settings title for the timeline span form modal."""
         context = super().get_context_data(**kwargs)
-        context["settings_title"] = _("Timeline settings")
+        context["settings_title"] = _("Timeline Settings")
         return context
 
     def form_valid(self, form):
+        """Save timeline span settings and reload the timeline via HTMX."""
         form.instance.user = self.request.user
         form.save()
         main_url = (
@@ -88,9 +91,7 @@ class TimelineSettingsFormView(FormView):
         preserve_qs = self.request.POST.get("preserve_qs") or ""
 
         if not main_url:
-            return HttpResponse(
-                "<script>closeModal();$('#reloadButton').click();</script>"
-            )
+            return ScriptResponse(close=True, reload=True)
 
         params = {}
         if preserve_qs:
@@ -108,14 +109,14 @@ class TimelineSettingsFormView(FormView):
         # url = f"{main_url}?{qs}" if qs else main_url
         # url_js = json.dumps(url)
 
-        return HttpResponse("<script>$('#reloadButton').click();closeModal();</script>")
+        return ScriptResponse(reload=True, close=True)
 
 
 def get_timeline_span_by_row(user, app_label, model_name):
     """
     Return the TimelineSpanBy row for this user/model, or None.
-    Matches model_name case-insensitively so navbar ?model=Opportunity finds row
-    stored as opportunity (or vice versa) and header caption uses saved fields.
+    Matches model_name case-insensitively so navbar ?model=User finds row
+    stored as user (or vice versa) and header caption uses saved fields.
     """
     if not user or not user.is_authenticated or not app_label or not model_name:
         return None

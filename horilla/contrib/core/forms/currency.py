@@ -8,7 +8,8 @@ import logging
 # Third-party imports (Django)
 from django import forms
 
-from horilla.contrib.utils.middlewares import _thread_local
+from horilla.contrib.generics.forms import HorillaSelect
+from horilla.contrib.utils.middlewares import _thread_local, get_active_company
 
 # First-party imports (Horilla)
 from horilla.utils.translation import gettext_lazy as _
@@ -24,15 +25,15 @@ class CurrencyForm(forms.Form):
 
     currency = forms.ModelChoiceField(
         queryset=MultipleCurrency.objects.none(),
-        empty_label="Select a currency",
-        label="New Currency",
+        label=_("New Currency"),
         required=True,
+        widget=HorillaSelect(attrs={"data-placeholder": _("Select a currency")}),
     )
 
     def __init__(self, *args, company=None, **kwargs):
         super().__init__(*args, **kwargs)
         request = getattr(_thread_local, "request", None)
-        company = getattr(request, "active_company", None)
+        company = get_active_company(request)
         if company:
             self.fields["currency"].queryset = MultipleCurrency.objects.filter(
                 company=company
@@ -44,15 +45,17 @@ class ConversionRateForm(forms.Form):
 
     new_default_currency = forms.ModelChoiceField(
         queryset=MultipleCurrency.objects.none(),
-        empty_label="Select a new default currency",
-        label="Change Default Currency",
+        label=_("Change Default Currency"),
         required=False,
+        widget=HorillaSelect(
+            attrs={"data-placeholder": _("Select a new default currency")}
+        ),
     )
 
     def __init__(self, *args, company=None, **kwargs):
         super().__init__(*args, **kwargs)
         request = getattr(_thread_local, "request", None)
-        company = getattr(request, "active_company", None) if request else company
+        company = get_active_company(request) if request else company
         if company:
             current_default = MultipleCurrency.objects.filter(
                 company=company, is_default=True

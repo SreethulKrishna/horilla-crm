@@ -1,22 +1,25 @@
 """Aggregate view modules for the `leads.views` package."""
 
+# Local imports
 from horilla_crm.leads.views.core import (
     LeadView,
     LeadNavbar,
     LeadListView,
     LeadCardView,
     LeadDetailView,
-    LeadsDetailTab,
-    LeadsDetailViewTabView,
-    LeadsActivityTabView,
-    LeadRelatedLists,
     LeadGroupByView,
     LeadChartView,
     LeadKanbanView,
     LeadSplitView,
-    LeadsHistoryTabView,
-    LeadsNotesAndAttachments,
     LeadTimelineView,
+)
+from horilla_crm.leads.views.close_stage import LeadCloseStageView
+from horilla_crm.leads.views.lost_reason import (
+    LostReasonView,
+    LostReasonNavbar,
+    LostReasonListView,
+    CreateLostReason,
+    LostReasonDeleteView,
 )
 from horilla_crm.leads.views.lead_stage import (
     LeadsStageView,
@@ -27,6 +30,8 @@ from horilla_crm.leads.views.lead_stage import (
     ToggleOrderFieldView,
     LeadStatusDeleteView,
     UpdateLeadStageOrderView,
+)
+from horilla_crm.leads.views.custom_stage import (
     LoadLeadStagesView,
     CustomStagesFormView,
     SaveCustomStagesView,
@@ -44,6 +49,7 @@ from horilla_crm.leads.views.mail_to_lead import (
 )
 from horilla_crm.leads.views.web_to_lead import (
     LeadFormBuilderView,
+    LeadFormBuilderNavbar,
     UpdateFormHeadingView,
     UpdateFormPreviewView,
     SaveLeadFormView,
@@ -57,8 +63,16 @@ from horilla_crm.leads.views.lead_actions import (
     LeadFormView,
     LeadsSingleFormView,
     LeadChangeOwnerForm,
+    LeadLostReasonFormView,
 )
 from horilla_crm.leads.views.lead_conversion import LeadConversionView
+from horilla_crm.leads.views.lead_link_records import LeadLinkRecordsView
+from horilla_crm.leads.views.lead_link_from_record import (
+    ContactLinkLeadsView,
+    ConvertedLeadSelect2View,
+    OpportunityLinkLeadsView,
+)
+from horilla_crm.leads.views.assignment_rule_form import LeadAssignmentOwnerView
 from horilla_crm.leads.views.assignment_rule import (
     LeadsAssignmentView,
     LeadAssignmentNavbar,
@@ -73,24 +87,27 @@ from horilla_crm.leads.views.assignment_rule import (
     ToggleAssignToFieldView,
     ToggleNotifyMethodFieldView,
 )
+from horilla_crm.leads.views.detail_tabs import (
+    LeadsDetailTab,
+    LeadsDetailViewTabView,
+    LeadsActivityTabView,
+    LeadRelatedLists,
+    LeadsHistoryTabView,
+    LeadsNotesAndAttachments,
+)
 
 __all__ = [
+    "LeadAssignmentOwnerView",
     # Core Views
     "LeadView",
     "LeadNavbar",
     "LeadListView",
     "LeadCardView",
     "LeadDetailView",
-    "LeadsDetailTab",
-    "LeadsDetailViewTabView",
-    "LeadsActivityTabView",
-    "LeadRelatedLists",
     "LeadGroupByView",
     "LeadChartView",
     "LeadKanbanView",
     "LeadSplitView",
-    "LeadsHistoryTabView",
-    "LeadsNotesAndAttachments",
     "LeadTimelineView",
     # Lead Stage Views
     "LeadsStageView",
@@ -116,6 +133,7 @@ __all__ = [
     "EmailToLeadConfigDeleteView",
     # Web to Lead Views
     "LeadFormBuilderView",
+    "LeadFormBuilderNavbar",
     "UpdateFormHeadingView",
     "UpdateFormPreviewView",
     "SaveLeadFormView",
@@ -128,8 +146,13 @@ __all__ = [
     "LeadFormView",
     "LeadsSingleFormView",
     "LeadChangeOwnerForm",
+    "LeadLostReasonFormView",
     # Lead Conversion Views
     "LeadConversionView",
+    "LeadLinkRecordsView",
+    "ContactLinkLeadsView",
+    "ConvertedLeadSelect2View",
+    "OpportunityLinkLeadsView",
     # Assignment Rule Views
     "LeadsAssignmentView",
     "LeadAssignmentNavbar",
@@ -143,4 +166,11 @@ __all__ = [
     "AssignmentConditionDeleteView",
     "ToggleAssignToFieldView",
     "ToggleNotifyMethodFieldView",
+    # Detail Tabs Views
+    "LeadsDetailTab",
+    "LeadsDetailViewTabView",
+    "LeadsActivityTabView",
+    "LeadRelatedLists",
+    "LeadsHistoryTabView",
+    "LeadsNotesAndAttachments",
 ]

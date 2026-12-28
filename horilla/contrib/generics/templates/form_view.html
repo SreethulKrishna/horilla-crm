@@ -1,5 +1,3 @@
-{% load static i18n horilla_tags %}
-
 <div id="{{ view_id|safe }}-multi-container" class="relative bg-white rounded-lg shadow-sm">
     <form
         method="post"
@@ -12,69 +10,50 @@
     >
         {% csrf_token %}
         <input type="hidden" name="step" value="{{ current_step }}">
-        <div class="flex justify-between items-center p-4">
-            <h2 class="text-lg font-semibold">{{ form_title }}</h2>
+        <div class="p-5">
+            {% modal_header form_title button_id="modalCloseButton" %}
+            {% if current_step == 1 and form_mode and form_mode|length > 1 %}
+                <div class="mb-2">
+                    <ul class="flex gap-2 text-sm font-normal text-gray-500">
+                        {% for mode in form_mode %}
+                            <li>
+                                <a
+                                    class="inline-flex items-center px-3 py-1 rounded-sm w-full text-xs cursor-pointer {% if mode.active %}text-white bg-primary-600{% else %}bg-primary-200 text-primary-600{% endif %}"
+                                    hx-get="{{ mode.hx_get }}"
+                                    hx-target="{{ mode.hx_target }}"
+                                    hx-swap="{{ mode.hx_swap }}"
+                                >
+                                    {{ mode.title }}
+                                </a>
+                            </li>
+                        {% endfor %}
+                    </ul>
+                </div>
+            {% endif %}
 
-            <a
-                id="modalCloseButton"
-                onclick="closeModal()"
-                class="text-gray-500 hover:text-red-500 text-xl cursor-pointer"
-            >
-                <img src="{% static 'assets/icons/close.svg' %}" alt="{% trans 'Close' %}">
-            </a>
-        </div>
-
-        {% if current_step == 1 and single_step_url %}
-            <div class="p-4 pt-0 mb-2">
-                <ul class="flex gap-2 text-sm font-normal text-gray-500">
-                    <li>
-                        <a
-                            class="inline-flex items-center px-3 py-1 rounded-sm w-full text-xs text-white bg-primary-600 cursor-pointer"
-                            hx-get="{{ form_url }}"
-                            hx-target="#modalBox"
-                            hx-swap="innerHTML"
-                        >
-                            {% trans "Multi-Step Form" %}
-                        </a>
-                    </li>
-                    <li>
-                        <a
-                            class="inline-flex items-center px-3 py-1 rounded-sm w-full text-xs bg-primary-200 text-primary-600 cursor-pointer"
-                            hx-get="{{ single_step_url }}?{{ request.GET.urlencode }}"
-                            hx-target="#modalBox"
-                            hx-swap="innerHTML"
-                        >
-                            {% trans "Single-Step Form" %}
-                        </a>
-                    </li>
+            <div class="mb-5">
+                <ul class="progress overflow-hidden overflow-x-auto">
+                    {% for i in total_steps|get_range %}
+                        <li class="{% if i <= current_step %}active{% endif %}">
+                            <div class="sec {% if i >= 2 and i != total_steps %} flex [flex-flow:column] items-center{% elif i == total_steps %}flex [flex-flow:column] items-end {% endif %}">
+                                <span
+                                    class="bg-primary-600 h-[30px] w-[30px] flex items-center justify-center rounded-[50px] text-white"
+                                >{{ i }}</span>
+                                <p class="text-[.8rem] mb-0">{{ step_titles|get_item:i }}</p>
+                            </div>
+                        </li>
+                    {% endfor %}
                 </ul>
             </div>
-        {% endif %}
-
-        <div class="p-5 py-0">
-            <ul class="progress overflow-hidden overflow-x-auto">
-                {% for i in total_steps|get_range %}
-                    <li class="{% if i <= current_step %}active{% endif %}">
-                        <div class="sec {% if i >= 2 and i != total_steps %} flex [flex-flow:column] items-center{% elif i == total_steps %}flex [flex-flow:column] items-end {% endif %}">
-                            <span
-                                class="bg-primary-600 h-[30px] w-[30px] flex items-center justify-center rounded-[50px] text-[white]"
-                            >{{ i }}</span>
-                            <p class="text-[.8rem] mb-0">{{ step_titles|get_item:i }}</p>
-                        </div>
-                    </li>
-                {% endfor %}
-            </ul>
-        </div>
-
-        <div class="p-5">
             <h2 class="text-lg font-semibold mb-3">{{ step_titles|get_steps:current_step }}</h2>
             {% if form.non_field_errors %}
-                <div class="bg-primary-100 text-primary-600 px-4 py-2 rounded mb-4">
+                <div class="bg-primary-100 text-primary-600 px-4 py-2 rounded mb-4" data-form-error>
                     {% for error in form.non_field_errors %}
                         <p class="text-sm">{{ error }}</p>
                     {% endfor %}
                 </div>
             {% endif %}
+            {% include "partials/form_error_summary.html" %}
             <!-- Render all hidden fields -->
             {% for field in form %}
                 {% if field.is_hidden %}
@@ -84,7 +63,7 @@
             <!-- Display errors for hidden fields -->
             {% for field in form %}
                 {% if field.is_hidden and field.errors %}
-                    <div class="flex gap-1bg-red-50 text-red-500 px-4 py-3 rounded-lg text-sm mb-4">
+                    <div class="bg-red-50 text-red-500 rounded px-4 py-3 text-sm mb-4 flex gap-1">
                         <strong>
                             {% if field.label %}
                                 {{ field.label }}
@@ -103,27 +82,75 @@
                     {% with field_perm=field_permissions|get_item:field.name|default:"readwrite" %}
                         {% comment %} Skip hidden fields, but show mandatory fields in create mode {% endcomment %}
                         {% if field_perm != "hidden" or not is_edit and field.field.required %}
-                            <div class="{% if field.field.widget.attrs.fullwidth %}col-span-2{% else %}{% if field.field.widget.input_type == 'checkbox' %}text-sm flex items-center gap-2 relative{% else %}flex flex-col{% endif %}{% endif %}">
+                            <div class="{% if field.errors %}[&_input]:!border-red-600 [&_select]:!border-red-600 [&_textarea]:!border-red-600 [&_.select2-selection]:!border-red-600 {% endif %}{% if field.field.widget.attrs.fullwidth %}col-span-2{% else %}{% if field.field.widget.input_type == 'checkbox' %}text-sm flex items-center gap-2 relative{% else %}flex flex-col{% endif %}{% endif %}">
                                 {% if field.field.widget.input_type == 'checkbox' %}
-                                    <label class="inline-flex items-center cursor-pointer mt-5">
-                                        <span class="me-3 text-xs text-color-600">
-                                            {{ field.label }}
-                                            {% if field.field.required %}<span class="text-red-500">*</span>{% endif %}
-                                            {% if field.field.widget.attrs.readonly or field.field.widget.attrs.data_readonly or field.field.widget.attrs.disabled or field.field.widget.attrs.data_disabled %}
-                                                <span class="ml-2 text-xs text-gray-500 italic">(Read Only)</span>
-                                            {% endif %}
-                                        </span>
-                                        {{ field }}
-                                        <div class="relative w-10 h-5 bg-gray-200 rounded-full peer peer-checked:bg-primary-600 after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:after:translate-x-5">
-                                        </div>
+                                    {% include "partials/boolean_segmented.html" with field=field %}
+                                {% elif field.field.widget.input_type == 'file' and field.field|is_image_field %}
+                                    <label class="text-xs font-semibold text-color-600 mb-1">
+                                        {{ field.label }}
+                                        {% if field.field.required %}<span class="text-red-500">*</span>{% endif %}
                                     </label>
+                                    <div class="flex items-center gap-3">
+                                        <div
+                                            id="{{ field.id_for_label }}-dropzone"
+                                            class="relative w-16 h-16 flex-shrink-0 cursor-pointer"
+                                            onclick="document.getElementById('{{ field.id_for_label }}').click()"
+                                        >
+                                            <div class="relative w-16 h-16 rounded-full overflow-hidden bg-gray-100 border border-dark-50 shadow-sm transition hover:shadow-md flex items-center justify-center">
+                                                <img
+                                                    id="{{ field.id_for_label }}-preview"
+                                                    src="{{ file_field_states|get_item:field.name|get_item_form:'url'|default:'' }}"
+                                                    alt=""
+                                                    class="absolute top-0 start-0 w-16 h-16 object-cover"
+                                                    style="{% if not file_field_states|get_item:field.name|get_item_form:'url' %}display:none;{% endif %}"
+                                                    onload="this.style.removeProperty('display'); this.nextElementSibling.style.display='none'"
+                                                    onerror="this.style.display='none'"
+                                                >
+                                                <div
+                                                    id="{{ field.id_for_label }}-placeholder"
+                                                    class="flex items-center justify-center pointer-events-none"
+                                                    style="{% if file_field_states|get_item:field.name|get_item_form:'url' %}display:none;{% endif %}"
+                                                >
+                                                    <i class="fa-solid fa-image text-lg text-gray-400"></i>
+                                                </div>
+                                            </div>
+                                            <span
+                                                class="absolute bottom-0 end-0 flex items-center justify-center w-5 h-5 rounded-full bg-primary-600 text-white border-2 border-white shadow-sm pointer-events-none"
+                                            >
+                                                <i class="fa-solid fa-camera text-[9px]"></i>
+                                            </span>
+                                        </div>
+                                        <div class="flex flex-col">
+                                            <p class="text-[11px] text-gray-500">{% trans "JPG or PNG" %}</p>
+                                            <button
+                                                type="button"
+                                                id="{{ field.id_for_label }}-clear"
+                                                class="text-xs text-primary-600 hover:text-primary-700 font-medium transition-colors text-start"
+                                                style="{% if file_field_states|get_item:field.name and file_field_states|get_item:field.name|get_item:'has_file' %}display: block;{% else %}display: none;{% endif %}"
+                                                data-file-clear="{{ field.id_for_label }}"
+                                                data-file-kind="image"
+                                            >
+                                                {% trans "Remove photo" %}
+                                            </button>
+                                        </div>
+                                    </div>
+                                    <div style="display: none">
+                                        {{ field }}
+                                        <input
+                                            type="hidden"
+                                            id="{{ field.id_for_label }}-cleared"
+                                            name="{{ field.name }}-clear"
+                                            value="{% if file_field_states|get_item:field.name and file_field_states|get_item:field.name|get_item:'is_cleared' %}true{% else %}false{% endif %}"
+                                        >
+                                    </div>
                                 {% elif field.field.widget.input_type == 'file' %}
                                     <label class="inline-flex items-center cursor-pointer">
-                                        <span class="me-3 text-xs text-color-600">
+                                        <span class="me-3 text-xs font-semibold text-color-600">
                                             {{ field.label }}
                                             {% if field.field.required %}<span class="text-red-500">*</span>{% endif %}
                                             {% if field.field.widget.attrs.readonly or field.field.widget.attrs.data_readonly or field.field.widget.attrs.disabled or field.field.widget.attrs.data_disabled %}
-                                                <span class="ml-2 text-xs text-gray-500 italic">(Read Only)</span>
+                                                <span class="ms-2 text-xs font-normal text-gray-500 italic"
+                                                >({% trans "Read Only" %})</span>
                                             {% endif %}
                                         </span>
                                     </label>
@@ -135,7 +162,7 @@
                                             <span
                                                 class="inline-flex items-center px-3 py-1 bg-primary-600 text-white text-xs font-medium rounded-md hover:bg-primary-700 transition"
                                             >
-                                                {% trans 'Choose File' %}
+                                                {% trans "Choose File" %}
                                             </span>
                                             <span
                                                 id="{{ field.id_for_label }}-name"
@@ -145,7 +172,7 @@
                                                 {% if file_field_states|get_item:field.name and file_field_states|get_item:field.name|get_item:'has_file' %}
                                                     {{ file_field_states|get_item:field.name|get_item:'filename' }}
                                                 {% else %}
-                                                    {% trans 'No file chosen' %}
+                                                    {% trans "No file chosen" %}
                                                 {% endif %}
                                             </span>
                                         </label>
@@ -155,9 +182,11 @@
                                                 id="{{ field.id_for_label }}-clear"
                                                 class="text-primary-600 hover:text-primary-700 text-xs mt-1"
                                                 style="{% if file_field_states|get_item:field.name and file_field_states|get_item:field.name|get_item:'has_file' %}display: inline-block;{% else %}display: none;{% endif %}"
-                                                onclick="clearFileInput{{ field.id_for_label|capfirst }}(event)"
+                                                data-file-clear="{{ field.id_for_label }}"
+                                                data-file-kind="file"
+                                                data-no-file-text="{% trans "No file chosen" %}"
                                             >
-                                                {% trans 'Clear' %}
+                                                {% trans "Clear" %}
                                             </button>
                                         </div>
                                         <div style="display: none">
@@ -170,67 +199,17 @@
                                             >
                                         </div>
                                     </div>
-
-                                    <script>
-                                        function clearFileInput{{ field.id_for_label|capfirst }}(event) {
-                                            event.preventDefault();
-                                            event.stopPropagation();
-                                            const input = document.getElementById('{{ field.id_for_label }}');
-                                            const fileName = document.getElementById('{{ field.id_for_label }}-name');
-                                            const clearBtn = document.getElementById('{{ field.id_for_label }}-clear');
-                                            const clearedFlag = document.getElementById('{{ field.id_for_label }}-cleared');
-
-                                            if (input) {
-                                                input.value = '';
-                                                fileName.textContent = '{% trans "No file chosen"%}';
-                                                fileName.setAttribute('data-has-file', 'false');
-                                                if (clearBtn) clearBtn.style.display = 'none';
-                                                if (clearedFlag) clearedFlag.value = 'true';
-                                            }
-                                        }
-
-                                        function initFileInput{{ field.id_for_label|capfirst }}() {
-                                            const input = document.getElementById('{{ field.id_for_label }}');
-                                            const fileName = document.getElementById('{{ field.id_for_label }}-name');
-                                            const clearBtn = document.getElementById('{{ field.id_for_label }}-clear');
-                                            const clearedFlag = document.getElementById('{{ field.id_for_label }}-cleared');
-
-                                            if (input && fileName) {
-                                                input.addEventListener('change', function() {
-                                                    if (this.files && this.files.length > 0) {
-                                                        fileName.textContent = this.files[0].name;
-                                                        fileName.setAttribute('data-has-file', 'true');
-                                                        if (clearBtn) clearBtn.style.display = 'inline-block';
-                                                        if (clearedFlag) clearedFlag.value = 'false';
-                                                    } else {
-                                                        fileName.textContent = '{% trans "No file chosen"%}';
-                                                        fileName.setAttribute('data-has-file', 'false');
-                                                        if (clearBtn) clearBtn.style.display = 'none';
-                                                    }
-                                                });
-
-                                                // Show clear button based on session state
-                                                const hasFile = fileName.getAttribute('data-has-file') === 'true';
-                                                if (hasFile && clearBtn) {
-                                                    clearBtn.style.display = 'inline-block';
-                                                }
-                                            }
-                                        }
-
-                                        if (document.readyState === 'loading') {
-                                            document.addEventListener('DOMContentLoaded', initFileInput{{ field.id_for_label|capfirst }});
-                                        } else {
-                                            initFileInput{{ field.id_for_label|capfirst }}();
-                                        }
-                                    </script>
                                 {% else %}
                                     <div class="flex justify-between items-center {% if 'select' in field.field.widget.attrs.class|lower or field.field.widget.input_type == 'select' %}mb-2{% else %}mb-1{% endif %}">
-                                        <label for="{{ field.id_for_label }}" class="text-xs text-color-600 flex-1 min-w-0">
+                                        <label
+                                            for="{{ field.id_for_label }}"
+                                            class="text-xs font-semibold text-color-600 flex-1 min-w-0"
+                                        >
                                             {{ field.label }}
-                                            {% if field.field.required %}<span class="text-red-500"
-                                                >*</span>{% endif %}
+                                            {% if field.field.required %}<span class="text-red-500">*</span>{% endif %}
                                             {% if field.field.widget.attrs.readonly or field.field.widget.attrs.data_readonly or field.field.widget.attrs.disabled or field.field.widget.attrs.data_disabled %}
-                                                <span class="ml-2 text-xs text-gray-500 italic">(Read Only)</span>
+                                                <span class="ms-2 text-xs font-normal text-gray-500 italic"
+                                                >({% trans "Read Only" %})</span>
                                             {% endif %}
                                         </label>
                                         {% if field.name in dynamic_create_fields and field.name in related_models_info %}
@@ -250,26 +229,37 @@
                                         {% endif %}
                                         {% if field.field.widget.attrs.multiple and field.name in m2m_picker_info %}
                                             {% with info=m2m_picker_info|get_item_form:field.name %}
-                                            <button
-                                                type="button"
-                                                class="user-picker-btn whitespace-nowrap flex items-center gap-1 text-xs text-primary-600 hover:text-primary-800 border border-primary-200 bg-primary-300 px-2 py-1 rounded transition-colors"
-                                                data-field-id="id_{{ field.name }}"
-                                                hx-get="{% url 'generics:user_picker_modal' info.app_label info.model_name %}?field_id=id_{{ field.name }}&field_label={{ field.label|urlencode }}&form_class={{ info.form_class|urlencode }}&field_name={{ field.name|urlencode }}"
-                                                hx-target="#horillaModalBox"
-                                                hx-swap="innerHTML"
-                                                hx-on:click="openhorillaModal()"
-                                                hx-push-url="false"
-                                            >
-                                                <svg width="11" height="11" viewBox="0 0 20 20" fill="none" xmlns="http://www.w3.org/2000/svg">
-                                                    <path d="M3 5h14M6 10h8M9 15h2" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
-                                                </svg>
-                                                {% trans "Filter" %}
-                                            </button>
+                                                <button
+                                                    type="button"
+                                                    class="user-picker-btn whitespace-nowrap flex items-center gap-1 text-xs text-primary-600 hover:text-primary-800 border border-primary-200 bg-primary-300 px-2 py-1 rounded transition-colors"
+                                                    data-field-id="id_{{ field.name }}"
+                                                    hx-get="{% url 'generics:user_picker_modal' info.app_label info.model_name %}?field_id=id_{{ field.name }}&field_label={{ field.label|urlencode }}&form_class={{ info.form_class|urlencode }}&field_name={{ field.name|urlencode }}{% if info.object_id %}&object_id={{ info.object_id }}{% endif %}"
+                                                    hx-target="#horillaModalBox"
+                                                    hx-swap="innerHTML"
+                                                    hx-on:click="openhorillaModal()"
+                                                    hx-push-url="false"
+                                                >
+                                                    <svg
+                                                        width="11"
+                                                        height="11"
+                                                        viewBox="0 0 20 20"
+                                                        fill="none"
+                                                        xmlns="http://www.w3.org/2000/svg"
+                                                    >
+                                                        <path
+                                                            d="M3 5h14M6 10h8M9 15h2"
+                                                            stroke="currentColor"
+                                                            stroke-width="2"
+                                                            stroke-linecap="round"
+                                                        />
+                                                    </svg>
+                                                    {% trans "Filter" %}
+                                                </button>
                                             {% endwith %}
                                         {% endif %}
                                         {% if field.help_text %}
                                             <span
-                                                class="ml-1 inline-flex cursor-pointer text-[#a19e9e] flex-shrink-0"
+                                                class="ms-1 inline-flex cursor-pointer text-[#a19e9e] flex-shrink-0"
                                                 title="{{ field.help_text|striptags }}"
                                                 aria-label="{{ field.help_text|striptags }}"
                                             >
@@ -290,7 +280,7 @@
                                     <div class="relative">
                                         {{ field }}
                                         {% if field.field.widget.attrs.readonly or field.field.widget.attrs.data_readonly or field.field.widget.attrs.disabled or field.field.widget.attrs.data_disabled %}
-                                            <div class="absolute right-3 pb-3 transform -translate-y-1/2 pointer-events-none">
+                                            <div class="form-readonly-lock">
                                                 <svg
                                                     class="w-4 h-4 text-gray-400"
                                                     fill="none"
@@ -310,7 +300,7 @@
                                     </div>
                                 {% endif %}
                                 {% if field.errors %}
-                                    <div class="text-red-500 text-xs mt-1">
+                                    <div class="text-red-500 text-xs mt-1" data-field-error>
                                         {% for error in field.errors %}
                                             {{ error }}<br>
                                         {% endfor %}
@@ -325,56 +315,18 @@
 
         <div class="flex justify-end p-5 pt-0 gap-2">
             {% if current_step > 1 %}
-                <button
-                    type="button"
-                    name="previous"
-                    value="previous"
-                    hx-post="{{ form_url }}"
-                    hx-target="#modalBox"
-                    hx-swap="innerHTML"
-                    class="text-sm border-[1px] border-[solid] hover:bg-primary-600 rounded-[5px] px-4 py-2 text-primary-600 flex gap-3 btn-with-icon border-primary-600 transition-[.3s] hover:text-[white]"
-                >
-                    {% trans "Previous" %}
-                </button>
+                {% btn _("Previous") variant="outline" extra_class="flex gap-3 btn-with-icon" type="button" name="previous" value="previous" hx_post=form_url hx_target="#modalBox" hx_swap="innerHTML" %}
             {% endif %}
             {% if current_step < total_steps %}
-                <button
-                    type="submit"
-                    class="text-sm px-4 py-2 bg-primary-600 rounded-md hover:bg-primary-800 transition duration-300 text-[white]"
-                >
-                    {% trans "Next" %}
-                </button>
+                {% btn _("Next") type="submit" %}
             {% else %}
                 {% if not is_edit and save_and_new %}
-                    <button
-                        type="submit"
-                        name="save_and_new"
-                        value="save_and_new"
-                        class="text-sm px-4 py-2 bg-primary-500 rounded-md hover:bg-primary-600 hover:text-[white] transition duration-300 text-primary-600 border border-primary-600"
-                    >
-                        {% trans "Save & New" %}
-                    </button>
+                    {% btn _("Save & New") variant="outline" extra_class="bg-primary-500" type="submit" name="save_and_new" value="save_and_new" %}
                 {% endif %}
-                <button
-                    type="submit"
-                    class="text-sm px-4 py-2 bg-primary-600 rounded-md hover:bg-primary-800 transition duration-300 text-[white]"
-                >
-                    {% trans "Save" %}
-                </button>
+                {% btn type="submit" %}
             {% endif %}
         </div>
     </form>
 </div>
 
-<script>
-    $(document).ready(function () {
-        $("select").on("select2:select", function (e) {
-            $(this).closest("select")[0].dispatchEvent(new Event("change"));
-        });
-    });
-
-    document.addEventListener('htmx:afterSettle', function(event) {
-        initializeSelect2Pagination();
-    });
-    initializeSelect2Pagination();
-</script>
+<script src="{% static 'generics/js/file_fields.js' %}"></script>

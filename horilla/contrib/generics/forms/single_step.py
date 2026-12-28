@@ -13,6 +13,12 @@ from django import forms
 from django.templatetags.static import static
 
 from horilla.auth.models import User
+from horilla.contrib.generics.forms.widgets import (
+    SELECT2_CLASS,
+    HorillaSelect,
+    PasswordInputWithEye,
+)
+from horilla.contrib.utils.middlewares import get_active_company
 
 # First party imports (Horilla)
 from horilla.db import models
@@ -59,10 +65,52 @@ class HorillaModelForm(HorillaFormMixin, forms.ModelForm):
                 exclude = ("internal_notes",)  # hides internal_notes + core fields
     """
 
+    fieldsets = ()
+
+    def get_fieldsets(self):
+        """
+        Return fieldsets as dicts with bound fields for template rendering.
+
+        Only fields present on the form instance are included, so extension
+        apps can inject fields via ``fieldsets_insert`` without editing HTML.
+        When ``fieldsets`` is empty, all visible form fields are returned in
+        a single untitled group.
+        """
+        fieldsets = getattr(self, "fieldsets", None) or ()
+        if not fieldsets:
+            bound_fields = [
+                self[name]
+                for name, field in self.fields.items()
+                if not isinstance(field.widget, forms.HiddenInput)
+            ]
+            return (
+                [{"name": "", "fields": bound_fields, "description": None}]
+                if bound_fields
+                else []
+            )
+
+        result = []
+        for name, options in fieldsets:
+            bound_fields = [
+                self[field_name]
+                for field_name in options.get("fields", ())
+                if field_name in self.fields
+            ]
+            if bound_fields:
+                result.append(
+                    {
+                        "name": name,
+                        "fields": bound_fields,
+                        "description": options.get("description"),
+                    }
+                )
+        return result
+
     def __init__(self, *args, **kwargs):
         self._pop_form_options(kwargs)
         super().__init__(*args, **kwargs)
         self._setup_file_and_initial()
+        self._apply_default_time_zone()
         if self.condition_fields:
             if self.condition_model:
                 condition_fields_module.add_condition_fields(self)
@@ -76,9 +124,17 @@ class HorillaModelForm(HorillaFormMixin, forms.ModelForm):
                 condition_fields_module.add_condition_fields(self)
 
         condition_fields_module.add_generic_htmx_to_field(self)
+        self._apply_phone_fields()
+        self._mark_saved_secret_fields()
 
         for field_name, field in self.fields.items():
             if getattr(field, "is_custom_field", False):
+                continue
+            # Condition fields are already fully built by add_condition_fields
+            # (including any company/permission-scoped choices); skip the
+            # generic widget rebuild below so it doesn't overwrite them with
+            # an unfiltered queryset.
+            if self.condition_fields and field_name in self.condition_fields:
                 continue
             if field_name in self.hidden_fields or isinstance(
                 field.widget, forms.HiddenInput
@@ -259,7 +315,19 @@ class HorillaModelForm(HorillaFormMixin, forms.ModelForm):
                                 base_queryset = getattr(field, "queryset", None)
                                 if base_queryset is None:
                                     base_queryset = related_model.objects.all()
-                                queryset = base_queryset[:100]
+                                    base_queryset = self._scope_fk_queryset_to_company(
+                                        base_queryset, related_model
+                                    )
+                                excluded_hook = getattr(
+                                    self.instance, "get_select2_excluded_pks", None
+                                )
+                                if excluded_hook and self.instance.pk:
+                                    base_queryset = base_queryset.exclude(
+                                        pk__in=excluded_hook(field_name)
+                                    )
+                                queryset = self._scope_fk_queryset_to_viewable(
+                                    base_queryset, related_model, field_name
+                                )[:100]
                                 initial_choices = [
                                     (obj.pk, str(obj)) for obj in queryset
                                 ]
@@ -274,6 +342,11 @@ class HorillaModelForm(HorillaFormMixin, forms.ModelForm):
                                         for obj in queryset
                                         if obj.pk not in all_values
                                     ]
+                            except (ValueError, TypeError, OverflowError):
+                                # A non-numeric or out of range submitted id is bad
+                                # input, not a server error: the field's own
+                                # validation reports it to the user.
+                                initial_choices = []
                             except Exception as e:
                                 logger.error(
                                     "Error fetching choices for %s: %s",
@@ -298,15 +371,13 @@ class HorillaModelForm(HorillaFormMixin, forms.ModelForm):
                             ):
                                 self._apply_readonly_to_select_attrs(widget_attrs)
                                 field.disabled = True
-                            field.widget = forms.Select(
+                            field.widget = HorillaSelect(
                                 choices=[("", "---------")] + initial_choices,
                                 attrs=widget_attrs,
                             )
 
                     elif isinstance(field.widget, forms.Select):
-                        field.widget.attrs.update(
-                            {"class": "js-example-basic-single headselect"}
-                        )
+                        field.widget.attrs.update({"class": SELECT2_CLASS})
                         if model_field and self._should_disable_select_for_permission(
                             field_name, model_field
                         ):
@@ -327,6 +398,8 @@ class HorillaModelForm(HorillaFormMixin, forms.ModelForm):
                     }
                 )
 
+        self._apply_boolean_labels()
+
         skip_for_permission = tuple(
             set((self.condition_fields or []) + (self.hidden_fields or []))
         )
@@ -340,6 +413,9 @@ class HorillaModelForm(HorillaFormMixin, forms.ModelForm):
         self.full_width_fields = kwargs.pop("full_width_fields", [])
         self.dynamic_create_fields = kwargs.pop("dynamic_create_fields", [])
         self.hidden_fields = kwargs.pop("hidden_fields", [])
+        # Fields a view deliberately leaves unscoped by the related model's
+        # view permission (see HorillaSingleFormView.unrestricted_fields).
+        self._unrestricted_fields = set(kwargs.pop("unrestricted_fields", None) or ())
         self.condition_fields = kwargs.pop("condition_fields", [])
         self.condition_model = kwargs.pop("condition_model", None)
         self.condition_related_name = kwargs.pop("condition_related_name", None)
@@ -451,6 +527,47 @@ class HorillaModelForm(HorillaFormMixin, forms.ModelForm):
             )
             field.widget = forms.TimeInput(attrs=attrs)
 
+    def _saved_secret_fields(self):
+        """Names of password-widget model fields that already hold a stored value.
+
+        Stored secrets are never rendered back, so on edit these inputs are
+        empty; a blank submit means "keep the current value".
+        """
+        if not (self.instance and self.instance.pk):
+            return []
+        names = []
+        for name, field in self.fields.items():
+            if not isinstance(field.widget, PasswordInputWithEye):
+                continue
+            if name not in {f.name for f in self.instance._meta.concrete_fields}:
+                continue
+            if getattr(self.instance, name, None):
+                names.append(name)
+        return names
+
+    def _mark_saved_secret_fields(self):
+        """Tell the password widget to show the "saved" hint on edit."""
+        for name in self._saved_secret_fields():
+            field = self.fields[name]
+            field.widget.keep_existing = True
+            if not field.help_text:
+                field.help_text = _(
+                    "A value is already saved and hidden for security. "
+                    "Leave blank to keep it, or enter a new one to replace it."
+                )
+
+    def full_clean(self):
+        """Fill blank saved-secret inputs with the stored value before validating."""
+        if self.is_bound:
+            names = self._saved_secret_fields()
+            if names:
+                self.data = self.data.copy()
+                for name in names:
+                    key = self.add_prefix(name)
+                    if not self.data.get(key):
+                        self.data[key] = getattr(self.instance, name)
+        super().full_clean()
+
     def clean(self):
         """Validate and normalize condition fields; strip condition data when no condition_model."""
         cleaned_data = super().clean()
@@ -500,7 +617,7 @@ class HorillaModelForm(HorillaFormMixin, forms.ModelForm):
                         field_name, model_field.related_model
                     )
                     if fresh_queryset is not None:
-                        submitted_pks = set([obj.pk for obj in value])
+                        submitted_pks = {obj.pk for obj in value}
                         valid_pks = set(fresh_queryset.values_list("pk", flat=True))
                         if not submitted_pks.issubset(valid_pks):
                             self.add_error(
@@ -509,7 +626,7 @@ class HorillaModelForm(HorillaFormMixin, forms.ModelForm):
                             )
 
                 elif isinstance(field, forms.ChoiceField) and not isinstance(
-                    field, forms.ModelChoiceField
+                    field, (forms.ModelChoiceField, forms.MultipleChoiceField)
                 ):
                     if hasattr(field, "choices") and field.choices:
                         valid_choices = [choice[0] for choice in field.choices]
@@ -530,27 +647,57 @@ class HorillaModelForm(HorillaFormMixin, forms.ModelForm):
         """
         Get a FRESH filtered queryset by re-applying owner filtration logic.
         """
+        if field_name in getattr(self, "_unrestricted_fields", set()):
+            return related_model.objects.all()
+
         if not self.request or not self.request.user:
             return None
 
         try:
-
             user = self.request.user
 
             queryset = related_model.objects.all()
 
             if related_model is User:
-                allowed_user_ids = self._get_allowed_user_ids(user)
-                queryset = queryset.filter(id__in=allowed_user_ids)
-            elif hasattr(related_model, "OWNER_FIELDS") and related_model.OWNER_FIELDS:
-                allowed_user_ids = self._get_allowed_user_ids(user)
-                if allowed_user_ids:
-                    query = Q()
-                    for owner_field in related_model.OWNER_FIELDS:
-                        query |= Q(**{f"{owner_field}__id__in": allowed_user_ids})
-                    queryset = queryset.filter(query)
+                form_model = self._meta.model
+                app_label = form_model._meta.app_label
+                model_name = form_model._meta.model_name
+
+                instance = getattr(self, "instance", None)
+                is_edit = instance and hasattr(instance, "pk") and instance.pk
+                if is_edit:
+                    action_perm = f"{app_label}.change_{model_name}"
+                    action_own_perm = f"{app_label}.change_own_{model_name}"
                 else:
-                    queryset = queryset.none()
+                    action_perm = f"{app_label}.add_{model_name}"
+                    action_own_perm = f"{app_label}.add_own_{model_name}"
+
+                if user.is_superuser or user.has_perm(action_perm):
+                    pass  # full permission on the parent model — any user is a valid owner
+                elif user.has_perm(action_own_perm):
+                    allowed_user_ids = self._get_allowed_user_ids(user)
+                    queryset = queryset.filter(id__in=allowed_user_ids)
+                else:
+                    queryset = queryset.filter(id=user.id)
+            elif hasattr(related_model, "OWNER_FIELDS") and related_model.OWNER_FIELDS:
+                app_label = related_model._meta.app_label
+                model_name = related_model._meta.model_name
+                # If user has the global view permission, they can select any record
+                if user.is_superuser or user.has_perm(f"{app_label}.view_{model_name}"):
+                    pass  # return unfiltered queryset
+                elif user.has_perm(f"{app_label}.view_own_{model_name}"):
+                    allowed_user_ids = self._get_allowed_user_ids(user)
+                    if allowed_user_ids:
+                        query = Q()
+                        for owner_field in related_model.OWNER_FIELDS:
+                            query |= Q(**{f"{owner_field}__id__in": allowed_user_ids})
+                        queryset = queryset.filter(query)
+                    else:
+                        queryset = queryset.none()
+                else:
+                    # User has no view permission for this related model at all —
+                    # skip ownership validation and let FK field required check handle it
+                    return None
 
             return queryset
 
@@ -560,6 +707,7 @@ class HorillaModelForm(HorillaFormMixin, forms.ModelForm):
 
     def _get_allowed_user_ids(self, user):
         """Get list of allowed user IDs (self + subordinates)"""
+        from horilla.contrib.core.utils import get_allowed_user_ids
 
         if not user or not user.is_authenticated:
             return []
@@ -567,22 +715,61 @@ class HorillaModelForm(HorillaFormMixin, forms.ModelForm):
         if user.is_superuser:
             return list(User.objects.values_list("id", flat=True))
 
-        user_role = getattr(user, "role", None)
-        if not user_role:
-            return [user.id]
+        return list(get_allowed_user_ids(user))
 
-        def get_subordinate_roles(role):
-            sub_roles = role.subroles.all()
-            all_sub_roles = []
-            for sub_role in sub_roles:
-                all_sub_roles.append(sub_role)
-                all_sub_roles.extend(get_subordinate_roles(sub_role))
-            return all_sub_roles
+    def _scope_fk_queryset_to_viewable(self, queryset, related_model, field_name):
+        """Limit the options first listed in an FK dropdown to records the user may view.
 
-        subordinate_roles = get_subordinate_roles(user_role)
-        subordinate_users = User.objects.filter(role__in=subordinate_roles).distinct()
+        Without this the dropdown opens with the first 100 records of the related
+        model (e.g. every Account or Contact), whatever the user's view / view_own
+        permission on that model. ``view_<model>`` keeps the full list, ``view_own``
+        narrows it to records owned by the user or their subordinates, and a user
+        with neither gets none. User fields are scoped by the owner mixins and
+        models without owner fields are plain lookups, so both are left alone, as
+        are fields a view marks as unrestricted.
+        """
+        user = getattr(getattr(self, "request", None), "user", None)
+        if (
+            user is None
+            or user.is_superuser
+            or related_model is User
+            or field_name in getattr(self, "_unrestricted_fields", set())
+            or not getattr(related_model, "OWNER_FIELDS", None)
+        ):
+            return queryset
 
-        allowed_user_ids = [user.id] + list(
-            subordinate_users.values_list("id", flat=True)
+        from horilla.contrib.generics.views.helpers.queryset_utils import (
+            filter_viewable_queryset,
         )
-        return allowed_user_ids
+
+        return filter_viewable_queryset(user, related_model, queryset)
+
+    def _scope_fk_queryset_to_company(self, queryset, related_model):
+        """Narrow a plain (auto-built) FK queryset to the active company.
+
+        Only applies when the related model is company-scoped and no
+        explicit ``queryset`` was already set on the field (e.g. by
+        ``OwnerQuerysetMixin`` or a custom form), so a deliberately chosen
+        queryset is never second-guessed here.
+        """
+        try:
+            related_model._meta.get_field("company")
+        except Exception:
+            return queryset
+
+        instance = getattr(self, "instance", None)
+        company = None
+        if (
+            instance
+            and getattr(instance, "pk", None)
+            and getattr(instance, "company", None)
+        ):
+            company = instance.company
+        elif self.request:
+            company = get_active_company(self.request)
+            if not company:
+                company = getattr(self.request.user, "company", None)
+
+        if company:
+            queryset = queryset.filter(company=company)
+        return queryset

@@ -23,4 +23,18 @@ class ActivityFilter(OwnerFiltersetMixin, HorillaFilterSet):
         model = Activity
         fields = "__all__"
         exclude = ["additional_info", "id", "external_participants"]
-        search_fields = ["subject", "activity_type"]
+        search_fields = [
+            "subject",
+            "title",
+            "activity_type",
+            "location",
+            "description",
+            "owner__first_name",
+            "owner__last_name",
+        ]
+        name_split_fields = ["owner__first_name", "owner__last_name"]
+
+    def filter_queryset(self, queryset):
+        """Filtering on owner, assignees or participants joins many-to-many tables,
+        which repeat an activity once per match; show each activity once."""
+        return super().filter_queryset(queryset).distinct()

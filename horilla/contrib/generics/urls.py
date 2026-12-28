@@ -34,6 +34,16 @@ urlpatterns = [
         name="group_by_load_more",
     ),
     path(
+        "group-by-expand/<str:app_label>/<str:model_name>/",
+        views.helpers.GroupByExpandView.as_view(),
+        name="group_by_expand",
+    ),
+    path(
+        "group-by-preference/<str:app_label>/<str:model_name>/",
+        views.helpers.GroupByPreferenceSaveView.as_view(),
+        name="group_by_preference_save",
+    ),
+    path(
         "create-kanban-group/",
         views.helpers.HorillaKanbanGroupByView.as_view(),
         name="create_kanban_group",
@@ -50,7 +60,7 @@ urlpatterns = [
     ),
     path(
         "reset-columns-to-default/",
-        views.helpers.ResetColumnToDefaultView.as_view(),
+        views.helpers.ListColumnSelectFormView.as_view(reset_only=True),
         name="reset_columns_to_default",
     ),
     path(
@@ -60,12 +70,22 @@ urlpatterns = [
     ),
     path(
         "save-detail-fields/",
-        views.helpers.SaveDetailFieldsView.as_view(),
+        views.helpers.DetailFieldSelectorView.as_view(),
         name="save_detail_fields",
     ),
     path(
+        "split-column-selector/",
+        views.helpers.SplitColumnSelectorView.as_view(),
+        name="split_column_selector",
+    ),
+    path(
+        "kanban-card-field-selector/",
+        views.helpers.KanbanCardFieldSelectorView.as_view(),
+        name="kanban_card_field_selector",
+    ),
+    path(
         "reset-detail-fields/",
-        views.helpers.ResetDetailFieldsView.as_view(),
+        views.helpers.DetailFieldSelectorView.as_view(reset_only=True),
         name="reset_detail_fields",
     ),
     path(
@@ -85,19 +105,19 @@ urlpatterns = [
         name="update_pipeline",
     ),
     path(
-        "edit/<int:pk>/<str:field_name>/<str:app_label>/<str:model_name>/",
-        views.helpers.EditFieldView.as_view(),
-        name="edit_field",
+        "edit-all/<int:pk>/<str:app_label>/<str:model_name>/",
+        views.helpers.EditAllFieldsView.as_view(),
+        name="edit_all_fields",
     ),
     path(
-        "cancel/<int:pk>/<str:field_name>/<str:app_label>/<str:model_name>/",
-        views.helpers.CancelEditView.as_view(),
-        name="cancel_edit",
+        "update-all/<int:pk>/<str:app_label>/<str:model_name>/",
+        views.helpers.UpdateAllFieldsView.as_view(),
+        name="update_all_fields",
     ),
     path(
-        "update/<int:pk>/<str:field_name>/<str:app_label>/<str:model_name>/",
-        views.helpers.UpdateFieldView.as_view(),
-        name="update_field",
+        "field-selection/",
+        views.HorillaFieldSelectionView.as_view(),
+        name="field_selection",
     ),
     path(
         "dynamic-create/<str:app_label>/<str:model_name>/",
@@ -115,6 +135,11 @@ urlpatterns = [
         name="model_select2",
     ),
     path("search/", views.GlobalSearchView.as_view(), name="global_search"),
+    path(
+        "search/suggest/",
+        views.GlobalSearchSuggestView.as_view(),
+        name="global_search_suggest",
+    ),
     path(
         "user-picker-modal/<str:app_label>/<str:model_name>/",
         views.helpers.UserPickerModalView.as_view(),
@@ -146,6 +171,11 @@ urlpatterns = [
         name="get_model_field_choices",
     ),
     path(
+        "notes-attachment-views/<int:pk>/",
+        views.HorillaNotesAttachementDetailView.as_view(),
+        name="notes_attachment_view",
+    ),
+    path(
         "notes-attachment-create/",
         views.HorillaNotesAttachmentCreateView.as_view(),
         name="notes_attachment_create",
@@ -156,9 +186,9 @@ urlpatterns = [
         name="notes_attachment_edit",
     ),
     path(
-        "notes-attachment-views/<int:pk>/",
-        views.HorillaNotesAttachementDetailView.as_view(),
-        name="notes_attachment_view",
+        "notes-attachment-pin/<int:pk>/",
+        views.HorillaNotesAttachmentPinView.as_view(),
+        name="notes_attachment_pin",
     ),
     path(
         "notes-attachment-delete/<int:pk>/",

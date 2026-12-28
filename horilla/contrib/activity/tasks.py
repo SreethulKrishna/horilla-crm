@@ -1,9 +1,15 @@
 """Celery tasks for activity reminders."""
 
+# Standard library imports
 import logging
+from datetime import timedelta
 
+# Third-party imports (Django)
 from celery import shared_task
-from django.utils import timezone
+
+# First party imports (Horilla)
+from horilla.utils import timezone
+from horilla.utils.branding import load_branding
 
 logger = logging.getLogger(__name__)
 
@@ -33,12 +39,10 @@ def send_meeting_reminders():
         except (ValueError, TypeError):
             continue
 
-        remind_at = meeting.start_datetime - timezone.timedelta(
-            minutes=reminder_minutes
-        )
+        remind_at = meeting.start_datetime - timedelta(minutes=reminder_minutes)
 
         # Fire only within this minute's window (now <= remind_at < now + 1 min)
-        if not (remind_at >= now and remind_at < now + timezone.timedelta(minutes=1)):
+        if not now <= remind_at < now + timedelta(minutes=1):
             continue
 
         _send_reminder_for_meeting(meeting)
@@ -120,7 +124,9 @@ def _send_reminder_for_meeting(meeting):
     except Exception:
         pass
 
-    company_name = str(meeting.company) if meeting.company else "Horilla CRM"
+    company_name = (
+        str(meeting.company) if meeting.company else str(load_branding()["TITLE"])
+    )
 
     html_body = f"""
 <div style="max-width:650px;margin:auto;background:white;border-radius:12px;padding:35px;box-shadow:0 4px 12px rgba(0,0,0,0.08)">
@@ -142,10 +148,10 @@ def _send_reminder_for_meeting(meeting):
     <p style="margin:6px 0;font-size:14px;color:#333">
       &#128100; <strong>Host:</strong> {host_name}
     </p>
-    {f'<p style="margin:6px 0;font-size:14px;color:#333">&#128279; <strong>Join Link:</strong> <a href="{meeting_url}" style="color:#e54f38;">{meeting_url}</a></p>' if meeting_url else ''}
+    {f'<p style="margin:6px 0;font-size:14px;color:#333">&#128279; <strong>Join Link:</strong> <a href="{meeting_url}" style="color:#e54f38;">{meeting_url}</a></p>' if meeting_url else ""}
   </div>
 
-  {f'<div style="text-align:center;margin-top:25px"><a href="{meeting_url}" style="display:inline-block;padding:10px 20px;background-color:#e54f38;color:white;text-decoration:none;border-radius:6px;font-weight:500;margin:5px">Join Meeting</a></div>' if meeting_url else ''}
+  {f'<div style="text-align:center;margin-top:25px"><a href="{meeting_url}" style="display:inline-block;padding:10px 20px;background-color:#e54f38;color:white;text-decoration:none;border-radius:6px;font-weight:500;margin:5px">Join Meeting</a></div>' if meeting_url else ""}
 
   <hr style="margin:30px 0;border:none;border-top:1px solid #eee">
 

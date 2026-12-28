@@ -1,5 +1,3 @@
-{% load static i18n horilla_tags %}
-
 <style>
     .delete-select {
         width: 200px;
@@ -7,16 +5,9 @@
 </style>
 {% include "messages.html" %}
 <div class="bg-white rounded-lg shadow p-6 min-w-[700px]">
-    <div class="flex justify-between items-center mb-2">
-        <h3 class="text-md font-semibold mb-2">{% trans 'Individual Reassign or Delete Dependencies' %}</h3>
-        <button onclick="closeDeleteModal()" class="text-gray-500 hover:text-red-500 text-xl cursor-pointer">
-            <img src="{% static 'assets/icons/close.svg' %}" alt="{% trans 'Close' %}">
-        </button>
-    </div>
+    <h2 class="text-md font-semibold mb-2">{% trans 'Individual Reassign or Delete Dependencies' %}</h2>
     <p class="text-sm text-gray-600 mb-4">
-        {% trans 'Choose actions for each dependent' %}
-        {{ model_verbose_name }}
-        {% trans 'before deleting' %} "{{ object }}".
+        {% blocktrans trimmed with model=model_verbose_name obj=object %}Choose actions for each dependent {{ model }} before deleting "{{ obj }}".{% endblocktrans %}
     </p>
 
     <form
@@ -31,23 +22,23 @@
         {% csrf_token %}
         <input type="hidden" name="delete_mode" value="{{ delete_mode }}">
         <input type="hidden" name="action" value="individual_action">
-        <input type="hidden" name="record_id" value="{{ record_id }}">
-        <input type="hidden" name="view_id" value="{{ view_id|safe }}">
         <input type="hidden" name="selected_ids" value="{{ selected_ids_json|safe }}">
 
         <div class="border border-primary-200 rounded-md overflow-hidden mb-4">
             <div class="max-h-[50vh] overflow-y-auto">
-                <table class="w-full text-sm text-left">
+                <table class="w-full text-sm text-start">
                     <thead class="bg-primary-50 border-b border-primary-200 sticky top-0">
                         <tr>
-                            <th class="py-3 px-3 font-semibold text-gray-700">{% trans 'Dependent Data' %}</th>
+                            <th class="py-3 px-3 font-semibold text-gray-700">{% trans "Dependent Data" %}</th>
                             <th class="py-3 px-3 font-semibold text-gray-700 w-40">
                                 <select
                                     name="bulk_target_id"
                                     id="bulk-target-select"
                                     class="js-example-basic-single headselect"
+                                    data-placeholder="{% trans "Select Target" %}"
+                                    data-allow-clear="true"
                                 >
-                                    <option value="">{% trans 'Select Target' %}</option>
+                                    <option value="" data-hide-in-list>---------</option>
                                     {% for target in available_targets %}
                                         <option value="{{ target.id }}">{{ target }}</option>
                                     {% endfor %}
@@ -66,8 +57,6 @@
                                     >
                                         {% csrf_token %}
                                         <input type="hidden" name="action" value="individual_action">
-                                        <input type="hidden" name="record_id" value="{{ record_id }}">
-                                        <input type="hidden" name="view_id" value="{{ view_id|safe }}">
                                         <input type="hidden" name="delete_mode" value="{{ delete_mode }}">
                                         <input type="hidden" name="bulk_action" value="set_null">
                                         <input type="hidden" name="selected_ids" value="{{ selected_ids_json|safe }}">
@@ -97,8 +86,6 @@
                                 >
                                     {% csrf_token %}
                                     <input type="hidden" name="action" value="individual_action">
-                                    <input type="hidden" name="record_id" value="{{ record_id }}">
-                                    <input type="hidden" name="view_id" value="{{ view_id|safe }}">
                                     <input type="hidden" name="delete_mode" value="{{ delete_mode }}">
                                     <input type="hidden" name="bulk_action" value="delete">
                                     <input type="hidden" name="selected_ids" value="{{ selected_ids_json|safe }}">
@@ -125,7 +112,7 @@
                                             name="new_target_{{ record.id }}"
                                             class="js-example-basic-single row-target-select headselect"
                                         >
-                                            <option value="" selected>{% trans 'Select Target' %}</option>
+                                            <option value="" selected>{% trans "Select Target" %}</option>
                                             {% for target in available_targets %}
                                                 <option value="{{ target.id }}">{{ target }}</option>
                                             {% endfor %}
@@ -182,7 +169,7 @@
                                         <input type="hidden" name="delete_mode" value="{{ delete_mode }}">
                                         <button
                                             type="submit"
-                                            hx-on:click="event.preventDefault(); hxConfirmForm(this, '{% if delete_mode == 'main_soft' %}{% trans 'Are you sure you want to soft delete this dependency ? ' %}{% else %}{% trans 'Are you sure you want to hard delete this dependency ? ' %}{% endif %}');"
+                                            hx-on:click="event.preventDefault(); hxConfirmForm(this, '{% if delete_mode == 'main_soft' %}{% trans 'Are you sure you want to soft delete this dependency ?' %}{% else %}{% trans 'Are you sure you want to hard delete this dependency ?' %}{% endif %}');"
                                         >
                                             <img
                                                 src="{% static 'assets/icons/a4-red.svg' %}"
@@ -199,7 +186,7 @@
                                     colspan="{% if is_nullable %}4{% else %}3{% endif %}"
                                     class="py-4 px-3 text-gray-500 text-center"
                                 >
-                                    {% trans 'No dependent records found.' %}
+                                    {% trans "No dependent records found." %}
                                 </td>
                             </tr>
                         {% endfor %}
@@ -209,26 +196,8 @@
         </div>
 
         <div class="flex justify-end gap-2">
-            <button
-                type="button"
-                onclick="closeDeleteModal()"
-                class="text-sm px-6 py-2 bg-primary-600 rounded-md hover:bg-primary-800 transition duration-300 text-[white]"
-            >
-                {% trans 'Cancel' %}
-            </button>
-            <button
-                type="submit"
-                id="individual-confirm-btn"
-                class="text-sm px-6 py-2 bg-[#21b442] text-white rounded-md hover:bg-[#198230]"
-                hx-indicator="#individual-spinner"
-            >
-                <span class="flex items-center gap-2">
-                    <span id="individual-spinner" class="htmx-indicator">
-                        <img src="{% static 'assets/icons/spinner.svg' %}" alt="{% trans 'Loading...' %}" width="25">
-                    </span>
-                    {% trans 'Confirm' %}
-                </span>
-            </button>
+            {% btn _("Cancel") variant="outline" sizing="text-sm px-6 py-2" type="button" onclick="closeDeleteModal()" %}
+            {% btn _("Confirm") sizing="text-sm px-6 py-2" loading_id="individual-spinner" type="submit" id="individual-confirm-btn" hx_indicator="#individual-spinner" %}
         </div>
     </form>
 </div>

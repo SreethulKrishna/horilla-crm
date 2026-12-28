@@ -7,39 +7,68 @@ from functools import cached_property
 from urllib.parse import urlencode, urlparse
 
 # Third-party imports (Django)
-from django.contrib.auth.mixins import LoginRequiredMixin
-from django.views.generic import TemplateView, View
+from django.apps import apps
+from django.db import DataError
+from django.http import Http404
 
+# First party imports (Horilla)
+from horilla.auth.mixins import LoginRequiredMixin
 from horilla.auth.models import User
 from horilla.contrib.generics.mixins import RecentlyViewedMixin
 from horilla.contrib.generics.views import (
     HorillaDetailView,
     HorillaGroupByView,
+    HorillaInlineEditMixin,
+    HorillaInlineEditNavMixin,
     HorillaKanbanView,
     HorillaListView,
     HorillaMultiStepFormView,
     HorillaNavView,
     HorillaSingleDeleteView,
     HorillaSingleFormView,
+    HorillaTabView,
     HorillaView,
+    resolves_within_settings_shell,
 )
-
-# First party imports (Horilla)
-from horilla.http import HttpResponse
-from horilla.shortcuts import render
-from horilla.urls import reverse, reverse_lazy
+from horilla.contrib.utils.middlewares import get_active_company
+from horilla.shortcuts import get_object_or_404, render
+from horilla.urls import NoReverseMatch, reverse, reverse_lazy
+from horilla.utils.choices import get_allowed_language_choices
 from horilla.utils.decorators import (
     htmx_required,
     method_decorator,
     permission_required,
     permission_required_or_denied,
 )
+from horilla.utils.html import escape
 from horilla.utils.translation import gettext_lazy as _
+from horilla.views.generic import TemplateView, View
+from horilla.web import HxTriggerResponse, ScriptResponse
 
 # Local imports
 from ..filters import UserFilter
-from ..forms import ChangeUserCompanyForm, UserFormClass, UserFormSingle
+from ..forms import (
+    ChangeUserCompanyForm,
+    UserDetailsInlineForm,
+    UserFormClass,
+    UserFormSingle,
+)
 from ..models import Company, Department, MultipleCurrency, Role
+
+
+def filter_users_by_active_company(view, queryset):
+    """
+    Filter a User queryset down to the request's active company, unless the
+    session has opted into viewing all companies.
+    """
+    # Archived users are hidden by default, unless the user explicitly filters
+    # on the Active field (e.g. Active = False).
+    if "is_active" not in view.request.GET.getlist("field"):
+        queryset = queryset.filter(is_active=True)
+    if view.request.session.get("show_all_companies", False):
+        return queryset
+    company = get_active_company(view.request)
+    return queryset.filter(company=company)
 
 
 @method_decorator(
@@ -70,6 +99,9 @@ class UserNavbar(LoginRequiredMixin, HorillaNavView):
     navbar view for users
     """
 
+    nav_description = _(
+        "Manage user accounts, roles, and access across your organization."
+    )
     search_url = reverse_lazy("core:user_list_view")
     main_url = reverse_lazy("core:user_view")
     filterset_class = UserFilter
@@ -99,7 +131,7 @@ class UserNavbar(LoginRequiredMixin, HorillaNavView):
             f"{User._meta.app_label}.add_{User._meta.model_name}"
         ):
             return {
-                "url": f"""{ reverse_lazy('core:user_create_form')}?new=true""",
+                "url": f"""{reverse_lazy("core:user_create_single_form")}?new=true""",
                 "attrs": {"id": "user-create"},
             }
         return None
@@ -123,9 +155,7 @@ class UserListView(LoginRequiredMixin, HorillaListView):
     search_url = reverse_lazy("core:user_list_view")
     main_url = reverse_lazy("core:user_view")
     bulk_update_two_column = True
-    table_width = False
     bulk_delete_enabled = False
-    table_height_as_class = "h-[calc(_100vh_-_310px_)]"
 
     def no_record_add_button(self):
         """
@@ -135,7 +165,7 @@ class UserListView(LoginRequiredMixin, HorillaListView):
             f"{User._meta.app_label}.add_{User._meta.model_name}"
         ):
             return {
-                "url": f"""{ reverse_lazy('core:user_create_form')}?new=true""",
+                "url": f"""{reverse_lazy("core:user_create_single_form")}?new=true""",
                 "attrs": 'id="user-create"',
             }
         return None
@@ -152,8 +182,10 @@ class UserListView(LoginRequiredMixin, HorillaListView):
         "currency",
         "time_format",
         "date_format",
-        "number_grouping",
+        "number_format",
     ]
+    bulk_update_choices = {"language": get_allowed_language_choices}
+    bulk_update_country_state_fields = {"country": "state"}
 
     columns = [
         (_("Name"), "get_avatar_with_name"),
@@ -235,12 +267,7 @@ class UserListView(LoginRequiredMixin, HorillaListView):
         """
         Get the queryset for the list view, filtered by active company.
         """
-        queryset = super().get_queryset()
-        if self.request.session.get("show_all_companies", False):
-            return queryset
-        company = getattr(self.request, "active_company", None)
-        queryset = queryset.filter(company=company, is_active=True)
-        return queryset
+        return filter_users_by_active_company(self, super().get_queryset())
 
 
 @method_decorator(
@@ -260,17 +287,24 @@ class UserKanbanView(LoginRequiredMixin, HorillaKanbanView):
     search_url = reverse_lazy("core:user_list_view")
     main_url = reverse_lazy("core:user_view")
     group_by_field = "department"
-    height_kanban = "h-[550px]"
+    height_kanban = "fit"  # fills the window from the columns' top edge down
+    show_avatar = True
 
     columns = [
-        "first_name",
-        "role" "department",
+        ("Name", "get_full_name"),
+        "role",
+        "email",
         "contact_number",
-        "state",
-        "country",
+        "city",
     ]
 
     actions = UserListView.actions
+
+    def get_queryset(self):
+        """
+        Get the queryset for the kanban view, filtered by active company.
+        """
+        return filter_users_by_active_company(self, super().get_queryset())
 
 
 @method_decorator(
@@ -301,6 +335,12 @@ class UserGroupByView(LoginRequiredMixin, HorillaGroupByView):
         "role",
     ]
     actions = UserListView.actions
+
+    def get_queryset(self):
+        """
+        Get the queryset for the group-by view, filtered by active company.
+        """
+        return filter_users_by_active_company(self, super().get_queryset())
 
     @cached_property
     def col_attrs(self):
@@ -336,7 +376,7 @@ class UserGroupByView(LoginRequiredMixin, HorillaGroupByView):
             f"{User._meta.app_label}.add_{User._meta.model_name}"
         ):
             return {
-                "url": f"""{ reverse_lazy('core:user_create_form')}?new=true""",
+                "url": f"""{reverse_lazy("core:user_create_single_form")}?new=true""",
                 "attrs": 'id="user-create"',
             }
         return None
@@ -358,11 +398,26 @@ class UserFormView(LoginRequiredMixin, HorillaMultiStepFormView):
         "4": _("Localization Information"),
     }
 
-    single_step_url_name = {
-        "create": "core:user_create_single_form",
-        "edit": "core:user_edit_single_form",
-    }
     detail_url_name = "core:user_detail_view"
+
+    form_mode = [
+        {
+            "title": _("Single-Step Form"),
+            "url_name": {
+                "create": "core:user_create_single_form",
+                "edit": "core:user_edit_single_form",
+            },
+            "active": False,
+        },
+        {
+            "title": _("Multi-Step Form"),
+            "url_name": {
+                "create": "core:user_create_form",
+                "edit": "core:user_edit_form",
+            },
+            "active": True,
+        },
+    ]
 
     @cached_property
     def form_url(self):
@@ -501,10 +556,24 @@ class UserFormViewSingle(LoginRequiredMixin, HorillaSingleFormView):
     form_class = UserFormSingle
     detail_url_name = "core:user_detail_view"
 
-    multi_step_url_name = {
-        "create": "core:user_create_form",
-        "edit": "core:user_edit_form",
-    }
+    form_mode = [
+        {
+            "title": _("Single-Step Form"),
+            "url_name": {
+                "create": "core:user_create_single_form",
+                "edit": "core:user_edit_single_form",
+            },
+            "active": True,
+        },
+        {
+            "title": _("Multi-Step Form"),
+            "url_name": {
+                "create": "core:user_create_form",
+                "edit": "core:user_edit_form",
+            },
+            "active": False,
+        },
+    ]
 
     @cached_property
     def form_url(self):
@@ -550,7 +619,67 @@ class UserDeleteView(LoginRequiredMixin, HorillaSingleDeleteView):
 
     def get_post_delete_response(self):
         """Get the response after deleting a user."""
-        return HttpResponse("<script>htmx.trigger('#reloadButton','click');</script>")
+        return HxTriggerResponse()
+
+
+class UserBackLinkMixin:
+    """Where the user detail page's back arrow goes: the page the user came from."""
+
+    model = User
+
+    def _referer_from_referrer_params(self):
+        """Rebuild the source record's own detail URL from referrer_* GET params.
+
+        These are set explicitly by the link the user clicked (e.g. a user
+        chip on a Lead's detail page), so they reflect where the user actually
+        navigated from, unlike a session-stored referer which can go stale
+        once the browser's address bar moves on (e.g. after visiting an
+        unrelated page in the same tab).
+        """
+        referrer_app = self.request.GET.get("referrer_app")
+        referrer_model = self.request.GET.get("referrer_model")
+        referrer_id = self.request.GET.get("referrer_id")
+        referrer_url = self.request.GET.get("referrer_url")
+
+        if not (referrer_app and referrer_model and referrer_id and referrer_url):
+            return None
+
+        try:
+            model_class = apps.get_model(
+                app_label=referrer_app, model_name=referrer_model
+            )
+            if not model_class.objects.filter(pk=referrer_id).exists():
+                return None
+            return reverse(f"{referrer_app}:{referrer_url}", kwargs={"pk": referrer_id})
+        except Exception:
+            return None
+
+    def get_previous_url(self, obj):
+        """Return ``(url, is_external)`` for the back arrow of ``obj``'s detail page.
+
+        ``is_external`` is True when the previous page lives outside the
+        Settings shell, so it needs a full page navigation instead of an htmx swap.
+        """
+        referer_session_key = f"detail_referer_{self.model._meta.model_name}_{obj.pk}"
+        explicit_referer = self._referer_from_referrer_params()
+        if explicit_referer:
+            self.request.session[referer_session_key] = explicit_referer
+        stored_referer = explicit_referer or self.request.session.get(
+            referer_session_key
+        )
+        user_view_url = reverse("core:user_view")
+
+        if stored_referer:
+            parsed = urlparse(stored_referer)
+            referer_path = parsed.path
+            stored_referer = referer_path + (f"?{parsed.query}" if parsed.query else "")
+            if "login-history-view" in referer_path:
+                self.request.session[referer_session_key] = user_view_url
+                return user_view_url, False
+        previous_url = stored_referer or user_view_url
+        return previous_url, not resolves_within_settings_shell(
+            urlparse(previous_url).path
+        )
 
 
 @method_decorator(
@@ -559,9 +688,11 @@ class UserDeleteView(LoginRequiredMixin, HorillaSingleDeleteView):
     ),
     name="dispatch",
 )
-class UserDetailView(RecentlyViewedMixin, LoginRequiredMixin, HorillaDetailView):
+class UserDetailView(
+    UserBackLinkMixin, RecentlyViewedMixin, LoginRequiredMixin, HorillaDetailView
+):
     """
-    Detail view for user page
+    Detail view for user page: a navbar and the Details / Login History tabs.
     """
 
     template_name = "settings/users/user_detail_view.html"
@@ -570,17 +701,166 @@ class UserDetailView(RecentlyViewedMixin, LoginRequiredMixin, HorillaDetailView)
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
         obj = context.get("obj") or self.get_object()
-        referer_session_key = f"detail_referer_{self.model._meta.model_name}_{obj.pk}"
-        stored_referer = self.request.session.get(referer_session_key)
-        user_view_url = reverse("core:user_view")
+        context["previous_url"], context["previous_url_is_external"] = (
+            self.get_previous_url(obj)
+        )
+        return context
 
-        if stored_referer:
-            referer_path = urlparse(stored_referer).path
-            if "login-history-view" in referer_path:
-                context["previous_url"] = user_view_url
-                self.request.session[referer_session_key] = user_view_url
-                return context
-        context["previous_url"] = stored_referer or user_view_url
+
+@method_decorator(htmx_required, name="dispatch")
+@method_decorator(
+    permission_required_or_denied(
+        f"{User._meta.app_label}.view_{User._meta.model_name}"
+    ),
+    name="dispatch",
+)
+class UserDetailNavbar(UserBackLinkMixin, LoginRequiredMixin, HorillaNavView):
+    """Navbar of the user detail page: back arrow, avatar and name."""
+
+    model_name = str(User.__name__)
+    model_app_label = str(User._meta.app_label)
+    navbar_indication = True
+    nav_width = False
+    one_view_only = True
+    all_view_types = False
+    reload_option = False
+    filter_option = False
+    search_option = False
+    recently_viewed_option = False
+
+    @cached_property
+    def nav_object(self):
+        """The user named in the URL."""
+        return get_object_or_404(User, pk=self.kwargs["pk"])
+
+    @property
+    def nav_title(self):
+        """The user's full name."""
+        return self.nav_object.get_full_name()
+
+    @property
+    def nav_avatar(self):
+        """The user's profile image, or their generated avatar."""
+        user = self.nav_object
+        return user.profile.url if user.profile else user.get_avatar()
+
+    def get_navbar_indication_attrs(self):
+        """Back arrow to the page the user came from."""
+        url, is_external = self.get_previous_url(self.nav_object)
+        title = escape(str(_("Back")))
+        if is_external:
+            return {
+                "onclick": "window.location.assign(this.dataset.href)",
+                "data-href": escape(url),
+                "title": title,
+            }
+        return {
+            "hx-get": escape(url),
+            "hx-target": "#mainContent",
+            "hx-swap": "outerHTML",
+            "hx-select": "#mainContent",
+            "hx-push-url": "true",
+            "title": title,
+        }
+
+
+@method_decorator(htmx_required, name="dispatch")
+@method_decorator(
+    permission_required_or_denied(
+        f"{User._meta.app_label}.view_{User._meta.model_name}"
+    ),
+    name="dispatch",
+)
+class UserDetailTabView(LoginRequiredMixin, HorillaTabView):
+    """Details and Login History tabs of the user detail page."""
+
+    view_id = "user-detail-tab-view"
+    background_class = "bg-primary-100 rounded-md"
+
+    def get_tabs(self):
+        """Build the tab list for the user named in the URL."""
+        pk = self.kwargs["pk"]
+        return [
+            {
+                "title": _("Details"),
+                "url": reverse_lazy("core:user_details_tab", kwargs={"pk": pk}),
+                "target": "user-details-view-content",
+                "id": "user-details-view",
+            },
+            {
+                "title": _("Login History"),
+                "url": reverse_lazy("core:user_login_history_tab", kwargs={"pk": pk}),
+                "target": "user-login-history-view-content",
+                "id": "user-login-history-view",
+            },
+        ]
+
+
+class UserDetailSectionsMixin:
+    """Adds the (read-only) company to the Work Info section of the user details."""
+
+    def get_sections(self, obj):
+        """Add the company to the Work Info section."""
+        company = obj._meta.get_field("company")
+        sections = super().get_sections(obj)
+        return [
+            (
+                (title, [(company.verbose_name, "company"), *rows])
+                if str(title) == str(_("Work Info"))
+                else (title, rows)
+            )
+            for title, rows in sections
+        ]
+
+
+@method_decorator(htmx_required, name="dispatch")
+@method_decorator(
+    permission_required_or_denied(
+        f"{User._meta.app_label}.view_{User._meta.model_name}"
+    ),
+    name="dispatch",
+)
+class UserDetailsTab(
+    UserDetailSectionsMixin, LoginRequiredMixin, HorillaInlineEditMixin, TemplateView
+):
+    """
+    User details tab, shown read-only and switched to an inline form by
+    ``?edit=true``. Saving reloads the page so the navbar refreshes too.
+    """
+
+    template_name = "settings/users/user_details_tab.html"
+    model = User
+    form_class = UserDetailsInlineForm
+    success_message = _("User details updated successfully.")
+
+    def on_saved(self, request, obj):
+        """Reload the page so the navbar and sections all refresh."""
+        return ScriptResponse(reload=True)
+
+
+@method_decorator(htmx_required, name="dispatch")
+@method_decorator(
+    permission_required_or_denied(
+        f"{User._meta.app_label}.view_{User._meta.model_name}"
+    ),
+    name="dispatch",
+)
+class UserLoginHistoryTab(LoginRequiredMixin, TemplateView):
+    """Login History tab of the user detail page, listing that user's sign-ins."""
+
+    template_name = "settings/users/user_login_history_tab.html"
+
+    def get_context_data(self, **kwargs):
+        context = super().get_context_data(**kwargs)
+        pk = self.kwargs["pk"]
+        try:
+            user_exists = User.objects.filter(pk=pk).exists()
+        except (OverflowError, DataError):
+            # Number too large for the database integer: no such user.
+            user_exists = False
+        if not user_exists:
+            raise Http404
+        context["user_pk"] = pk
         return context
 
 
@@ -588,11 +868,66 @@ class UserDetailView(RecentlyViewedMixin, LoginRequiredMixin, HorillaDetailView)
     permission_required_or_denied("core.can_view_profile"), name="dispatch"
 )
 class MyProfileView(LoginRequiredMixin, TemplateView):
-    """
-    my profile page
-    """
+    """My profile page: the navbar and the details load into this shell."""
 
     template_name = "settings/users/my_profile.html"
+
+
+@method_decorator(htmx_required, name="dispatch")
+@method_decorator(
+    permission_required_or_denied("core.can_view_profile"), name="dispatch"
+)
+class MyProfileNavbar(LoginRequiredMixin, HorillaInlineEditNavMixin, HorillaNavView):
+    """Navbar of my profile: avatar, name and Edit/Save/Cancel."""
+
+    model = User
+    model_name = str(User.__name__)
+    model_app_label = str(User._meta.app_label)
+    navbar_indication = False
+    content_url_name = "core:my_profile_content"
+    edit_url_name = "core:my_profile_edit"
+    content_target = "#my-profile-content"
+    form_id = "my-profile-form"
+    change_perm = "core.can_change_profile"
+
+    def get_nav_object(self):
+        """The signed-in user, whatever ``pk`` the URL carries."""
+        return self.request.user
+
+    @property
+    def nav_title(self):
+        """The user's full name."""
+        return self.nav_object.get_full_name()
+
+    @property
+    def nav_avatar(self):
+        """The user's profile image, or their generated avatar."""
+        user = self.nav_object
+        return user.profile.url if user.profile else user.get_avatar()
+
+
+@method_decorator(htmx_required, name="dispatch")
+@method_decorator(
+    permission_required_or_denied("core.can_view_profile"), name="dispatch"
+)
+class MyProfileContent(
+    UserDetailSectionsMixin, LoginRequiredMixin, HorillaInlineEditMixin, TemplateView
+):
+    """My profile sections, read-only or as an inline form (``my_profile_edit``)."""
+
+    template_name = "settings/users/my_profile_content.html"
+    model = User
+    form_class = UserDetailsInlineForm
+    change_perm = "core.can_change_profile"
+    success_message = _("Profile updated successfully.")
+
+    def get_object(self):
+        """The signed-in user, whatever ``pk`` the URL carries."""
+        return self.request.user
+
+    def on_saved(self, request, obj):
+        """Reload the page so the navbar and sections all refresh."""
+        return ScriptResponse(reload=True)
 
 
 @method_decorator(
@@ -621,12 +956,13 @@ class LoginHistoryNavbar(LoginRequiredMixin, HorillaNavView):
     Login history navbar
     """
 
+    nav_title = _("Login History")
+    nav_description = _("Review sign-in activity for users across your organization.")
     search_url = reverse_lazy("core:login_history_list")
     main_url = reverse_lazy("core:login_history_view")
     model_name = "LoginHistory"
     model_app_label = "login_history"
     nav_width = False
-    gap_enabled = False
     navbar_indication = True
     all_view_types = False
     recently_viewed_option = False
@@ -639,9 +975,14 @@ class LoginHistoryNavbar(LoginRequiredMixin, HorillaNavView):
     def get_navbar_indication_attrs(self):
         # When viewing a specific user's login history (?pk=), back goes to that user's detail view
         pk = self.request.GET.get("pk")
+        back_url = None
         if pk:
-            back_url = reverse("core:user_detail_view", kwargs={"pk": pk})
-        else:
+            try:
+                back_url = reverse("core:user_detail_view", kwargs={"pk": pk})
+            except NoReverseMatch:
+                # Non-numeric pk: fall back to the last visited page.
+                back_url = None
+        if not back_url:
             back_url = self.request.session.get("last_visited_url")
 
         if not back_url:
@@ -678,10 +1019,8 @@ class LoginHistoryListView(LoginRequiredMixin, HorillaListView):
     bulk_delete_enabled = False
     bulk_update_option = False
     enable_sorting = False
-    table_width = False
-    table_height_as_class = "h-[calc(_100vh_-_310px_)]"
 
-    no_record_msg = "No login history available for this user."
+    no_record_msg = _("No login history available for this user.")
 
     header_attrs = [
         {
@@ -695,16 +1034,19 @@ class LoginHistoryListView(LoginRequiredMixin, HorillaListView):
 
     def get_queryset(self):
         queryset = super().get_queryset()
-        return (
-            queryset.filter(user_id=self.request.GET.get("pk"))
-            if self.request.GET.get("pk")
-            else queryset
-        )
+        pk = self.request.GET.get("pk")
+        if not pk:
+            return queryset
+        try:
+            return queryset.filter(user_id=int(pk))
+        except (ValueError, TypeError, OverflowError):
+            # Invalid user id: show nothing rather than erroring.
+            return queryset.none()
 
     columns = [
-        (_("Browser"), "user_agent"),
+        (_("Browser"), "short_user_agent"),
         (_("Login Time"), "formatted_datetime"),
         (_("Is Active"), "is_login_icon"),
         (_("IP"), "ip"),
-        (_("Status"), "user_status"),
+        (_("Login Status"), "user_status"),
     ]

@@ -7,26 +7,21 @@ import logging
 
 from django.contrib import messages
 
-# Third-party imports (Django)
-from django.contrib.auth.mixins import LoginRequiredMixin
-from django.utils.functional import cached_property
-from django.views.generic import TemplateView, View
-
-from horilla.contrib.generics.views import (
-    HorillaListView,
-    HorillaModalDetailView,
-    HorillaSingleFormView,
-)
-from horilla.http import HttpResponse
-
 # First-party imports (Horilla)
+from horilla.auth.mixins import LoginRequiredMixin
+from horilla.contrib.generics.views import HorillaListView, HorillaSingleFormView
+from horilla.contrib.utils.middlewares import get_active_company
 from horilla.urls import reverse, reverse_lazy
 from horilla.utils.decorators import (
     htmx_required,
     method_decorator,
     permission_required_or_denied,
 )
+from horilla.utils.functional import cached_property
+from horilla.utils.html import escapejs
 from horilla.utils.translation import gettext_lazy as _
+from horilla.views.generic import TemplateView, View
+from horilla.web import HttpResponse, ScriptResponse
 
 # Local imports
 from ..forms import BusinessHourForm, BusinessHourHolidayForm
@@ -38,18 +33,23 @@ logger = logging.getLogger(__name__)
 
 @method_decorator(htmx_required, name="dispatch")
 @method_decorator(
-    permission_required_or_denied("core.view_businesshour"), name="dispatch"
+    permission_required_or_denied(["core.view_businesshour", "core.view_shifthour"]),
+    name="dispatch",
 )
 class BusinessHourView(LoginRequiredMixin, TemplateView):
     """
     Shell template for business + shift hours (Working hours tab).
+
+    Business hours and shift hours have their own permissions: the shell opens
+    with either one and shows only the tab the user may view.
     """
 
     template_name = "settings/business_hour/business_hour.html"
 
     def get_context_data(self, **kwargs):
+        """Add the active company's business hour for the Working hours tab shell."""
         context = super().get_context_data(**kwargs)
-        company = getattr(self.request, "active_company", None)
+        company = get_active_company(self.request)
         context["company_business_hour"] = None
         if company:
             context["company_business_hour"] = (
@@ -70,8 +70,9 @@ class BusinessHourCardView(LoginRequiredMixin, TemplateView):
     template_name = "settings/business_hour/business_hour_card.html"
 
     def get_context_data(self, **kwargs):
+        """Add the active company's business hour for the summary card."""
         context = super().get_context_data(**kwargs)
-        company = getattr(self.request, "active_company", None)
+        company = get_active_company(self.request)
         context["business_hour"] = None
         if company:
             context["business_hour"] = (
@@ -89,13 +90,13 @@ class BusinessHourFormView(LoginRequiredMixin, HorillaSingleFormView):
     model = BusinessHour
     form_class = BusinessHourForm
     view_id = "business-hour-form-view"
-    form_title = "Business Hour Form"
-    full_width_fields = ["timing_type", "week_days"]
+    full_width_fields = ["week_days", "day_quick_fill"]
     hidden_fields = ["company"]
     save_and_new = False
-    return_response = HttpResponse(
-        "<script>closeModal();$('#reloadBusinessHourCardButton').click();"
-        "$('#detailViewReloadButton').click();$('#reloadMessagesButton').click();</script>"
+    return_response = ScriptResponse(
+        close=True,
+        extra="$('#reloadBusinessHourCardButton').click();$('#detailViewReloadButton').click();",
+        msgs=True,
     )
 
     @cached_property
@@ -110,19 +111,16 @@ class BusinessHourFormView(LoginRequiredMixin, HorillaSingleFormView):
         """Allow a single business hour per company: block duplicate create."""
         pk = kwargs.get("pk") or request.GET.get("id")
         if not pk:
-            company = getattr(request, "active_company", None)
+            company = get_active_company(request)
             if company and BusinessHour.objects.filter(company_id=company.id).exists():
-                return HttpResponse(
-                    "<script>closeModal();</script>",
-                    status=200,
-                )
+                return ScriptResponse(close=True, status=200)
         return super().get(request, *args, **kwargs)
 
     def get_initial(self):
         """Get initial data for the business hour form."""
         initial = super().get_initial()
         toggle = self.request.GET.get("toggle_data")
-        company = getattr(self.request, "active_company", None)
+        company = get_active_company(self.request)
         initial["company"] = company
         if toggle == "true":
             initial["business_hour_type"] = self.request.GET.get(
@@ -145,7 +143,12 @@ class BusinessHourFormView(LoginRequiredMixin, HorillaSingleFormView):
 
 
 @method_decorator(htmx_required, name="dispatch")
-@method_decorator(permission_required_or_denied("core.view_holiday"), name="dispatch")
+@method_decorator(
+    permission_required_or_denied(
+        ["core.view_businesshour", "core.view_holiday"], require_all=True
+    ),
+    name="dispatch",
+)
 class BusinessHourHolidayListView(LoginRequiredMixin, HorillaListView):
     """Generic list view for holidays linked to a specific business hour."""
 
@@ -160,11 +163,13 @@ class BusinessHourHolidayListView(LoginRequiredMixin, HorillaListView):
 
     @cached_property
     def search_url(self):
+        """Return the holiday list search URL for this business hour."""
         return reverse_lazy(
             "core:business_hour_holiday_list_view", kwargs={"pk": self.kwargs["pk"]}
         )
 
     def get_queryset(self):
+        """Return holidays linked to the business hour and store ordered IDs in session."""
         bh_pk = self.kwargs["pk"]
         try:
             bh = BusinessHour.objects.get(pk=bh_pk)
@@ -182,6 +187,7 @@ class BusinessHourHolidayListView(LoginRequiredMixin, HorillaListView):
 
     @cached_property
     def col_attrs(self):
+        """Add HTMX attributes to open readonly holiday detail from the list."""
         query_string = self.request.session.get(self.ordered_ids_key, [])
         attrs = {}
         if self.request.user.has_perm("core.view_holiday"):
@@ -198,6 +204,7 @@ class BusinessHourHolidayListView(LoginRequiredMixin, HorillaListView):
 
     @cached_property
     def actions(self):
+        """Return remove-holiday action for the business hour holiday list."""
         bh_pk = self.kwargs["pk"]
         remove_base = reverse(
             "core:business_hour_holiday_remove",
@@ -211,11 +218,10 @@ class BusinessHourHolidayListView(LoginRequiredMixin, HorillaListView):
                 "img_class": "w-4 h-4",
                 "permission": "core.change_businesshour",
                 "attrs": f"""
-                    hx-post="{remove_url}"
+                    hx-get="{remove_url}"
                     hx-target="#deleteModeBox"
                     hx-swap="innerHTML"
-                    hx-trigger="confirmed"
-                    hx-on:click="hxConfirm(this,'Are you sure you want to remove this holiday?')"
+                    hx-trigger="click"
                     """,
             },
         ]
@@ -223,98 +229,42 @@ class BusinessHourHolidayListView(LoginRequiredMixin, HorillaListView):
 
 @method_decorator(htmx_required, name="dispatch")
 @method_decorator(
-    permission_required_or_denied("core.view_businesshour"), name="dispatch"
-)
-class BusinessHourHolidayPanelView(LoginRequiredMixin, TemplateView):
-    """Renders the holiday panel inside the business hour card."""
-
-    template_name = "settings/business_hour/business_hour_holiday_panel.html"
-
-    def get_context_data(self, **kwargs):
-        context = super().get_context_data(**kwargs)
-        pk = self.kwargs.get("pk")
-        try:
-            bh = BusinessHour.objects.prefetch_related("holidays").get(pk=pk)
-        except BusinessHour.DoesNotExist:
-            bh = None
-        context["business_hour"] = bh
-
-        if bh:
-            linked_ids = set(bh.holidays.values_list("id", flat=True))
-            context["linked_holidays"] = bh.holidays.order_by("start_date", "name")
-            context["available_holidays"] = (
-                Holiday.objects.filter(company_id=bh.company_id, all_users=True)
-                .exclude(id__in=linked_ids)
-                .order_by("start_date", "name")
-            )
-        return context
-
-
-@method_decorator(htmx_required, name="dispatch")
-@method_decorator(
-    permission_required_or_denied("core.change_businesshour"), name="dispatch"
-)
-class BusinessHourHolidayToggleView(LoginRequiredMixin, TemplateView):
-    """Add or remove a holiday from a business hour (HTMX POST)."""
-
-    template_name = "settings/business_hour/business_hour_holiday_panel.html"
-
-    def post(self, request, pk, holiday_pk):
-        try:
-            bh = BusinessHour.objects.prefetch_related("holidays").get(pk=pk)
-        except BusinessHour.DoesNotExist:
-            return HttpResponse(status=404)
-
-        try:
-            holiday = Holiday.objects.get(
-                pk=holiday_pk, company_id=bh.company_id, all_users=True
-            )
-        except Holiday.DoesNotExist:
-            return HttpResponse(status=404)
-
-        action = request.POST.get("action", "add")
-        if action == "remove":
-            bh.holidays.remove(holiday)
-        else:
-            bh.holidays.add(holiday)
-
-        linked_ids = set(bh.holidays.values_list("id", flat=True))
-        context = {
-            "business_hour": bh,
-            "linked_holidays": bh.holidays.order_by("start_date", "name"),
-            "available_holidays": Holiday.objects.filter(
-                company_id=bh.company_id, all_users=True
-            )
-            .exclude(id__in=linked_ids)
-            .order_by("start_date", "name"),
-        }
-        from django.shortcuts import render
-
-        return render(request, self.template_name, context)
-
-
-@method_decorator(htmx_required, name="dispatch")
-@method_decorator(
-    permission_required_or_denied("core.view_businesshour"), name="dispatch"
+    permission_required_or_denied(
+        ["core.view_businesshour", "core.view_holiday"], require_all=True
+    ),
+    name="dispatch",
 )
 class BusinessHourHolidayModalView(LoginRequiredMixin, TemplateView):
     """Renders the holiday list inside #contentModalBox."""
 
     template_name = "settings/business_hour/business_hour_holiday_modal.html"
 
-    def get_context_data(self, **kwargs):
-        context = super().get_context_data(**kwargs)
+    def get(self, request, *args, **kwargs):
+        """Load the holiday modal or close modals when the business hour is missing."""
         pk = self.kwargs.get("pk")
         try:
-            context["business_hour"] = BusinessHour.objects.get(pk=pk)
+            BusinessHour.objects.get(pk=pk)
         except BusinessHour.DoesNotExist:
-            context["business_hour"] = None
+            messages.error(request, _("The requested record does not exist."))
+            return HttpResponse(
+                "<script>closeDetailModal();closeContentModal();$('#reloadBusinessHourCardButton').click();</script>"
+            )
+        return super().get(request, *args, **kwargs)
+
+    def get_context_data(self, **kwargs):
+        """Add business hour context for the holiday modal."""
+        context = super().get_context_data(**kwargs)
+        pk = self.kwargs.get("pk")
+        context["business_hour"] = BusinessHour.objects.get(pk=pk)
         return context
 
 
 @method_decorator(htmx_required, name="dispatch")
 @method_decorator(
-    permission_required_or_denied("core.change_businesshour"), name="dispatch"
+    permission_required_or_denied(
+        ["core.change_businesshour", "core.view_holiday"], require_all=True
+    ),
+    name="dispatch",
 )
 class BusinessHourAddHolidayView(LoginRequiredMixin, HorillaSingleFormView):
     """Modal form to select and link unlinked all-users holidays to a business hour."""
@@ -327,12 +277,15 @@ class BusinessHourAddHolidayView(LoginRequiredMixin, HorillaSingleFormView):
     modal_height = False
     full_width_fields = ["holidays"]
 
-    return_response = HttpResponse(
-        "<script>closeModal();$('#reloadBusinessHourCardButton').click();$('#reloadHolidayModalButton').click();$('#reloadMessagesButton').click();</script>"
+    return_response = ScriptResponse(
+        close=True,
+        extra="$('#reloadBusinessHourCardButton').click();$('#reloadHolidayModalButton').click();",
+        msgs=True,
     )
 
     @cached_property
     def form_url(self):
+        """Return the URL for linking holidays to a business hour."""
         pk = self.kwargs.get("pk")
         return reverse_lazy("core:business_hour_add_holiday", kwargs={"pk": pk})
 
@@ -344,24 +297,61 @@ class BusinessHourHolidayReadonlyDetailView(HolidayDetailView):
 
     actions = []
 
+    def get(self, request, *args, **kwargs):
+        """Open readonly holiday detail or refresh modals when the holiday is missing."""
+        response = super().get(request, *args, **kwargs)
+        if not self.instance:
+            return HttpResponse(
+                "<script>"
+                "closeDetailModal();"
+                "$('#reloadHolidayModalButton').click();"
+                "$('#reloadBusinessHourCardButton').click();"
+                "$('#reloadMessagesButton').click();"
+                "</script>"
+            )
+        return response
+
 
 @method_decorator(htmx_required, name="dispatch")
 @method_decorator(
     permission_required_or_denied("core.change_businesshour"), name="dispatch"
 )
 class BusinessHourHolidayRemoveView(LoginRequiredMixin, View):
-    """Remove a single holiday from a business hour (HTMX POST, no confirmation)."""
+    """Remove a single holiday from a business hour (GET checks and confirms, POST removes)."""
 
-    def post(self, request, pk, holiday_pk):
+    def _get_linked_holiday(self, request, pk, holiday_pk):
+        """Return (business_hour, holiday), or None after queuing an error if it is gone."""
         try:
             bh = BusinessHour.objects.get(pk=pk)
-            holiday = Holiday.objects.get(pk=holiday_pk, company_id=bh.company_id)
+            holiday = bh.holidays.get(pk=holiday_pk)
         except Exception:
             messages.error(request, _("The requested holiday does not exist."))
+            return None
+        return bh, holiday
+
+    def get(self, request, pk, holiday_pk):
+        """Show the confirmation only if the holiday is still linked."""
+        if not self._get_linked_holiday(request, pk, holiday_pk):
+            return HttpResponse(
+                "<script>closeDeleteModeModal();"
+                "$('#reloadHolidayModalButton').click();"
+                "$('#reloadBusinessHourCardButton').click();"
+                "$('#reloadMessagesButton').click();</script>"
+            )
+        confirm_msg = escapejs(_("Are you sure you want to remove this holiday?"))
+        return HttpResponse(
+            f"""<span hx-post="{request.path}" hx-target="#deleteModeBox"
+            hx-trigger="confirmed" hx-on::load="hxConfirm(this,'{confirm_msg}')"></span>"""
+        )
+
+    def post(self, request, pk, holiday_pk):
+        """Remove a holiday from the business hour and refresh related UI."""
+        linked = self._get_linked_holiday(request, pk, holiday_pk)
+        if not linked:
             return HttpResponse(
                 "<script>closeDeleteModeModal();$('#reloadMessagesButton').click();</script>"
             )
-
+        bh, holiday = linked
         bh.holidays.remove(holiday)
         messages.success(request, f"{holiday.name} removed from business hour")
         return HttpResponse(

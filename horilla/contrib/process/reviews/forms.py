@@ -10,6 +10,7 @@ from horilla.auth.models import User
 # First party imports (Horilla)
 from horilla.contrib.core.models import HorillaContentType, Role
 from horilla.contrib.generics.forms import HorillaModelForm
+from horilla.core.exceptions import ValidationError
 from horilla.urls import reverse_lazy
 from horilla.utils.translation import gettext_lazy as _
 
@@ -27,7 +28,7 @@ class ReviewFieldsField(forms.Field):
             forms.SelectMultiple(
                 attrs={
                     "class": "js-example-basic-multiple headselect w-full h-full",
-                    "data-placeholder": _("Select field(s)"),
+                    "data-placeholder": _("Select Field(s)"),
                 }
             ),
         )
@@ -77,6 +78,18 @@ class ReviewFieldsField(forms.Field):
 
 class ReviewProcessForm(HorillaModelForm):
     """Form fro review process create and update"""
+
+    field_order = [
+        "title",
+        "model",
+        "review_fields",
+        "trigger_on_create",
+        "trigger_on_edit",
+        "notify_on_submission",
+        "notify_on_approval",
+        "notify_on_rejection",
+        "is_active",
+    ]
 
     # App-local endpoint so the swapped "Field" select keeps HTMX wiring.
     review_fields = ReviewFieldsField(required=True, label=_("Fields to Review"))
@@ -174,31 +187,23 @@ class ReviewProcessForm(HorillaModelForm):
                 getattr(field, "verbose_name", None)
                 or field.name.replace("_", " ").title()
             )
-            field_choices.append((field.name, str(verbose_name).title()))
+            field_choices.append((field.name, str(verbose_name)))
         return field_choices
 
     def clean_review_fields(self):
         """Ensure that at least one field is selected for review."""
         value = self.cleaned_data.get("review_fields")
         if not value:
-            raise forms.ValidationError(
-                _("Please select at least one field to review.")
-            )
+            raise ValidationError(_("Please select at least one field to review."))
         return value
 
     class Meta:
         """Meta class for ReviewProcessForm"""
 
         model = ReviewProcess
-        fields = [
-            "title",
-            "model",
-            "review_fields",
-            "notify_on_submission",
-            "notify_on_approval",
-            "notify_on_rejection",
-            "is_active",
-        ]
+        fields = "__all__"
+        exclude = ["method_title"]
+        keep_on_form = ["is_active"]
 
 
 class ReviewProcessRuleForm(HorillaModelForm):

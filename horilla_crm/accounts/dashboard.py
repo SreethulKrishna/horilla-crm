@@ -3,18 +3,20 @@
 # Standard library imports
 import logging
 
-# Third-party imports (Django)
-from django.utils.http import urlencode
-
-from horilla.contrib.dashboard.utils import DefaultDashboardGenerator
-from horilla.contrib.utils.methods import get_section_info_for_model
-
-# First-party / Horilla imports
+# First party imports (Horilla)
+from horilla.contrib.dashboard.utils import (
+    DefaultDashboardGenerator,
+    build_grouped_chart,
+)
 from horilla.db.models import Count
 from horilla.utils.choices import TABLE_FALLBACK_FIELD_TYPES
+from horilla.utils.translation import gettext_lazy as _
 
-# Local application imports
+# Local imports
 from .models import Account
+
+# Third-party imports (Django)
+
 
 logger = logging.getLogger(__name__)
 
@@ -70,23 +72,16 @@ def create_account_charts(self, queryset, model_info):
                 labels = [item[type_field] or "Unknown" for item in type_data]
                 data = [item["count"] for item in type_data]
 
-                section_info = get_section_info_for_model(queryset.model)
-                urls = []
-                for item in type_data:
-                    value = item[type_field] or "Unknown"
-                    query = urlencode(
-                        {
-                            "section": section_info["section"],
-                            "apply_filter": "true",
-                            "field": type_field,
-                            "operator": "exact",
-                            "value": value,
-                        }
+                urls = [
+                    self.list_url(
+                        queryset.model,
+                        [(type_field, "exact", item[type_field] or "Unknown")],
                     )
-                    urls.append(f"{section_info['url']}?{query}")
+                    for item in type_data
+                ]
 
                 return {
-                    "title": "Accounts by Account Type",
+                    "title": _("Accounts by Account Type"),
                     "type": "pie",
                     "data": {
                         "labels": labels,
@@ -102,27 +97,32 @@ def create_account_charts(self, queryset, model_info):
     return None
 
 
-def account_table_func(generator, model_info):
-    """Generate table context for all accounts."""
-    return generator.build_table_context(
-        model_info=model_info,
-        title="Accounts",
-        filter_kwargs={},
-        no_found_img="assets/img/not-found-list.svg",
-        no_record_msg="No accounts found.",
-        view_id="accounts_dashboard_list",
+def create_top_accounts_chart(self, queryset, model_info):
+    """The accounts that bring in the most revenue."""
+    return build_grouped_chart(
+        queryset,
+        "name",
+        _("Top Accounts by Revenue"),
+        "bar",
+        _("Account"),
+        value_field="annual_revenue",
+        limit=8,
     )
 
 
 DefaultDashboardGenerator.extra_models.append(
     {
         "model": Account,
-        "name": "Accounts",
+        "name": _("Accounts"),
         "icon": "fa-building",
         "color": "indigo",
-        "include_kpi": True,
-        "chart_func": create_account_charts,
-        "table_func": account_table_func,
+        "order": 5,
+        "chart_titles": [_("Top Accounts by Revenue")],
+        "chart_keys": ["chart.top_accounts"],
+        "chart_descriptions": [_("Accounts with the highest annual revenue")],
+        # Not for the personal dashboard.
+        "scopes": ["admin", "manager"],
+        "chart_func": create_top_accounts_chart,
         "table_fields_func": account_table_fields,
     }
 )

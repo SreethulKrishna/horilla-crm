@@ -3,9 +3,8 @@ This module registers Floating, Settings, My Settings, and Main Section menus
 for the Horilla CRM Contacts app
 """
 
+# First party imports (Horilla)
 from horilla.menu import MAIN_CONTENT_HX_ATTRS, floating_menu, sub_section_menu
-
-# First-party / Horilla imports
 from horilla.urls import reverse_lazy
 from horilla.utils.translation import gettext_lazy as _
 
@@ -18,13 +17,13 @@ class ContactFloating:
     """Configuration for the Contact floating menu."""
 
     title = Contact()._meta.verbose_name
-    url = reverse_lazy("contacts:contact_create_form")
+    url = reverse_lazy("contacts:contact_single_create_form")
     icon = "/assets/icons/contact.svg"
     items = {
         "hx-target": "#modalBox",
         "hx-swap": "innerHTML",
         "onclick": "openModal()",
-        "perm": ["contacts.add_contact"],
+        "perm": ["contacts.add_contact", "contacts.add_own_contact"],
     }
 
 

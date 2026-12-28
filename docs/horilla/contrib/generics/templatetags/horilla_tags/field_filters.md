@@ -17,7 +17,7 @@ The module has:
 - a few `@register.simple_tag` helpers for richer HTML output and dynamic field rendering
 Common integrations:
 - `_shared` helpers for date/time + FK display
-- Django HTML safety utilities (`format_html`, `escape`, `mark_safe`)
+- Horilla HTML safety utilities from `horilla.utils.html` (`format_html`, `escape`; `mark_safe` remains from Django when needed)
 - model metadata introspection (`_meta`)
 ---
 ## Core internal helper
@@ -85,6 +85,8 @@ Useful where day-first formatting is desired in readonly contexts.
 - `getter(obj, attr)` / `getattribute(obj, attr)` -> safe attr access
 - `get_user_pk(obj)` -> returns `obj.pk` or value
 - `wrap_in_list(value)` -> dict -> `[dict]` helper for permission tag reuse
+- `file_url(value)` -> the URL of a stored file, a plain URL string as it is, or `""` when there is no file (instead of raising `ValueError` on an empty file); used for the image preview of the inline edit form
+- `select_ph(label)` / `enter_ph(label)` -> the generic "Select <Label>" / "Enter <Label>" placeholders (`select_placeholder` / `enter_placeholder`)
 These utilities reduce template complexity for common manipulations.
 ---
 ## Group 3: Form/step helpers
@@ -120,7 +122,7 @@ Supports three modes:
 Important details:
 - interpolates action attrs with `_format_string(...)`
 - translates tooltip text
-- uses `format_html` + escaping for safety
+- uses `format_html` (from `horilla.utils.html`) + escaping for safety
 - retains flexible attrs payload via `mark_safe(attrs)`
 Designed for reusable action-cell rendering in list tables.
 ---
@@ -158,10 +160,25 @@ These support related-list cards/actions in detail templates.
   - resolves verbose name via dynamic model lookup
   - falls back to humanized field name on errors
   - currently uses placeholder app label `"your_app_name"` in lookup logic (important caveat)
+- `field_icon(obj, field_name)` -> the Font Awesome class the model of `obj` declares for `field_name` in `FIELD_ICONS`, or `""` (calls `generics.methods.get_field_icon(obj.__class__, field_name)`). The card view draws it in place of the "Label:" text.
+- `detail_columns(columns, show_subtitle=True)` -> the columns shown as icon rows: `columns[2:]` when the subtitle is shown, else `columns[1:]` (the first column is always the title). Used by `partials/kanban_items.html` as `item.display_columns|detail_columns:show_subtitle`.
+
+```django
+{% with icon=data|field_icon:"email" %}{% if icon %}<i class="fa-solid {{ icon }}"></i>{% endif %}{% endwith %}
+```
+
+---
+## Group 9: Extension-supplied fields
+- `extension_field(instance, field_name)` -> value of a field contributed by another app (e.g. a user-defined custom field) as text, resolved by the condition-field provider/extension that owns `field_name`; empty string when no app owns it or it can't be resolved
+Example:
+```django
+{{ instance|extension_field:"cf_1" }}
+```
+`horilla_tags` is registered as a template builtin, so the filter works in every template — including mail, notification, automation and workflow templates rendered with an `instance` in the context. The mail / notification "Insert Fields" modal inserts this syntax for such fields.
 ---
 ## Safety and escaping model
 The module mixes strong escaping with controlled safe output:
-- `format_html` and `escape` used for structured HTML generation
+- `format_html` and `escape` (from `horilla.utils.html`) used for structured HTML generation
 - `mark_safe` used where prebuilt attrs/HTML fragments are intentionally trusted
 When reusing helpers, ensure upstream strings passed into safe channels are controlled.
 ---

@@ -4,20 +4,23 @@
 import logging
 import traceback
 
-# Third-party imports (Django)
-from django.utils.text import slugify
-from django.views.generic import View
-
 # First party imports (Horilla)
 from horilla.apps import apps
-from horilla.db.models import CharField, EmailField, ForeignKey, URLField
+from horilla.db.models import EmailField, ForeignKey, URLField
 from horilla.shortcuts import redirect, render
-from horilla.utils.choices import TABLE_FALLBACK_FIELD_TYPES
 from horilla.utils.decorators import method_decorator, permission_required_or_denied
+from horilla.utils.text import value_key
 from horilla.utils.translation import gettext_lazy as _
+from horilla.views.generic import View
+
+from .base import IMPORT_EXCLUDED_FIELDS, get_import_excluded_fields
 
 # Local imports
-from .base import IMPORT_EXCLUDED_FIELDS
+from .fk_matching import DEFAULT, match_by_options, valid_match_by
+from .step3 import ImportStep3View
+
+# Third-party imports (Django)
+
 
 logger = logging.getLogger(__name__)
 
@@ -67,9 +70,21 @@ class ImportStep2View(View):
         choice_mappings = import_data.get("choice_mappings", {})
         fk_mappings = import_data.get("fk_mappings", {})
 
-        # Merge auto mappings with manual mappings
-        current_mappings = auto_mappings.copy()
-        current_mappings.update(field_mappings)
+        # Once step 2 has been submitted, the saved mappings are the user's final choice:
+        # a field they cleared is simply missing from them, so the automatic guesses must
+        # not fill it again. Before that, start from the automatic guesses.
+        if "field_mappings" in import_data:
+            current_mappings = dict(field_mappings)
+        else:
+            current_mappings = auto_mappings.copy()
+            current_mappings.update(field_mappings)
+
+        saved_match_by = import_data.get("fk_match_by", {})
+        for info in model_fields:
+            if info["is_foreign_key"]:
+                info["match_by"] = valid_match_by(
+                    info["foreign_key_model"], saved_match_by.get(info["name"], DEFAULT)
+                )
 
         return render(
             request,
@@ -81,6 +96,9 @@ class ImportStep2View(View):
                 "module": module,
                 "app_label": app_label,
                 "auto_mappings": current_mappings,
+                # The original automatic guesses, to tell "Auto Mapped" from a column the
+                # user picked by hand.
+                "auto_guess": auto_mappings,
                 "auto_choice_mappings": auto_choice_mappings,
                 "auto_fk_mappings": auto_fk_mappings,
                 "replace_values": replace_values,
@@ -99,7 +117,7 @@ class ImportStep2View(View):
             model = apps.get_model(app_label, module_name)
             fields = []
             for field in model._meta.fields:
-                if field.name in IMPORT_EXCLUDED_FIELDS:
+                if field.name in get_import_excluded_fields(model):
                     continue
                 if not getattr(field, "editable", True):
                     continue
@@ -114,7 +132,7 @@ class ImportStep2View(View):
 
                 field_info = {
                     "name": field.name,
-                    "verbose_name": field.verbose_name.title(),
+                    "verbose_name": field.verbose_name,
                     "required": not field.null and not field.blank,
                     "field_type": field_type,
                     "is_choice_field": False,
@@ -124,16 +142,19 @@ class ImportStep2View(View):
                     "foreign_key_choices": [],
                 }
                 # Handle ChoiceField
-                if isinstance(field, CharField) and field.choices:
+                if field.choices:
                     field_info["is_choice_field"] = True
                     field_info["choices"] = [
-                        {"value": value, "label": label}
-                        for value, label in field.choices
+                        {"value": str(value), "label": label}
+                        for value, label in field.flatchoices
                     ]
                 # Handle ForeignKey
                 elif isinstance(field, ForeignKey):
                     field_info["is_foreign_key"] = True
                     field_info["foreign_key_model"] = field.related_model
+                    field_info["match_by_options"] = match_by_options(
+                        field.related_model
+                    )
                     related_instances = field.related_model.objects.all()
                     field_info["foreign_key_choices"] = [
                         {"id": instance.pk, "display": str(instance)}
@@ -175,6 +196,7 @@ class ImportStep2View(View):
             replace_values = {}
             choice_mappings = {}
             fk_mappings = {}
+            posted_match_by = {}
             validation_errors = {}
 
             model_fields = self.get_model_fields(module, app_label)
@@ -202,6 +224,8 @@ class ImportStep2View(View):
                     field_name = key.replace("replace_", "")
                     if value:
                         replace_values[field_name] = value
+                elif key.startswith("match_by_"):
+                    posted_match_by[key.replace("match_by_", "", 1)] = value
                 elif key.startswith("choice_mapping_") or key.startswith("fk_mapping_"):
                     is_choice = key.startswith("choice_mapping_")
                     prefix = "choice_mapping_" if is_choice else "fk_mapping_"
@@ -222,6 +246,28 @@ class ImportStep2View(View):
                             target_dict[field_name] = {}
                         target_dict[field_name][slugified_value] = value
 
+            # Keep only fields this screen offers; ignore anything else posted.
+            field_mappings = {
+                k: v for k, v in field_mappings.items() if k in field_lookup
+            }
+            replace_values = {
+                k: v for k, v in replace_values.items() if k in field_lookup
+            }
+            choice_mappings = {
+                k: v for k, v in choice_mappings.items() if k in field_lookup
+            }
+            fk_mappings = {k: v for k, v in fk_mappings.items() if k in field_lookup}
+
+            # How each foreign-key column identifies its records (name, ID, ...)
+            fk_match_by = {}
+            for field_name, info in field_lookup.items():
+                if info["is_foreign_key"]:
+                    fk_match_by[field_name] = valid_match_by(
+                        info["foreign_key_model"],
+                        posted_match_by.get(field_name, DEFAULT),
+                    )
+                    info["match_by"] = fk_match_by[field_name]
+
             for field_name, file_header in field_mappings.items():
                 if field_name not in field_lookup:
                     continue
@@ -240,7 +286,7 @@ class ImportStep2View(View):
                     # Check if all file values have mappings
                     unmapped_values = []
                     for file_val in file_values:
-                        if file_val and slugify(file_val) not in mapped_values:
+                        if file_val and value_key(file_val) not in mapped_values:
                             unmapped_values.append(file_val)
 
                     if unmapped_values:
@@ -268,7 +314,7 @@ class ImportStep2View(View):
 
                     unmapped_values = []
                     for file_val in file_values:
-                        if file_val and slugify(file_val) not in mapped_fks:
+                        if file_val and value_key(file_val) not in mapped_fks:
                             unmapped_values.append(file_val)
 
                     if unmapped_values:
@@ -428,67 +474,6 @@ class ImportStep2View(View):
                             }
                         )
 
-                elif (
-                    field_type in TABLE_FALLBACK_FIELD_TYPES[:2]
-                ):  # [CharField, TextField]
-                    sample_values = [
-                        v for v in file_values[:10] if v and str(v).strip()
-                    ]
-
-                    date_count = sum(
-                        1 for val in sample_values if self.is_valid_date_format(val)
-                    )
-                    email_count = sum(
-                        1 for val in sample_values if self.is_valid_email(val)
-                    )
-                    number_count = sum(
-                        1
-                        for val in sample_values
-                        if self.is_valid_number(val, "FloatField")
-                    )
-
-                    total_samples = len(sample_values)
-                    if total_samples > 0:
-                        if date_count / total_samples >= 0.8:
-                            if field_name not in validation_errors:
-                                validation_errors[field_name] = []
-                            validation_errors[field_name].append(
-                                _(
-                                    "Error: '%(field)s' is a TEXT field, but file column '%(column)s' appears to contain DATES. Consider mapping to a DateField instead."
-                                )
-                                % {
-                                    "field": field["verbose_name"],
-                                    "column": file_header,
-                                }
-                            )
-
-                        # If 80% or more values look like emails
-                        elif email_count / total_samples >= 0.8:
-                            if field_name not in validation_errors:
-                                validation_errors[field_name] = []
-                            validation_errors[field_name].append(
-                                _(
-                                    "Error: '%(field)s' is a TEXT field, but file column '%(column)s' appears to contain EMAIL addresses. Consider mapping to an EmailField instead."
-                                )
-                                % {
-                                    "field": field["verbose_name"],
-                                    "column": file_header,
-                                }
-                            )
-
-                        elif number_count / total_samples >= 0.8:
-                            if field_name not in validation_errors:
-                                validation_errors[field_name] = []
-                            validation_errors[field_name].append(
-                                _(
-                                    "Error: '%(field)s' is a TEXT field, but file column '%(column)s' appears to contain NUMBERS. Consider mapping to a numeric field instead."
-                                )
-                                % {
-                                    "field": field["verbose_name"],
-                                    "column": file_header,
-                                }
-                            )
-
             # Validate required fields are mapped
             for field in model_fields:
                 if field["required"]:
@@ -510,7 +495,11 @@ class ImportStep2View(View):
                         )
                         continue
 
-            if validation_errors:
+            # "Skip errors" lets the user continue without fixing every value
+            # mapping; rows with unmapped values fail at import time and are
+            # listed in the import error file instead.
+            skip_errors = request.POST.get("skip_errors") == "1"
+            if validation_errors and not skip_errors:
                 return render(
                     request,
                     "import/import_step2.html",
@@ -521,6 +510,7 @@ class ImportStep2View(View):
                         "module": module,
                         "app_label": app_label,
                         "auto_mappings": field_mappings,
+                        "auto_guess": import_data.get("auto_mappings", {}),
                         "auto_choice_mappings": import_data.get(
                             "auto_choice_mappings", {}
                         ),
@@ -529,6 +519,16 @@ class ImportStep2View(View):
                         "choice_mappings": choice_mappings,
                         "fk_mappings": fk_mappings,
                         "validation_errors": validation_errors,
+                        # Open the first field with an error as the page is built, so the
+                        # card is there on first paint instead of popping in afterwards.
+                        "open_field": next(
+                            (
+                                f["name"]
+                                for f in model_fields
+                                if f["name"] in validation_errors
+                            ),
+                            "",
+                        ),
                         "single_import": single_import,
                         "selected_module": model_name,
                     },
@@ -549,12 +549,16 @@ class ImportStep2View(View):
             import_data["replace_values"] = replace_values
             import_data["choice_mappings"] = choice_mappings
             import_data["fk_mappings"] = fk_mappings
+            import_data["fk_match_by"] = fk_match_by
             request.session["import_data"] = import_data
 
             return render(
                 request,
                 "import/import_step3.html",
                 {
+                    **ImportStep3View.file_timezone_context(
+                        request, import_data, module, app_label
+                    ),
                     "module": module,
                     "model_fields": model_fields,
                     "app_label": app_label,

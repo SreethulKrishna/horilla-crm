@@ -8,9 +8,9 @@ from functools import cached_property
 
 # Third-party imports (Django)
 from django.contrib import messages
-from django.contrib.auth.mixins import LoginRequiredMixin
-from django.views import View
 
+# First party imports (Horilla)
+from horilla.auth.mixins import LoginRequiredMixin
 from horilla.contrib.generics.views import (
     HorillaListView,
     HorillaNavView,
@@ -18,9 +18,6 @@ from horilla.contrib.generics.views import (
     HorillaSingleFormView,
     HorillaView,
 )
-from horilla.http import HttpResponse, JsonResponse
-
-# First party imports (Horilla)
 from horilla.urls import reverse_lazy
 from horilla.utils.decorators import (
     htmx_required,
@@ -29,6 +26,8 @@ from horilla.utils.decorators import (
     permission_required_or_denied,
 )
 from horilla.utils.translation import gettext_lazy as _
+from horilla.views.generic import View
+from horilla.web import HxTriggerResponse, JsonResponse, ScriptResponse
 
 # Local imports
 from .filters import ShortKeyFilter
@@ -38,12 +37,20 @@ from .models import ShortcutKey
 logger = logging.getLogger(__name__)
 
 
+@method_decorator(
+    permission_required_or_denied(
+        ["keys.view_shortcutkey", "keys.view_own_shortcutkey"],
+        wrapper_id="short-key-view",
+    ),
+    name="dispatch",
+)
 class ShortKeyView(LoginRequiredMixin, HorillaView):
     """
     TemplateView for short key view.
     """
 
-    template_name = "short_key_view.html"
+    template_name = "settings/my_settings_list_shell.html"
+    view_id = "short-key-view"
     nav_url = reverse_lazy("keys:short_key_nav")
     list_url = reverse_lazy("keys:short_key_list")
 
@@ -59,6 +66,7 @@ class ShortKeyNavbar(LoginRequiredMixin, HorillaNavView):
     """
 
     nav_title = _("Short Keys")
+    nav_description = _("Create keyboard shortcuts for quick access to actions.")
     search_url = reverse_lazy("keys:short_key_list")
     main_url = reverse_lazy("keys:short_key_view")
     filterset_class = ShortKeyFilter
@@ -69,7 +77,6 @@ class ShortKeyNavbar(LoginRequiredMixin, HorillaNavView):
     model_name = "ShortcutKey"
     model_app_label = "keys"
     nav_width = False
-    gap_enabled = False
 
     @cached_property
     def new_button(self):
@@ -78,7 +85,7 @@ class ShortKeyNavbar(LoginRequiredMixin, HorillaNavView):
             "keys.add_own_shortcutkey"
         ) or self.request.user.has_perm("keys.create_shortcutkey"):
             return {
-                "url": f"""{ reverse_lazy('keys:short_key_create')}?new=true""",
+                "url": f"""{reverse_lazy("keys:short_key_create")}?new=true""",
                 "attrs": {"id": "short-key-create"},
             }
         return None
@@ -99,20 +106,38 @@ class ShortKeyListView(LoginRequiredMixin, HorillaListView):
     filterset_class = ShortKeyFilter
     search_url = reverse_lazy("keys:short_key_list")
     main_url = reverse_lazy("keys:short_key_view")
-    table_width = False
     bulk_update_option = False
     bulk_export_option = False
     store_ordered_ids = True
-    table_height_as_class = "h-[calc(_100vh_-_320px_)]"
     list_column_visibility = False
 
-    columns = [(_("Page"), "page_display"), (_("Key"), "custom_key_col")]
+    @cached_property
+    def no_record_add_button(self):
+        """
+        Get the configuration for the "Add" button when no record exist.
+        """
+        if self.request.user.has_perm(
+            "keys.add_own_shortcutkey"
+        ) or self.request.user.has_perm("keys.create_shortcutkey"):
+            return {
+                "url": f"""{reverse_lazy("keys:short_key_create")}?new=true""",
+                "attrs": 'id="short-key-create"',
+            }
+        return None
 
-    def get_queryset(self):
-        """Return shortcut keys filtered by the logged-in user."""
-        queryset = super().get_queryset()
-        user_id = self.request.user
-        return queryset.filter(user=user_id) if user_id else queryset.none()
+    columns = [("page", "page_display"), ("key", "custom_key_col")]
+
+    @property
+    def queryset(self):
+        """Shortcut keys of the logged-in user across all companies.
+
+        Exposed as ``queryset`` (not a ``get_queryset`` override) so the base
+        list view still applies search, filters and sorting on top of it.
+        """
+        user = self.request.user
+        if not user:
+            return self.model.all_objects.none()
+        return self.model.all_objects.filter(user=user)
 
     actions = [
         {
@@ -157,7 +182,6 @@ class ShortKeyFormView(LoginRequiredMixin, HorillaSingleFormView):
     model = ShortcutKey
     form_class = ShortcutKeyForm
     modal_height = False
-    form_title = _("Short Key")
     full_width_fields = ["page"]
     hidden_fields = ["is_active", "user", "company"]
 
@@ -170,11 +194,10 @@ class ShortKeyFormView(LoginRequiredMixin, HorillaSingleFormView):
         return reverse_lazy("keys:short_key_create")
 
     def get_initial(self):
-        """Set initial form data with current user and active company."""
+        """Set initial form data with current user and their assigned company."""
         initial = super().get_initial()
         initial["user"] = self.request.user
-        company = getattr(self.request, "active_company", None)
-        initial["company"] = company
+        initial["company"] = getattr(self.request.user, "company", None)
         return initial
 
     def get_form_kwargs(self):
@@ -186,21 +209,15 @@ class ShortKeyFormView(LoginRequiredMixin, HorillaSingleFormView):
         pk = kwargs.get("pk")
         if pk:
             try:
-                self.model.objects.get(pk=pk)
+                self.model.all_objects.get(pk=pk)
             except self.model.DoesNotExist:
-                messages.error(request, "The requested data does not exist.")
-                return HttpResponse("<script>$('reloadButton').click();</script>")
+                messages.error(request, _("The requested data does not exist."))
+                return ScriptResponse(reload=True)
 
         return super().get(request, *args, **kwargs)
 
 
 @method_decorator(htmx_required, name="dispatch")
-@method_decorator(
-    permission_required_or_denied(
-        ["keys.delete_shortcutkey", "keys.delete_own_shortcutkey"], modal=True
-    ),
-    name="dispatch",
-)
 class ShortcutKeyDeleteView(LoginRequiredMixin, HorillaSingleDeleteView):
     """View to handle deletion of shortcut keys."""
 
@@ -208,7 +225,7 @@ class ShortcutKeyDeleteView(LoginRequiredMixin, HorillaSingleDeleteView):
 
     def get_post_delete_response(self):
         """Return HTMX response to reload shortcut key list after deletion."""
-        return HttpResponse("<script>htmx.trigger('#reloadButton','click');</script>")
+        return HxTriggerResponse()
 
 
 class ShortKeyDataView(LoginRequiredMixin, View):
@@ -226,7 +243,7 @@ class ShortKeyDataView(LoginRequiredMixin, View):
                 "section": sk.get_section(),
                 "title": sk.get_page_title(),
             }
-            for sk in request.user.shortcut_keys.all()
+            for sk in ShortcutKey.all_objects.filter(user=request.user)
         ]
 
         return JsonResponse({"shortcuts": shortcuts})

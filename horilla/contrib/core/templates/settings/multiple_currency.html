@@ -1,5 +1,4 @@
-{% load static i18n horilla_tags %}
-<div id="currency-view-container" class="ps-3">
+<div id="currency-view-container" class="h-full min-h-0 w-full flex flex-col">
     <button
         id="reloadCurrencyButton"
         hidden
@@ -11,194 +10,282 @@
     </button>
 
     {% if not has_company %}
-        <div class="flex justify-between items-center h-20"></div>
-        <img
-            src="{% static 'assets/img/activate-company.svg' %}"
-            alt="{% trans 'Activate company' %}"
-            class="w-60 m-auto mb-4 mt-5"
-        >
-        <p class="text-sm text-center mb-3">
-            {% trans "Please create or activate your company." %}
-        </p>
+        {% include "components/empty_states/activate_company.html" %}
     {% else %}
         {% has_perm "core.add_multiplecurrency" as add_currency %}
         {% has_perm "core.view_multiplecurrency" as view_currency %}
         {% has_perm "core.change_multiplecurrency" as change_currency %}
-        {% has_perm "core.change_company" as change_company %}
-        {% has_perm "core.view_datedconversionrate" as view_datedconversion %}
-        {% has_perm "core.add_datedconversionrate" as add_datedconversion %}
+        {% has_perm "core.view_multiplecurrency" as view_datedconversion %}
+        {% has_perm "core.change_multiplecurrency" as add_datedconversion %}
 
-        {% if cmp.activate_multiple_currencies and request.GET.dated_exchange == 'true' and view_datedconversion %}
-            <div class="flex flex-wrap justify-between items-center h-14">
-                <div class="flex gap-2 items-center">
-                    <button
-                        class="text-sm items-center mb-2 mt-2 text-primary-600"
-                        hx-get="{% url 'core:multiple_currency' %}"
-                        hx-target="#inner-tab-currency-view-content"
-                        hx-swap="innerHTML"
-                        hx-push-url="?dated_exchange=false"
-                    >
-                        <i class="fas fa-arrow-left mr-2"></i>
-                    </button>
-                    <h3 class="text-md font-semibold">{% trans  'Dated Exchange  Rates' %}</h3>
-                </div>
-                <div class="relative flex gap-2 justify-items-center">
-                    <select
-                        class="js-example-basic-single headselect"
-                        name="start_date"
-                        hx-get="{% url 'core:dated_currency_list_view' %}"
-                        hx-target="#dated-currency-list"
-                        hx-trigger="change"
-                        class="border rounded p-2"
-                    >
-                        <option value="">{% trans 'Select a Date Range' %}</option>
-                        {% for range in date_ranges %}
-                            <option
-                                value="{{ range.start_date|date:'Y-m-d' }}"
-                                {% if request.GET.start_date == range.start_date|date:'Y-m-d' or selected_start_date == range.start_date %}
-                                    selected
-                                {% endif %}
-                            >
-                                {{ range.display }}
-                            </option>
-                        {% endfor %}
-                    </select>
-                    {% if   add_datedconversion %}
-                        <button
-                            id="exchange-rates-btn"
-                            class="w-full text-sm px-4 py-2 bg-primary-600 rounded-md hover:bg-primary-800 transition duration-300 text-[white]"
-                            hx-get="{% url 'core:dated_conversion_rate_view' %}"
-                            hx-target="#modalBox"
-                            hx-swap="innerHTML"
-                            hx-on:click="openModal();"
-                        >
-                            {% trans 'New Exchange Rates' %}
-                        </button>
-                    {% endif %}
-                </div>
-            </div>
-            <p class="text-sm mb-3">
-                {{ obj|verbose_name:"is_default" }} &nbsp : &nbsp
-                <span class="font-semibold">{{ obj.get_currency_display }} - ({{ obj.currency }})</span>
-            </p>
-            {% if cmp.activate_multiple_currencies and request.GET.dated_exchange == 'true' %}
-                <div
-                    id="dated-currency-list"
-                    hx-get="{% url 'core:dated_currency_list_view' %}"
-                    hx-trigger="load"
-                    hx-vals='js:{start_date: document.querySelector("select[name=start_date]").value}'
+            <div class="flex flex-wrap gap-y-2 justify-between mb-2 flex-shrink-0">
+                <ul
+                    id="currency-subtabs"
+                    class="flex gap-2 text-sm font-normal text-gray-500 dark:text-gray-400"
+                    role="tablist"
+                    aria-label="{% trans 'Currency management' %}"
                 >
-                </div>
-            {% endif %}
-        {% else %}
-            <div class="flex flex-wrap justify-between items-center h-14">
-                <h3 class="text-md font-semibold">{% trans  'Currency Management' %}</h3>
-                {% if cmp.activate_multiple_currencies %}
-                    <div class="flex gap-2 justify-items-center">
-                        {% if add_currency %}
-                            <button
-                                id="add-currency-btn"
-                                class="text-sm px-4 py-2 bg-primary-600 rounded-md hover:bg-primary-800 transition duration-300 text-[white]"
-                                hx-get="{% url 'core:add_currency' %}"
-                                hx-target="#modalBox"
-                                hx-swap="innerHTML"
-                                onclick="openModal()"
+                    <li>
+                        <button
+                            type="button"
+                            role="tab"
+                            id="tab-trigger-currency-settings"
+                            aria-controls="panel-currency-settings"
+                            aria-selected="{% if initial_panel == 'settings' %}true{% else %}false{% endif %}"
+                            class="cur-tab-btn inline-flex items-center px-3 py-1 {% if initial_panel == "settings" %}text-white bg-primary-600{% else %}bg-primary-200 text-primary-600{% endif %} rounded-sm text-xs"
+                            onclick="window.switchCurrencyPanel('settings')"
+                        >
+                            {% trans "Rates & Formatting" %}
+                        </button>
+                    </li>
+                    {% if cmp.activate_multiple_currencies %}
+                    <li>
+                        <button
+                            type="button"
+                            role="tab"
+                            id="tab-trigger-currency-list"
+                            aria-controls="panel-currency-list"
+                            aria-selected="false"
+                            class="cur-tab-btn inline-flex items-center px-3 py-1 {% if initial_panel == "list" %}text-white bg-primary-600{% else %}bg-primary-200 text-primary-600{% endif %} rounded-sm text-xs"
+                            onclick="window.switchCurrencyPanel('list', true)"
+                        >
+                            {% trans "Currencies" %}
+                        </button>
+                    </li>
+                    {% if view_datedconversion and currency_count > 1 %}
+                    <li>
+                        <button
+                            type="button"
+                            role="tab"
+                            id="tab-trigger-currency-dated"
+                            aria-controls="panel-currency-dated"
+                            aria-selected="false"
+                            class="cur-tab-btn inline-flex items-center px-3 py-1 {% if initial_panel == "dated" %}text-white bg-primary-600{% else %}bg-primary-200 text-primary-600{% endif %} rounded-sm text-xs"
+                            onclick="window.switchCurrencyPanel('dated', true)"
+                        >
+                            {% trans "Dated Exchange Rates" %}
+                        </button>
+                    </li>
+                    {% endif %}
+                    {% endif %}
+                </ul>
+            </div>
+            <div id="panel-currency-settings" role="tabpanel" aria-labelledby="tab-trigger-currency-settings" class="{% if initial_panel != 'settings' %}hidden {% endif %}flex-1 min-h-0 overflow-y-auto">
+            <div class="mb-4 rounded-md border border-primary-300 flex-shrink-0">
+                <h3 class="text-sm font-semibold bg-primary-100 text-primary-600 rounded-t-md p-3">{% trans "General" %}</h3>
+                <div class="grid grid-cols-1 md:grid-cols-3 gap-4 p-4 items-start">
+                    <div>
+                        {% trans "The currency every other currency is converted from. Changing it recalculates all conversion rates." as t_help %}
+                        {% include "settings/_currency_label.html" with label=obj|verbose_name:"is_default" help=t_help %}
+                        {% if change_currency and cmp.activate_multiple_currencies and currency_count > 1 %}
+                            <select
+                                id="default-currency-select"
+                                class="js-example-basic-single headselect w-full"
+                                data-current="{{ obj.pk }}"
+                                data-url-template="{% url 'core:change_default_currency' 0 %}"
+                                hx-post=""
+                                hx-trigger="confirmed"
+                                hx-swap="none"
                             >
-                                {% trans 'Add Currency' %}
-                            </button>
-                        {% endif %}
-                        {% if currencies.count > 1 and change_currency or currencies.count > 1 and view_datedconversion %}
-                            <div class="relative dropdown-wrapper">
-                                <button
-                                    id="dropdownLeftEndButton"
-                                    type="button"
-                                    class="border border-[#e9e9e9] text-sm px-4 py-2 rounded-md transition duration-300"
-                                >
-                                    <img src="/static/assets/icons/dots.svg" alt="{% trans 'Dropdown' %}" width="4">
-                                </button>
-                                <div class="dropdown-content absolute z-10 bg-white border-primary-300 rounded-lg [box-shadow:0px_0px_20px_0px_rgb(0_0_0_/_8%)] min-w-[200px] py-2 right-0">
-                                    <ul class="text-sm">
-                                        {% if change_currency and change_company and currencies.count > 1 %}
-                                            <li>
-                                                <a
-                                                    class="px-4 py-1.5 hover:text-primary-600 cursor-pointer transition duration-300 text-sm gap-4 items-center flex w-full"
-                                                    hx-get="{% url 'core:change_default_currency_view' %}"
-                                                    hx-target="#modalBox"
-                                                    hx-swap="innerHTML"
-                                                    hx-on:click="openModal();"
-                                                >
-                                                    {% trans 'Change Default Currency' %}
-                                                </a>
-                                            </li>
-                                        {% endif %}
-                                        {% if change_currency and currencies.count > 1 %}
-                                            <li>
-                                                <a
-                                                    class="px-4 py-1.5 hover:text-primary-600 cursor-pointer transition duration-300 text-sm gap-4 items-center flex w-full"
-                                                    hx-get="{% url 'core:conversion_rate_view' %}"
-                                                    hx-target="#modalBox"
-                                                    hx-swap="innerHTML"
-                                                    hx-on:click="openModal();"
-                                                >
-                                                    {% trans 'Edit Conversion Rates' %}
-                                                </a>
-                                            </li>
-                                        {% endif %}
-                                        {% if view_datedconversion and currencies.count > 1 %}
-                                            <li>
-                                                <a
-                                                    class="px-4 py-1.5 hover:text-primary-600 cursor-pointer transition duration-300 text-sm gap-4 items-center flex w-full"
-                                                    hx-get="{% url 'core:multiple_currency' %}?dated_exchange=true"
-                                                    hx-target="#inner-tab-currency-view-content"
-                                                    hx-swap="innerHTML"
-                                                    hx-push-url="?dated_exchange=true"
-                                                >
-                                                    {% trans 'Dated Exchange Rates' %}
-                                                </a>
-                                            </li>
-                                        {% endif %}
-                                    </ul>
-                                </div>
+                                {% for c in currencies %}
+                                    <option value="{{ c.pk }}" {% if c.pk == obj.pk %}selected{% endif %}>
+                                        {{ c.get_currency_display }} - ({{ c.currency }})
+                                    </option>
+                                {% endfor %}
+                            </select>
+                            <script>
+                                (function () {
+                                    var sel = document.getElementById("default-currency-select");
+                                    if (!sel || sel.dataset.bound) return;
+                                    sel.dataset.bound = "1";
+                                    $(sel).on("change", function () {
+                                        var current = sel.dataset.current;
+                                        var value = sel.value;
+                                        if (!value || value === current) return;
+                                        // Same confirmation and endpoint as the Default Currency checkbox in the list
+                                        sel.setAttribute("hx-post", sel.dataset.urlTemplate.replace(/0\/$/, value + "/"));
+                                        htmx.process(sel);
+                                        hxConfirm(sel, "{% trans 'Are you sure you want to change the default currency? The previous default will be unset.' %}");
+                                        // Show the current default again; a confirmed change reloads the tab.
+                                        $(sel).val(current).trigger("change.select2");
+                                    });
+                                })();
+                            </script>
+                        {% else %}
+                            <div class="text-color-600 px-3 font-normal w-full border border-dark-50 bg-gray-50 rounded-md text-sm cursor-default break-words h-[38px] flex items-center">
+                                {{ obj.get_currency_display }} - ({{ obj.currency }})
                             </div>
                         {% endif %}
                     </div>
-                {% endif %}
-            </div>
-            <p class="text-sm mb-3">
-                {{ obj|verbose_name:"is_default" }} &nbsp : &nbsp
-                <span class="font-semibold">
-                    {{ obj.get_currency_display }} - ({{ obj.currency }})
-                </span>
-            </p>
-            {% if  change_company %}
-                <div class="text-sm font-semibold flex gap-2 relative mb-3">
-                    {% trans 'Enable Multiple Currency' %}
-                    <label class="inline-flex items-center cursor-pointer">
-                        <input
-                            type="checkbox"
-                            value=""
-                            class="sr-only peer"
-                            {% if cmp.activate_multiple_currencies %}
-                                checked
-                            {% endif %}
-                            hx-post="{% url 'core:multiple_currency' %}"
-                            hx-trigger="change"
-                            hx-target="#currency-view-container"
-                            hx-swap="outerHTML"
-                        >
-                        <div class="relative w-11 h-5 bg-gray-200 rounded-full peer peer-checked:bg-primary-600 after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:after:translate-x-6">
-                        </div>
-                    </label>
+                    {% trans "Enable Multiple Currency" as t_label %}
+                    {% trans "Allow records in more than one currency. Turning this off hides the other currency options." as t_help %}
+                    {% trans "Allow more than one currency" as t_desc %}
+                    {% include "settings/_currency_toggle.html" with label=t_label desc=t_desc help=t_help checked=cmp.activate_multiple_currencies vals="js:{enable: event.target.checked}" %}
                 </div>
+            </div>
+            {% if cmp.activate_multiple_currencies %}
+            <div class="mb-4 rounded-md border border-primary-300 flex-shrink-0">
+                <h3 class="text-sm font-semibold bg-primary-100 text-primary-600 rounded-t-md p-3">{% trans "Exchange Rates" %}</h3>
+                <div class="grid grid-cols-1 md:grid-cols-3 gap-4 p-4 items-start">
+                    {% trans "Auto Fetch Exchange Rate" as t_label %}
+                    {% trans "Fetch conversion rates from free online exchange rate services: when you add a currency, when you change the default currency, and when rates are refreshed. Turn it off to enter every rate yourself." as t_help %}
+                    {% trans "Fetch rates from online services" as t_desc %}
+                    {% include "settings/_currency_toggle.html" with label=t_label desc=t_desc help=t_help checked=cmp.auto_fetch_exchange_rate vals="js:{auto_fetch: event.target.checked}" %}
+                    {% if cmp.auto_fetch_exchange_rate %}
+                    {% include "settings/_currency_select.html" with sel=sel_source %}
+                    {% trans "Keep Rates Up To Date" as t_label %}
+                    {% trans "Automatically updates the conversion rates of all your other currencies on the schedule you choose (daily or weekly), so you don't have to refresh them by hand. The default currency stays at 1." as t_help %}
+                    {% trans "Refresh on a schedule" as t_desc %}
+                    {% include "settings/_currency_toggle.html" with label=t_label desc=t_desc help=t_help checked=cmp.auto_update_rates vals="js:{field: 'auto_update_rates', value: event.target.checked}" %}
+                    {% if cmp.auto_update_rates %}
+                            {% include "settings/_currency_select.html" with sel=sel_frequency %}
+                    {% endif %}
+                    {% include "settings/_currency_select.html" with sel=sel_alert %}
+                    <div>
+                        {% trans "Last Refreshed" as t_label %}
+                        {% trans "When rates were last fetched. Use Refresh Now to update them straight away." as t_help %}
+                        {% include "settings/_currency_label.html" with label=t_label help=t_help %}
+                        <div class="h-[38px] px-3 w-full flex items-center justify-between gap-3 border border-dark-50 bg-gray-50 rounded-md">
+                            <span class="text-sm text-color-600 font-normal">
+                                {% if cmp.rates_last_refreshed %}{{ cmp.rates_last_refreshed|date:"d M Y, H:i" }}{% else %}{% trans "Never" %}{% endif %}
+                            </span>
+                            {% if change_currency %}
+                            <button
+                                type="button"
+                                class="text-xs text-primary-600 font-semibold"
+                                hx-post="{% url 'core:refresh_exchange_rates' %}"
+                                hx-target="body"
+                                hx-swap="beforeend"
+                            >
+                                {% trans "Refresh Now" %}
+                            </button>
+                            {% endif %}
+                        </div>
+                    </div>
+                    {% endif %}
+                    {% trans "Keep Rate History" as t_label %}
+                    {% trans "Save a dated exchange rate whenever a rate is added or changes, so older records keep the rate that applied at the time." as t_help %}
+                    {% trans "Save a dated rate on change" as t_desc %}
+                    {% include "settings/_currency_toggle.html" with label=t_label desc=t_desc help=t_help checked=cmp.keep_rate_history vals="js:{keep_history: event.target.checked}" %}
+                </div>
+            </div>
+            <div class="mb-4 rounded-md border border-primary-300 flex-shrink-0">
+                <h3 class="text-sm font-semibold bg-primary-100 text-primary-600 rounded-t-md p-3">{% trans "Formatting" %}</h3>
+                <div class="grid grid-cols-1 md:grid-cols-3 gap-4 p-4 items-start">
+                    {% for sel in format_selects %}
+                        {% include "settings/_currency_select.html" with sel=sel %}
+                    {% endfor %}
+                </div>
+            </div>
             {% endif %}
+            </div>
+            {% if cmp.activate_multiple_currencies %}
+            <div id="panel-currency-list" role="tabpanel" aria-labelledby="tab-trigger-currency-list" class="{% if initial_panel != 'list' %}hidden {% endif %}flex-1 min-h-0 flex flex-col">
+            <div
+                id="navBar"
+                class="flex-shrink-0"
+                hx-get="{% url 'core:currency_nav' %}?{{ request.GET.urlencode }}"
+                hx-trigger="load"
+            >
+            </div>
             {% if cmp.activate_multiple_currencies %}
                 <div
-                    id="currency-list"
+                    id="mainSession"
+                    class="flex-1 min-h-0 flex flex-col"
                     hx-get="{% url 'core:currency_list_view' %}?{{request.GET.urlencode}}"
                     hx-trigger="load"
                 >
                 </div>
             {% endif %}
-        {% endif %}
+            </div>
+            {% if view_datedconversion and currency_count > 1 %}
+                <div id="panel-currency-dated" role="tabpanel" aria-labelledby="tab-trigger-currency-dated" class="{% if initial_panel != 'dated' %}hidden {% endif %}flex-1 min-h-0 flex flex-col">
+                    <div class="flex flex-wrap justify-between items-center gap-2 mb-3 flex-shrink-0">
+                        <div>
+                            <h3 class="text-md font-semibold">{% trans "Dated Exchange Rates" %}</h3>
+                            <p class="text-xs text-gray-500">{% trans "Set a different conversion rate for a date range." %}</p>
+                        </div>
+                        <div class="relative flex gap-2 justify-items-center">
+                            <select
+                                class="js-example-basic-single headselect"
+                                name="start_date"
+                                hx-get="{% url 'core:dated_currency_list_view' %}"
+                                hx-target="#dated-currency-list"
+                                hx-trigger="change"
+                                data-placeholder="{% trans "Select a Date Range" %}"
+                                data-allow-clear="true"
+                            >
+                                <option value="" data-hide-in-list>---------</option>
+                                {% for range in date_ranges %}
+                                    <option
+                                        value="{{ range.start_date|date:'Y-m-d' }}"
+                                        {% if selected_start_date == range.start_date %}selected{% endif %}
+                                    >
+                                        {{ range.display }}
+                                    </option>
+                                {% endfor %}
+                            </select>
+                            {% if add_datedconversion %}
+                                {% url 'core:dated_conversion_rate_view' as btn_hx_get_url %}
+                                {% btn _("New Exchange Rates") sizing="text-sm px-4 py-2 w-full" id="exchange-rates-btn" hx_get=btn_hx_get_url hx_target="#modalBox" hx_swap="innerHTML" hx_on_click="openModal();" %}
+                            {% endif %}
+                        </div>
+                    </div>
+                    <div
+                        id="dated-currency-list"
+                        class="flex-1 min-h-0 flex flex-col"
+                        hx-get="{% url 'core:dated_currency_list_view' %}"
+                        hx-trigger="load"
+                        hx-vals='js:{start_date: document.querySelector("#panel-currency-dated select[name=start_date]").value}'
+                    >
+                    </div>
+                </div>
+            {% endif %}
+            {% endif %}
+            <script>
+                window.switchCurrencyPanel = function (which, refresh) {
+                    var panels = {
+                        settings: document.getElementById("panel-currency-settings"),
+                        list: document.getElementById("panel-currency-list"),
+                        dated: document.getElementById("panel-currency-dated"),
+                    };
+                    if (!panels[which]) which = (which === "dated" && panels.list) ? "list" : "settings";
+                    window.__currencyPanel = which;
+                    try { sessionStorage.setItem("currencyPanel", which); } catch (e) {}
+                    document.cookie = "currencyPanel=" + which + "; path=/; SameSite=Lax";
+                    document.querySelectorAll("#currency-subtabs .cur-tab-btn").forEach(function (b) {
+                        b.classList.remove("bg-primary-600", "text-white");
+                        b.classList.add("bg-primary-200", "text-primary-600");
+                        b.setAttribute("aria-selected", "false");
+                    });
+                    var active = document.getElementById("tab-trigger-currency-" + which);
+                    if (active) {
+                        active.classList.remove("bg-primary-200", "text-primary-600");
+                        active.classList.add("bg-primary-600", "text-white");
+                        active.setAttribute("aria-selected", "true");
+                    }
+                    Object.keys(panels).forEach(function (k) {
+                        if (panels[k]) panels[k].classList.toggle("hidden", k !== which);
+                    });
+                    // Re-fetch the section on a user click so another browser's
+                    // changes (deleted/added currencies or rates) show up.
+                    if (refresh && which !== "settings" && window.htmx) {
+                        htmx.ajax("GET", "{% url 'core:multiple_currency' %}", {
+                            target: "#inner-tab-currency-view-content",
+                            swap: "innerHTML",
+                        });
+                    }
+                };
+                if (!window.__currencyPanelHook) {
+                    window.__currencyPanelHook = true;
+                    document.body.addEventListener("htmx:configRequest", function (e) {
+                        try {
+                            var p = sessionStorage.getItem("currencyPanel");
+                            if (p) e.detail.headers["X-Currency-Panel"] = p;
+                        } catch (err) {}
+                    });
+                }
+                window.switchCurrencyPanel("{{ initial_panel|default:'settings' }}");
+            </script>
     {% endif %}
 </div>

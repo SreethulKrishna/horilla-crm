@@ -22,6 +22,11 @@ urlpatterns = [
         name="dashboard_nav_view",
     ),
     path(
+        "dashboard-detail-nav-view/",
+        views.DashboardDetailNavbar.as_view(),
+        name="dashboard_detail_nav_view",
+    ),
+    path(
         "dashboard-detail-view/<int:pk>/",
         views.DashboardDetailView.as_view(),
         name="dashboard_detail_view",
@@ -51,6 +56,11 @@ urlpatterns = [
         "get-secondary-grouping-field-choices/",
         views.SecondaryGroupingFieldChoicesView.as_view(),
         name="get_secondary_grouping_field_choices",
+    ),
+    path(
+        "get-condition-value-widget/",
+        views.DashboardFieldValueWidgetView.as_view(),
+        name="get_condition_value_widget",
     ),
     path(
         "get-metric-field-choices/",
@@ -173,6 +183,21 @@ urlpatterns = [
         "save-default-home-layout-order/",
         views.SaveDefaultHomeLayoutOrderView.as_view(),
         name="save_default_home_layout_order",
+    ),
+    path(
+        "onboarding/skip/<slug:key>/",
+        views.OnboardingSkipView.as_view(),
+        name="onboarding_skip",
+    ),
+    path(
+        "onboarding/hide/",
+        views.OnboardingVisibilityView.as_view(hidden=True),
+        name="onboarding_hide",
+    ),
+    path(
+        "onboarding/show/",
+        views.OnboardingVisibilityView.as_view(hidden=False),
+        name="onboarding_show",
     ),
     path(
         "reset-default-home-layout-order/",

@@ -28,6 +28,26 @@ It combines:
 
 ---
 
+## Extension resolution (`_inherit_list` / `_inherit_filter`)
+
+`HorillaListView.as_view()` wraps the class so each request resolves:
+
+- **`get_filterset_class()`** — returns composed filterset when `_inherit_filter` extensions exist (views keep `filterset_class = UserFilter` at class definition time; resolution runs here, same pattern as `get_form_class()` on form views).
+- **`resolve_list_view_class()`** — composed list subclass when `_inherit_list` extensions exist.
+
+Target apps register URLs in `AppLauncher.ready()` before extension apps import `lists.py`; `bootstrap_extensions()` in `horilla/urls/project.py` composes all layers after `apps.ready`. See [../../../extension/inherit.md](../../../extension/inherit.md).
+
+### Filter date/datetime parsing
+
+When rebuilding filter rows from query params, `_build_filter_context` calls:
+
+- `parse_filter_date_value(val)`
+- `parse_filter_datetime_value(val)` (filter rows for `datetime` fields now use a plain date input and filter by date only, so rebuilt rows go through `parse_filter_date_value`)
+
+Both delegate to `get_datetime_formatter().parse_*` ([DateTimeFormatter](../formatting/datetime.md)) so calendar apps extend parse once via `_inherit_formatter` — not via `HorillaBulkUpdateMixin` or Jalali imports in `list.py`.
+
+---
+
 ## Inheritance and base contract
 
 ```python
@@ -61,9 +81,9 @@ Subclasses usually set:
 | `columns` | Main visible columns. Accepts field names or `(label, field)` pairs. |
 | `exclude_columns` | Extra field exclusions for generated columns. |
 | `header_attrs` | Per-header HTML attrs (width/style/id). |
-| `col_attrs` | Per-cell attrs (often first column HTMX detail link). |
+| `col_attrs` | Per-cell attrs (often first column HTMX detail link). The reserved key `row_click` is not rendered onto the element; set it to `False` to stop the row (or card) from opening the record when clicked outside the link. |
 | `table_width`, `table_class`, `table_height_as_class` | Table layout/height styling switches. |
-| `list_column_visibility` | Enables column visibility controls UI. |
+| `list_column_visibility` | Enables column visibility controls UI and reading the user's saved list columns (`ListColumnVisibility`). Default `True`; `HorillaKanbanView` sets it to `False` so cards use the view's own columns. |
 | `raw_attrs` | Pass-through HTML attrs for template consumers. |
 
 ### Sorting
@@ -82,7 +102,8 @@ Subclasses usually set:
 |-----------|---------|
 | `filterset_class` | Advanced filter implementation class. |
 | `filter_url_push` | Whether filter actions should push URL state. |
-| `enable_quick_filters` | Enable quick-filter controls/context. |
+| `filter_panel_option` | When `False`, hide the floating filter panel (list, card, kanban-style shells that include the panel). Default `True`. |
+| `enable_quick_filters` | Enable quick-filter controls/context. Only effective when `supports_quick_filters` is also true: it is `True` on `HorillaListView` and `False` on the kanban, group-by, card, split, chart and timeline views, so those layouts ignore `enable_quick_filters`. |
 | `exclude_quick_filter_fields` | Block specific fields from quick filters. |
 | `owner_filtration` | Apply view/view_own ownership queryset filtering. |
 
@@ -132,8 +153,14 @@ Subclasses usually set:
 
 When `self.columns` is provided, each entry is normalized into `(label, field_name)`:
 
-- tuple/list -> used as-is
+- tuple/list `(label, field_name)` -> if `label` is a plain string that itself
+  names a real model field, resolved to that field's verbose name (e.g.
+  `("is_active", "is_active_col")` displays the `is_active` field's verbose
+  name); otherwise `label` is used as-is
 - string field name -> attempts model field lookup for verbose name
+- string `get_<field>_display` -> resolves the verbose name of `<field>`
+- string naming a method/property with a `short_description` attribute
+  (Django admin convention) -> uses that as the label
 - fallback -> title-cased string label
 
 The lookup is wrapped in `translation.override("en")` so labels are stable for UI metadata.
@@ -154,7 +181,10 @@ Supported built-ins in `get_queryset`:
 - `recently_viewed`
 - `recently_created`
 - `recently_modified`
+- `oldest_first`
 - `saved_list_<id>`
+
+`oldest_first` orders by `created_at` ascending (navbar label **Oldest First**).
 
 `saved_list_<id>` merges saved filter params with current search-related params before applying the filterset.
 
@@ -180,6 +210,7 @@ For bulk delete-related POSTs, it avoids stale pinned-mode assumptions and prefe
 
 - **recently_viewed**: fetches PK order from `RecentlyViewed` manager.
 - **recently_created / recently_modified**: shortlists latest records by timestamp.
+- **oldest_first**: `order_by("created_at")` (ascending).
 - **saved_list_***: loads `SavedFilterList`, merges params, applies filterset.
 
 ### Step D: `filterset_class`
@@ -202,17 +233,66 @@ For recently viewed mode, it preserves the manager-returned order using `Case/Wh
 
 ### Step F: session ordered ids
 
-If enabled, stores the **ordered current queryset ids** to `ordered_ids_<model>`.
+If enabled, stores the **ordered current queryset ids** to `ordered_ids_<model>`. `HorillaListView.get()` does this through `_store_ordered_ids(queryset)` right after `get_queryset()` returns, so filters a subclass adds in its own `get_queryset()` (a channel or type filter, say) are part of the list order that the detail page's next and previous use.
+
+### Step F.5: row-display and row-action `select_related` (`_apply_list_display_select_related`)
+
+Runs right before ownership filtration, on every subclass (Card/Kanban/GroupBy/Split/
+Timeline all reuse this `get_queryset()` — none override it, so this applies
+everywhere with no per-view wiring):
+
+- joins the FK for every displayed list column (`self.columns`/`self._get_columns()`)
+  that resolves to a `ForeignKey`/`OneToOneField`, plus `company` (used by currency
+  formatting) — this is the original purpose of the method, avoiding a lazy query per
+  row when a cell renders a related object.
+- **also** joins the FK named by any action's or column-attrs' `owner_field` (via
+  `_get_owner_field_candidates()`), which reads `self.actions` and `self.col_attrs`
+  (both safe to access here — by the time `get_queryset()` runs, `View.setup()` has
+  already populated `self.request`/`self.kwargs`, so a `@cached_property` `actions`
+  works too). Without this, `has_action_permission`'s `owner_field` branch
+  (`action_tags.py`) does a plain `getattr(row, owner_field)` for every row, which is
+  a lazy per-row query for any FK not already selected as a display column — e.g.
+  `lead_owner` on `LeadListView`, `account_owner` on `AccountListView`. Declaring
+  `owner_field` on an action is enough to get the join automatically; no subclass
+  needs its own `get_queryset()` override for this.
 
 ### Step G: ownership permission filtration
 
 If `owner_filtration=True`:
 
-- user with `view_<model>` gets all
-- user with `view_own_<model>` gets OR-filter over `OWNER_FIELDS`
-- no matching permission -> empty queryset
+- user with `view_<model>` gets the queryset unchanged
+- anyone else is limited to `get_viewable_queryset(user, model)`
+  (`helpers/queryset_utils.py`): `view_own_<model>` sees records owned by the
+  user or a subordinate role (`OWNER_FIELDS`, via `get_allowed_user_ids`) plus
+  any **granted-access** filter (see below); no matching permission returns
+  an empty queryset
 
-This is critical because it enforces visibility at query level, not only at template/action level.
+Reports and dashboard tables call the same helper, so a list, a report and a
+dashboard table show the same records. The list intersects its own queryset
+with that result by primary key.
+
+#### Granted access (per-model opt-in, beyond `OWNER_FIELDS`)
+
+Some models grant a user access to specific records through a mechanism other
+than plain ownership — e.g. being added as a team member on an `Opportunity`
+via `OpportunityTeamMember`. A model opts in by defining a classmethod:
+
+```python
+@classmethod
+def granted_access_filter(cls, user, action):
+    """Return a Q object (usable in queryset.filter(...)) matching records
+    that grant `user` access to `action` ("view", "change", or "delete")."""
+    ...
+```
+
+`horilla.contrib.generics.views.helpers.queryset_utils.get_granted_access_filter(model, user, action)`
+calls this hook (returning `None` if the model doesn't define it, or on
+error) and the result is OR'd into the ownership queryset filter above. The
+same helper module's `user_has_granted_access(obj, user, action)` does the
+equivalent per-instance check (via an optional `has_granted_access(user,
+action)` instance method) and is used by detail, delete, and kanban views to
+allow single-object access/actions that plain `OWNER_FIELDS` ownership
+wouldn't grant.
 
 ---
 
@@ -254,8 +334,9 @@ If `order_by` raises, returns original queryset and logs warning.
 3. handles HTMX widget updates:
    - field-change (operator/value widget refresh)
    - operator-change (value-input shape refresh)
-4. for HTMX full refresh: renders `list_view.html`
-5. non-HTMX: falls through `render_to_response`
+4. with `search_suggest` in the query (HTMX): returns the search box dropdown (`render_search_suggest`, see [list search](list_search.md)),
+5. for HTMX full refresh: renders `list_view.html`
+6. non-HTMX: falls through `render_to_response`
 
 ---
 
@@ -324,6 +405,8 @@ This method builds a very large context object consumed by `list_view.html` and 
 - operators/types/choices per field
 - `field_verbose_names`
 - `operator_display` human labels
+
+Relative-date operators in the filter row include `today`, `yesterday`, `this_week`, `this_month`, `this_year` and the fiscal ones `this_fiscal_period` (This FP), `this_fiscal_quarter` (This FQ), `this_fiscal_year` (This FY).
 
 ### C) active filter rows reconstruction
 
@@ -484,9 +567,35 @@ Use `custom_bulk_actions` and optional handler methods; avoid ad-hoc endpoints t
 
 ---
 
+## Extension hooks for fields that aren't model columns
+
+Some fields have no `Model._meta` entry (e.g. user-defined custom fields stored in a separate table). `HorillaListView` exposes small, default-no-op hooks so an extension app (`_inherit_list`, `_inherit_kanban`, `_inherit_view`) can supply them without any change to the views:
+
+| Hook | Default | Used by |
+|------|---------|---------|
+| `get_group_field(field_name)` | `self.model._meta.get_field(field_name)` | Kanban, Group By and Chart: every place they resolve the grouping / stacking field. An override may return any object with `choices` (or be a `ForeignKey`), `verbose_name` and `null` |
+| `persist_group_value(item, group_by)` | no-op | Kanban card move: called right after `item.save()`; the new value is already set on `item.<group_by>`, so an override can store it somewhere other than a column |
+| `get_extra_quick_filter_fields()` | `[]` | Quick filters: extra `{"name", "verbose_name", "type"}` entries for the Add Quick Filter dropdown |
+| `get_extra_quick_filter_choices(field_name)` | `None` | Quick filters: options for an extra field (`None` = not one of yours) |
+| `apply_extra_quick_filter(queryset, field_name, value)` | `None` | Quick filters: filtered queryset for an extra field (`None` = not one of yours) |
+
+An override that groups by such a field also has to make the grouping column available on the queryset (e.g. `annotate(cf_1=...)`), because the views call `queryset.filter(<field>=value)` and `queryset.values(<field>)`; `_get_allowed_group_by_fields()` / `get_group_by_field_choices()` / `get_chart_dimension_choices()` are the existing places to add the field to the choices. The Custom Fields app is the reference implementation: [field_management/README.md](../../../../../horilla/contrib/field_management/README.md).
+
+---
+
 ## Notes and caveats
 
 - `get_context_data()` calls `self.get_queryset()` multiple times for totals/ids; if subclass adds expensive annotations, cache carefully.
 - `owner_filtration=False` should be used only when visibility is enforced elsewhere.
 - Sorting by non-DB/computed properties is intentionally blocked in `_apply_sorting`.
 - The class is HTMX-first; many UI interactions expect partial responses and query-state persistence.
+
+
+---
+
+## Changes in v1.20.0 (week of 2026-12-07)
+
+- The gear menu actions are **List Fields**, **Split View Fields**, **Kanban Group By** and **Kanban Card Fields**; the list picker is a `FieldSelectorView` and refuses to save an empty column list ([list_column.md](helpers/list_column.md), [field_selector.md](helpers/field_selector.md)).
+- `partials/list_view_rows.html` renders rows only when the view has columns (`{% if columns %}`), so a list with no visible fields shows no rows instead of a 500.
+- Filtering: "Not Equals" for more field types and many-to-many fields ([../filters.md](../filters.md)).
+- Bulk export failures show a message and reload the page ([toolkit/bulk_export.md](toolkit/bulk_export.md)).

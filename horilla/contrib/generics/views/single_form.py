@@ -4,6 +4,7 @@ This view supports dynamic condition rows, field-level permissions.
 """
 
 # Standard library imports
+import base64
 import inspect
 import logging
 import re
@@ -12,22 +13,23 @@ from urllib.parse import urlencode
 # Third-party imports (Django)
 from django import forms
 from django.contrib import messages
-from django.db import IntegrityError
-from django.views.generic import FormView
+from django.core.exceptions import NON_FIELD_ERRORS, ValidationError
+from django.db import IntegrityError, transaction
 
-from horilla.contrib.utils.middlewares import _thread_local
+from horilla.contrib.utils.middlewares import get_active_company
 from horilla.core.exceptions import FieldDoesNotExist
 
 # First party imports (Horilla)
 from horilla.db import models
-from horilla.http import HttpResponse
 from horilla.urls import reverse, reverse_lazy
 from horilla.utils.choices import TABLE_FALLBACK_FIELD_TYPES
+from horilla.utils.text import title_words
 from horilla.utils.translation import gettext_lazy as _
-
-from .toolkit import single_form_builder
+from horilla.views.generic import FormView
+from horilla.web import HttpResponse, ScriptResponse
 
 # Local imports
+from .toolkit import single_form_builder
 from .toolkit.form_mixin import FormViewCommonMixin
 from .toolkit.single_form_builder import fill_mandatory_condition_defaults
 
@@ -50,11 +52,15 @@ class HorillaSingleFormView(FormViewCommonMixin, FormView):
     modal_height = True
     form_title = None
     hidden_fields = []
+    # Related-record fields whose dropdown must not be limited to what the user
+    # may view (e.g. a lead owner choosing any campaign to join).
+    unrestricted_fields = []
     view_id = ""
     condition_fields = None
     condition_model = None
     condition_field_choices = None
     condition_field_title = None
+    condition_fields_required = False
     condition_hx_include = None
     condition_related_name = None
     condition_related_name_candidates = []
@@ -68,15 +74,10 @@ class HorillaSingleFormView(FormViewCommonMixin, FormView):
     permission_denied_template = "403.html"
     skip_permission_check = False
 
-    multi_step_url_name = None
     duplicate_mode = False
     detail_url_name = None
     save_and_new = True
     return_response = ""
-
-    def get_multi_step_url(self):
-        """Get the URL for multi-step form."""
-        return self.get_alternate_form_url("multi_step_url_name")
 
     def dispatch(self, request, *args, **kwargs):
         """Set duplicate_mode from GET; check permission; handle add_condition_row; resolve object."""
@@ -104,6 +105,11 @@ class HorillaSingleFormView(FormViewCommonMixin, FormView):
             for key in self.session_keys_to_clear_on_edit:
                 if key in request.session:
                     del request.session[key]
+            if (
+                "new" in request.GET
+                and self.pending_files_session_key in request.session
+            ):
+                del request.session[self.pending_files_session_key]
             request.session.modified = True
 
             existing_conditions = single_form_builder.get_existing_conditions(self)
@@ -120,6 +126,12 @@ class HorillaSingleFormView(FormViewCommonMixin, FormView):
         super().__init__(*args, **kwargs)
         self.session_keys_to_clear_on_edit = ["condition_row_count"]
 
+    @property
+    def pending_files_session_key(self):
+        """Session key used to bridge an uploaded file across a same-request validation failure."""
+        pk = self.kwargs.get("pk", "new")
+        return f"{self.__class__.__name__}_pending_files_{pk}"
+
     def get_model_name_from_content_type(self, request=None):
         """Extract model_name from content_type field (POST or GET)."""
         return single_form_builder.get_model_name_from_content_type(self, request)
@@ -132,7 +144,18 @@ class HorillaSingleFormView(FormViewCommonMixin, FormView):
         """Return dynamic form class with condition fields and readonly handling when form_class is None."""
         if self.form_class is None and self.model is not None:
             return single_form_builder.get_dynamic_form_class(self)
-        return super().get_form_class()
+        # Concrete form from the view (form_class=UserFormSingle, etc.), not the dynamic branch above.
+        base = super().get_form_class()
+        # No registered form on this view — nothing to compose; do not call resolve_form_class.
+        if base is None:
+            return base
+        # Import here (not at module top): extension forms bootstrap in CoreConfig.ready()
+        # after apps are loaded; a top-level import can run too early or create cycles.
+        from horilla.extension.forms.resolve import resolve_form_class
+
+        # Views keep form_class = Horilla module form at import time; resolve to composed subclass
+        # (e.g. UserFormSingleExtended) when an extension app registered _inherit_form.
+        return resolve_form_class(base)
 
     def get_form_kwargs(self):
         """Pass full_width_fields, conditions, request, instance/initial, and field_permissions to the form."""
@@ -151,6 +174,8 @@ class HorillaSingleFormView(FormViewCommonMixin, FormView):
                 ["conditions", "criteria", "team_members"],
             )
         kwargs["hidden_fields"] = getattr(self, "hidden_fields", [])
+        if self.unrestricted_fields:
+            kwargs["unrestricted_fields"] = list(self.unrestricted_fields)
         kwargs["condition_hx_include"] = self.condition_hx_include
 
         # Auto-add request if form accepts it
@@ -178,6 +203,13 @@ class HorillaSingleFormView(FormViewCommonMixin, FormView):
             kwargs["instance"] = self.object
         elif self.object and self.duplicate_mode:
             # In duplicate mode, populate initial data from the object
+            from horilla.contrib.generics.forms.form_class_mixin import HorillaFormMixin
+
+            phone_field_names = HorillaFormMixin._DEFAULT_PHONE_FIELD_NAMES
+            phone_fields_attr = getattr(form_class, "phone_fields", None)
+            if phone_fields_attr:
+                phone_field_names = phone_field_names | set(phone_fields_attr)
+
             initial = kwargs.get("initial", {})
             for field in self.object._meta.fields:
                 if field.name not in [
@@ -191,13 +223,15 @@ class HorillaSingleFormView(FormViewCommonMixin, FormView):
                     field_value = getattr(self.object, field.name)
                     if field_value is not None:
                         if (
-                            field.get_internal_type()
+                            field_value
+                            and field.get_internal_type()
                             in TABLE_FALLBACK_FIELD_TYPES[:2]  # [CharField, TextField]
                             and not isinstance(
                                 field,
                                 (models.EmailField, models.URLField, models.SlugField),
                             )
                             and not field.choices
+                            and field.name not in phone_field_names
                         ):
                             initial[field.name] = f"{field_value} (Copy)"
                         else:
@@ -211,20 +245,169 @@ class HorillaSingleFormView(FormViewCommonMixin, FormView):
 
             kwargs["initial"] = initial
         kwargs["request"] = self.request
+
+        if self.request.method == "POST":
+            pending_files = self.request.session.get(self.pending_files_session_key, {})
+            if pending_files:
+                files = kwargs.get("files")
+                # kwargs["files"] is a QueryDict/MultiValueDict from request.FILES;
+                # only fall back to a pending file when this submission didn't
+                # include a fresh one for that field, and the user hasn't
+                # explicitly cleared it in this same submission.
+                merged = dict(files.items()) if files else {}
+                for field_name, file_data in pending_files.items():
+                    if self.request.POST.get(f"id_{field_name}_clear") == "true":
+                        continue
+                    if field_name not in merged or not merged[field_name]:
+                        decoded = self.decode_file_from_session(file_data)
+                        if decoded:
+                            merged[field_name] = decoded
+                if merged:
+                    kwargs["files"] = merged
         return kwargs
+
+    def get_form_title(self):
+        """Return a human-friendly form title based on create/update/duplicate state."""
+        if not self.model:
+            return ""
+        verbose = self.model._meta.verbose_name
+        if self.duplicate_mode:
+            action = _("Duplicate")
+        elif self.kwargs.get("pk"):
+            action = _("Update")
+        else:
+            action = _("Create")
+        return f"{action} {title_words(verbose)}"
+
+    def get_reuploaded_image_previews(self):
+        """Return {field_name: data_uri} for image fields re-submitted on a failed POST.
+
+        Django's ClearableFileInput can't redisplay an uploaded-but-unsaved
+        file (FileField.bound_data always returns the initial value), so
+        without this the preview silently reverts to the old image whenever
+        validation fails on the same request that included a new upload.
+        Includes files carried over from a prior failed submission via the
+        session (see save_pending_files_to_session), not just this request's.
+        """
+        previews = {}
+        if self.request.method != "POST":
+            return previews
+
+        candidates = {}
+        pending_files = self.request.session.get(self.pending_files_session_key, {})
+        for field_name, file_data in pending_files.items():
+            if self.request.POST.get(f"id_{field_name}_clear") == "true":
+                continue
+            decoded = self.decode_file_from_session(file_data)
+            if decoded:
+                candidates[field_name] = decoded
+        # A file freshly attached to this exact request always wins. Iterate
+        # via .items(), not dict()/.update() - MultiValueDict wraps values in
+        # a list under those, which breaks the .seek()/.read() calls below.
+        for field_name, uploaded_file in self.request.FILES.items():
+            candidates[field_name] = uploaded_file
+
+        for field_name, uploaded_file in candidates.items():
+            try:
+                model_field = self.model._meta.get_field(field_name)
+            except Exception:
+                continue
+            if not isinstance(model_field, models.ImageField):
+                continue
+            try:
+                uploaded_file.seek(0)
+                content = uploaded_file.read()
+                uploaded_file.seek(0)
+                encoded = base64.b64encode(content).decode("ascii")
+                content_type = getattr(uploaded_file, "content_type", "") or "image/*"
+                previews[field_name] = f"data:{content_type};base64,{encoded}"
+            except Exception as e:
+                logger.warning("Could not build preview for %s: %s", field_name, e)
+        return previews
+
+    def encode_file_for_session(self, uploaded_file):
+        """Encode an uploaded file so it can round-trip through the session."""
+        try:
+            uploaded_file.seek(0)
+            content = uploaded_file.read()
+            uploaded_file.seek(0)
+            return {
+                "name": uploaded_file.name,
+                "content": base64.b64encode(content).decode("ascii"),
+                "content_type": getattr(uploaded_file, "content_type", None),
+            }
+        except Exception as e:
+            logger.warning("Could not encode file for session: %s", e)
+            return None
+
+    def decode_file_from_session(self, file_data):
+        """Decode a file previously stored via encode_file_for_session."""
+        from django.core.files.uploadedfile import SimpleUploadedFile
+
+        try:
+            if not file_data or "content" not in file_data:
+                return None
+            content = base64.b64decode(file_data["content"])
+            return SimpleUploadedFile(
+                name=file_data["name"],
+                content=content,
+                content_type=file_data.get("content_type"),
+            )
+        except Exception as e:
+            logger.warning("Could not decode pending file from session: %s", e)
+            return None
+
+    def save_pending_files_to_session(self):
+        """Persist newly uploaded image files so a same-request validation
+        failure doesn't lose the selection on the next submit attempt.
+
+        Django never repopulates a file input's ``files`` on redisplay
+        (``FileField.bound_data`` always returns ``initial``), so without
+        this, fixing an unrelated field error and resubmitting silently
+        keeps the old file instead of saving the one the user picked.
+        """
+        if self.request.method != "POST":
+            return
+        if self.model is None:
+            return
+        pending = dict(self.request.session.get(self.pending_files_session_key, {}))
+        for field in self.model._meta.fields:
+            if not isinstance(field, (models.FileField, models.ImageField)):
+                continue
+            field_name = field.name
+            # User clicked "Remove photo" for this field in this submission -
+            # don't let a stale pending file resurrect it.
+            if self.request.POST.get(f"id_{field_name}_clear") == "true":
+                pending.pop(field_name, None)
+                continue
+            uploaded_file = self.request.FILES.get(field_name)
+            if uploaded_file:
+                encoded = self.encode_file_for_session(uploaded_file)
+                if encoded:
+                    pending[field_name] = encoded
+        if pending:
+            self.request.session[self.pending_files_session_key] = pending
+        elif self.pending_files_session_key in self.request.session:
+            del self.request.session[self.pending_files_session_key]
+        self.request.session.modified = True
+
+    def clear_pending_files_session(self):
+        """Drop any pending-file state once the form has been saved successfully."""
+        if self.pending_files_session_key in self.request.session:
+            del self.request.session[self.pending_files_session_key]
+            self.request.session.modified = True
 
     def get_context_data(self, **kwargs):
         """Add form_title, duplicate_mode, condition fields, and form options to context."""
         context = super().get_context_data(**kwargs)
-        context["form_title"] = (
-            self.form_title
-            or f"{'Duplicate' if self.duplicate_mode else 'Update' if self.kwargs.get('pk') and not self.duplicate_mode else 'Create'} {self.model._meta.verbose_name}"
-        )
+        context["reuploaded_image_previews"] = self.get_reuploaded_image_previews()
+        context["form_title"] = self.form_title or self.get_form_title()
         context["duplicate_mode"] = self.duplicate_mode
         context["save_and_new"] = self.save_and_new
         context["full_width_fields"] = self.full_width_fields or []
         context["condition_fields"] = self.condition_fields or []
         context["condition_fields_tiltle"] = self.condition_field_title
+        context["condition_fields_required"] = self.condition_fields_required
         context["condition_model_str"] = ""
         if getattr(self, "condition_model", None):
             context["condition_model_str"] = (
@@ -271,7 +454,7 @@ class HorillaSingleFormView(FormViewCommonMixin, FormView):
         context["header"] = self.header
         context["modal_height_class"] = self.modal_height_class
         context["hx_attrs"] = {**default_hx_attrs, **(self.hx_attrs or {})}
-        context["multi_step_url"] = self.get_multi_step_url()
+        context["form_mode"] = self.resolve_form_mode()
         context["condition_hx_include"] = self.condition_hx_include
         return context
 
@@ -322,7 +505,7 @@ class HorillaSingleFormView(FormViewCommonMixin, FormView):
 
         if not condition_data:
             if form:
-                form.add_error(None, "At least one instance must be added.")
+                form.add_error(None, _("At least one instance must be added."))
             return []
 
         created_instances = []
@@ -379,10 +562,9 @@ class HorillaSingleFormView(FormViewCommonMixin, FormView):
                 # Add main form fields (non-condition fields) from form.cleaned_data
                 if form and hasattr(form, "cleaned_data"):
                     for field_name, value in form.cleaned_data.items():
-                        if (
-                            field_name not in self.condition_fields
-                            and field_name not in ["condition_rows"]
-                        ):
+                        if field_name not in (
+                            self.condition_fields or []
+                        ) and field_name not in ["condition_rows"]:
                             try:
                                 model_field = self.model._meta.get_field(field_name)
                                 if isinstance(model_field, models.ForeignKey):
@@ -408,11 +590,7 @@ class HorillaSingleFormView(FormViewCommonMixin, FormView):
 
                 # Add standard fields if they exist
                 if hasattr(self.model, "company"):
-                    create_kwargs["company"] = (
-                        getattr(_thread_local, "request", None).active_company
-                        if hasattr(_thread_local, "request")
-                        else self.request.user.company
-                    )
+                    create_kwargs["company"] = get_active_company()
 
                 if hasattr(self.model, "created_by"):
                     create_kwargs["created_by"] = self.request.user
@@ -474,11 +652,6 @@ class HorillaSingleFormView(FormViewCommonMixin, FormView):
 
     def form_valid(self, form):
         """Save single or multiple instances; redirect or show errors."""
-        if not self.request.user.is_authenticated:
-            messages.error(
-                self.request, "You must be logged in to perform this action."
-            )
-            return self.form_invalid(form)
 
         # Handle multiple main model instances pattern (no condition_model)
         if self.condition_fields and not self.condition_model:
@@ -493,9 +666,7 @@ class HorillaSingleFormView(FormViewCommonMixin, FormView):
                     self.request,
                     f"Created {len(created_instances)} {self.model._meta.verbose_name.lower()}(s) successfully.",
                 )
-                return HttpResponse(
-                    "<script>$('#reloadButton').click();closeModal();</script>"
-                )
+                return ScriptResponse(reload=True, close=True)
             # If no instances created but no errors, show error
             if created_instances == []:
                 form.add_error(
@@ -508,9 +679,7 @@ class HorillaSingleFormView(FormViewCommonMixin, FormView):
         self.object = form.save(commit=False)
 
         for field_name, field in form.fields.items():
-            if isinstance(field, forms.FileField) or isinstance(
-                field, forms.ImageField
-            ):
+            if isinstance(field, (forms.FileField, forms.ImageField)):
                 clear_flag = self.request.POST.get(f"id_{field_name}_clear", "false")
                 if clear_flag == "true":
                     setattr(self.object, field_name, None)
@@ -520,22 +689,20 @@ class HorillaSingleFormView(FormViewCommonMixin, FormView):
         else:
             self.object.created_by = self.request.user
             self.object.updated_by = self.request.user
-        self.object.company = form.cleaned_data.get("company") or (
-            getattr(_thread_local, "request", None).active_company
-            if hasattr(_thread_local, "request")
-            else self.request.user.company
-        )
+        self.object.company = form.cleaned_data.get("company") or get_active_company()
         try:
-            self.object.save()
-            form.save_m2m()
+            with transaction.atomic():
+                self.object.save()
+                form.save_m2m()
 
-            # Save conditions if condition_fields and condition_model are set
-            if self.condition_fields and self.condition_model:
-                condition_errors = self.save_conditions(form)
-                if condition_errors:
-                    self.object.delete()
-                    return self.form_invalid(form)
+                # Save conditions if condition_fields and condition_model are set
+                if self.condition_fields and self.condition_model:
+                    condition_errors = self.save_conditions(form)
+                    if condition_errors:
+                        self.object.delete()
+                        return self.form_invalid(form)
 
+            self.clear_pending_files_session()
             self.request.session["condition_row_count"] = 0
             self.request.session.modified = True
             action = (
@@ -594,9 +761,7 @@ class HorillaSingleFormView(FormViewCommonMixin, FormView):
 
             if self.return_response:
                 return self.return_response
-            return HttpResponse(
-                "<script>closeModal();$('#reloadButton').click();</script>"
-            )
+            return ScriptResponse(close=True, reload=True)
 
         except IntegrityError as e:
             error_message = str(e)
@@ -663,6 +828,40 @@ class HorillaSingleFormView(FormViewCommonMixin, FormView):
             # Return form with errors
             return self.form_invalid(form)
 
+        except ValidationError as e:
+            # Raised deliberately by model/signal-level business rules (e.g.
+            # the approval process blocking edits to a pending record) -
+            # these already carry a precise, user-facing reason, so show it
+            # instead of folding it into the generic "contact support"
+            # message below.
+            if hasattr(e, "error_dict"):
+                # Model validation (full_clean in save) names the field at
+                # fault: show it under that field when the form displays it,
+                # else as a non-field error prefixed with the field's label.
+                for field_name, errors in e.error_dict.items():
+                    msg_error = [m for err in errors for m in err.messages]
+                    form_field = form.fields.get(field_name)
+                    if form_field is not None and not form_field.widget.is_hidden:
+                        for message in msg_error:
+                            form.add_error(field_name, message)
+                        continue
+                    label = None
+                    if form_field is not None:
+                        label = form_field.label
+                    elif field_name != NON_FIELD_ERRORS:
+                        try:
+                            label = self.model._meta.get_field(field_name).verbose_name
+                        except Exception:  # pylint: disable=broad-except
+                            label = field_name
+                    for message in msg_error:
+                        form.add_error(
+                            None, f"{label}: {message}" if label else message
+                        )
+            else:
+                for message in e.messages:
+                    form.add_error(None, message)
+            return self.form_invalid(form)
+
         except Exception as e:
             # Handle any other database errors
             logger.error(
@@ -682,6 +881,7 @@ class HorillaSingleFormView(FormViewCommonMixin, FormView):
     def form_invalid(self, form):
         """Re-render form with validation errors."""
         print(form.errors)
+        self.save_pending_files_to_session()
         return super().form_invalid(form)
 
     def get_success_url(self):

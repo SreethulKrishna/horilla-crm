@@ -5,19 +5,18 @@ This module mirrors core and accounts API patterns including search, filtering,
 bulk update, bulk delete, permissions, and documentation.
 """
 
+# Third-party imports (other)
 from drf_yasg import openapi
 from drf_yasg.utils import swagger_auto_schema
 from rest_framework import permissions, viewsets
 from rest_framework.decorators import action
-from rest_framework.response import Response
 
-from horilla.contrib.core.api.docs import (
-    BULK_DELETE_DOCS,
-    BULK_UPDATE_DOCS,
-    SEARCH_FILTER_DOCS,
-)
-from horilla.contrib.core.api.mixins import BulkOperationsMixin, SearchFilterMixin
-from horilla.contrib.core.api.permissions import IsCompanyMember
+# First party imports (Horilla)
+from horilla.api.docs import BULK_DELETE_DOCS, BULK_UPDATE_DOCS
+from horilla.api.mixins import BulkOperationsMixin, SearchFilterMixin
+from horilla.api.permissions import HorillaModelPermissions, IsCompanyMember
+
+# Local imports
 from horilla_crm.forecast.api.docs import (
     FORECAST_CREATE_DOCS,
     FORECAST_DETAIL_DOCS,
@@ -90,7 +89,12 @@ class ForecastTypeViewSet(
 
     queryset = ForecastType.objects.all()
     serializer_class = ForecastTypeSerializer
-    permission_classes = [permissions.IsAuthenticated, IsCompanyMember]
+    permission_classes = [
+        permissions.IsAuthenticated,
+        IsCompanyMember,
+        HorillaModelPermissions,
+    ]
+    scope_list_to_view_permission = True
 
     search_fields = [
         "name",
@@ -112,14 +116,17 @@ class ForecastTypeViewSet(
         operation_description=FORECAST_TYPE_LIST_DOCS,
     )
     def list(self, request, *args, **kwargs):
+        """List forecast types with search and filter capabilities."""
         return super().list(request, *args, **kwargs)
 
     @swagger_auto_schema(operation_description=FORECAST_TYPE_DETAIL_DOCS)
     def retrieve(self, request, *args, **kwargs):
+        """Retrieve a single forecast type."""
         return super().retrieve(request, *args, **kwargs)
 
     @swagger_auto_schema(operation_description=FORECAST_TYPE_CREATE_DOCS)
     def create(self, request, *args, **kwargs):
+        """Create a new forecast type."""
         return super().create(request, *args, **kwargs)
 
     @swagger_auto_schema(
@@ -140,9 +147,14 @@ class ForecastTypeViewSet(
 class ForecastViewSet(SearchFilterMixin, BulkOperationsMixin, viewsets.ModelViewSet):
     """ViewSet for Forecast model"""
 
-    queryset = Forecast.objects.all()
+    queryset = Forecast.with_closed_deals_count()
     serializer_class = ForecastSerializer
-    permission_classes = [permissions.IsAuthenticated, IsCompanyMember]
+    permission_classes = [
+        permissions.IsAuthenticated,
+        IsCompanyMember,
+        HorillaModelPermissions,
+    ]
+    scope_list_to_view_permission = True
 
     search_fields = [
         "name",
@@ -167,14 +179,17 @@ class ForecastViewSet(SearchFilterMixin, BulkOperationsMixin, viewsets.ModelView
         operation_description=FORECAST_LIST_DOCS,
     )
     def list(self, request, *args, **kwargs):
+        """List forecasts with search and filter capabilities."""
         return super().list(request, *args, **kwargs)
 
     @swagger_auto_schema(operation_description=FORECAST_DETAIL_DOCS)
     def retrieve(self, request, *args, **kwargs):
+        """Retrieve a single forecast."""
         return super().retrieve(request, *args, **kwargs)
 
     @swagger_auto_schema(operation_description=FORECAST_CREATE_DOCS)
     def create(self, request, *args, **kwargs):
+        """Create a new forecast."""
         return super().create(request, *args, **kwargs)
 
     @swagger_auto_schema(
@@ -199,7 +214,12 @@ class ForecastTargetViewSet(
 
     queryset = ForecastTarget.objects.all()
     serializer_class = ForecastTargetSerializer
-    permission_classes = [permissions.IsAuthenticated, IsCompanyMember]
+    permission_classes = [
+        permissions.IsAuthenticated,
+        IsCompanyMember,
+        HorillaModelPermissions,
+    ]
+    scope_list_to_view_permission = True
 
     search_fields = [
         "assigned_to__first_name",
@@ -222,14 +242,17 @@ class ForecastTargetViewSet(
         operation_description=FORECAST_TARGET_LIST_DOCS,
     )
     def list(self, request, *args, **kwargs):
+        """List forecast targets with search and filter capabilities."""
         return super().list(request, *args, **kwargs)
 
     @swagger_auto_schema(operation_description=FORECAST_TARGET_DETAIL_DOCS)
     def retrieve(self, request, *args, **kwargs):
+        """Retrieve a single forecast target."""
         return super().retrieve(request, *args, **kwargs)
 
     @swagger_auto_schema(operation_description=FORECAST_TARGET_CREATE_DOCS)
     def create(self, request, *args, **kwargs):
+        """Create a new forecast target."""
         return super().create(request, *args, **kwargs)
 
     @swagger_auto_schema(
@@ -254,7 +277,14 @@ class ForecastTargetUserViewSet(
 
     queryset = ForecastTargetUser.objects.all()
     serializer_class = ForecastTargetUserSerializer
-    permission_classes = [permissions.IsAuthenticated, IsCompanyMember]
+    permission_classes = [
+        permissions.IsAuthenticated,
+        IsCompanyMember,
+        HorillaModelPermissions,
+    ]
+    # Supporting model with no permissions of its own: see horilla.api.permissions.
+    permission_model = ForecastTarget
+    scope_list_to_view_permission = True
 
     search_fields = [
         "user__first_name",
@@ -276,14 +306,17 @@ class ForecastTargetUserViewSet(
         operation_description=FORECAST_TARGET_USER_LIST_DOCS,
     )
     def list(self, request, *args, **kwargs):
+        """List forecast target users with search and filter capabilities."""
         return super().list(request, *args, **kwargs)
 
     @swagger_auto_schema(operation_description=FORECAST_TARGET_USER_DETAIL_DOCS)
     def retrieve(self, request, *args, **kwargs):
+        """Retrieve a single forecast target user assignment."""
         return super().retrieve(request, *args, **kwargs)
 
     @swagger_auto_schema(operation_description=FORECAST_TARGET_USER_CREATE_DOCS)
     def create(self, request, *args, **kwargs):
+        """Create a new forecast target user assignment."""
         return super().create(request, *args, **kwargs)
 
     @swagger_auto_schema(

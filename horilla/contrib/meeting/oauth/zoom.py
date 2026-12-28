@@ -5,30 +5,37 @@ import secrets
 
 from requests_oauthlib import OAuth2Session
 
+from horilla.contrib.utils.middlewares import get_active_company
+
 ZOOM_AUTH_URL = "https://zoom.us/oauth/authorize"
 ZOOM_TOKEN_URL = "https://zoom.us/oauth/token"
 ZOOM_API_BASE = "https://api.zoom.us/v2"
-ZOOM_SCOPES = []
+ZOOM_SCOPES = ["meeting:write:meeting", "user:read:user"]
+
+# (connect timeout, read timeout) in seconds for every outbound call to Zoom.
+ZOOM_API_TIMEOUT = (5, 15)
 
 
 def _get_redirect_uri(request):
     return request.build_absolute_uri("/meeting/zoom/callback/")
 
 
-def get_or_create_config(user):
+def get_or_create_config(user, company=None):
     """Ensure a :class:`~horilla.contrib.meeting.models.ZoomOAuthConfig` exists for ``user``."""
     from horilla.contrib.meeting.models import ZoomOAuthConfig
 
-    config, _ = ZoomOAuthConfig.objects.get_or_create(
+    target_company = company or user.company
+    config, _ = ZoomOAuthConfig.all_objects.get_or_create(
         user=user,
-        defaults={"company": user.company},
+        company=target_company,
     )
     return config
 
 
 def start_oauth(request):
     """Return (authorization_url, state). Saves state to config."""
-    config = get_or_create_config(request.user)
+    company = get_active_company(request)
+    config = get_or_create_config(request.user, company=company)
     if os.environ.get("OAUTHLIB_INSECURE_TRANSPORT") is None:
         os.environ["OAUTHLIB_INSECURE_TRANSPORT"] = "1"
     oauth = OAuth2Session(
@@ -49,9 +56,9 @@ def handle_callback(request):
     from horilla.contrib.meeting.models import ZoomOAuthConfig
 
     try:
-        config = ZoomOAuthConfig.objects.get(oauth_state=state)
-    except ZoomOAuthConfig.DoesNotExist:
-        return None, "OAuth state mismatch. Please try again."
+        config = ZoomOAuthConfig.all_objects.get(oauth_state=state)
+    except Exception:
+        return None, "OAuth state mismatch or inavlid OAuth state. Please try again."
 
     if os.environ.get("OAUTHLIB_INSECURE_TRANSPORT") is None:
         os.environ["OAUTHLIB_INSECURE_TRANSPORT"] = "1"
@@ -67,6 +74,7 @@ def handle_callback(request):
             ZOOM_TOKEN_URL,
             authorization_response=callback_url,
             client_secret=config.client_secret,
+            timeout=ZOOM_API_TIMEOUT,
         )
     except Exception as e:
         return None, str(e)
@@ -76,7 +84,7 @@ def handle_callback(request):
 
     # Fetch connected email
     try:
-        resp = oauth.get(f"{ZOOM_API_BASE}/users/me")
+        resp = oauth.get(f"{ZOOM_API_BASE}/users/me", timeout=ZOOM_API_TIMEOUT)
         data = resp.json()
         config.connected_email = data.get("email", "")
     except Exception:
@@ -116,8 +124,18 @@ def create_meeting(config, title, start_datetime, end_datetime):
         "settings": {"join_before_host": True, "waiting_room": False},
     }
     try:
-        resp = oauth.post(f"{ZOOM_API_BASE}/users/me/meetings", json=payload)
-        resp.raise_for_status()
+        resp = oauth.post(
+            f"{ZOOM_API_BASE}/users/me/meetings",
+            json=payload,
+            timeout=ZOOM_API_TIMEOUT,
+        )
+        if not resp.ok:
+            try:
+                body = resp.json()
+                msg = body.get("message") or body.get("reason") or resp.text
+            except Exception:
+                msg = resp.text
+            return None, f"Zoom API error {resp.status_code}: {msg}"
         data = resp.json()
         return data.get("join_url"), None
     except Exception as e:

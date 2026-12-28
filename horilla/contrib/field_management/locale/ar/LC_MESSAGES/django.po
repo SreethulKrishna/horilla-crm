@@ -1,0 +1,477 @@
+# SOME DESCRIPTIVE TITLE.
+# Copyright (C) YEAR THE PACKAGE'S COPYRIGHT HOLDER
+# This file is distributed under the same license as the PACKAGE package.
+# FIRST AUTHOR <EMAIL@ADDRESS>, YEAR.
+#
+#, fuzzy
+msgid ""
+msgstr ""
+"Project-Id-Version: PACKAGE VERSION\n"
+"Report-Msgid-Bugs-To: \n"
+"POT-Creation-Date: 2026-12-16 08:48+0000\n"
+"PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
+"Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
+"Language-Team: LANGUAGE <LL@li.org>\n"
+"Language: \n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Plural-Forms: nplurals=6; plural=n==0 ? 0 : n==1 ? 1 : n==2 ? 2 : n%100>=3 && n%100<=10 ? 3 : n%100>=11 && n%100<=99 ? 4 : 5;\n"
+
+msgid ""
+"Configure fields on opted-in models: add custom fields, choose which fields "
+"are required or optional, and set which fields appear on a form and in what "
+"order, per company."
+msgstr ""
+"تهيئة الحقول في النماذج المفعّلة: أضف حقولًا مخصصة، واختر الحقول المطلوبة أو"
+" الاختيارية، وحدد الحقول التي تظهر في النموذج وترتيبها، لكل شركة."
+
+msgid ""
+"A Boolean custom field type is available, and custom field requirements are "
+"managed from Field Requirements. The list reloads and shows the success "
+"message after a custom field is deleted."
+msgstr ""
+"يتوفر نوع حقل مخصص منطقي (Boolean)، وتُدار متطلبات الحقول المخصصة من متطلبات"
+" الحقول. تُعاد تحميل القائمة وتظهر رسالة النجاح بعد حذف حقل مخصص."
+
+msgid ""
+"A new form layout opens in edit mode. An applied-filter chip shows the "
+"custom field's name. Navbars with no model skip applied-filter relabelling."
+msgstr ""
+"يُفتح تخطيط النموذج الجديد في وضع التعديل. تعرض شريحة عامل التصفية المطبق "
+"اسم الحقل المخصص. تتخطى أشرطة التنقل التي لا نموذج لها إعادة تسمية عوامل "
+"التصفية المطبقة."
+
+msgid "List search covers field-management fields."
+msgstr "يشمل بحث القائمة حقول إدارة الحقول."
+
+msgid ""
+"The form layout Cancel button sits in the navbar. Custom-field conditions "
+"can use audit fields."
+msgstr ""
+"يوجد زر إلغاء تخطيط النموذج في شريط التنقل. يمكن لشروط الحقول المخصصة "
+"استخدام حقول التدقيق."
+
+msgid ""
+"Offer this fiscal period, quarter and year on custom date and datetime "
+"filters, using the same bounds as model date fields."
+msgstr ""
+"إتاحة هذه الفترة المالية والربع والسنة في عوامل تصفية التاريخ والتاريخ "
+"والوقت المخصصة، باستخدام الحدود نفسها المستخدمة في حقول تاريخ النموذج."
+
+msgid ""
+"Merge the Custom Fields, Field Requirements and Form Layouts apps into one "
+"Field Management app with a single Settings menu entry. Feature registry "
+"names are unchanged; existing installs are upgraded by migrate alone, "
+"keeping data and permissions. Full Width on form layouts and custom fields. "
+"Use custom fields in conditions, reports, dashboards, grouping, filters and "
+"import, including date comparisons. Skip custom layouts on partial forms "
+"that declare their own fields. Stop Kanban group settings from crashing when"
+" the app label is missing."
+msgstr ""
+"دمج تطبيقات الحقول المخصصة ومتطلبات الحقول وتخطيطات النماذج في تطبيق واحد "
+"لإدارة الحقول مع عنصر واحد في قائمة الإعدادات. أسماء سجل الميزات لم تتغير؛ "
+"تتم ترقية التثبيتات الحالية بأمر migrate وحده، مع الاحتفاظ بالبيانات "
+"والصلاحيات. عرض كامل في تخطيطات النماذج والحقول المخصصة. استخدام الحقول "
+"المخصصة في الشروط والتقارير ولوحات المعلومات والتجميع وعوامل التصفية "
+"والاستيراد، بما في ذلك مقارنات التاريخ. تخطي التخطيطات المخصصة في النماذج "
+"الجزئية التي تعلن حقولها الخاصة. منع تعطل إعدادات مجموعات كانبان عند غياب "
+"تسمية التطبيق."
+
+msgid "Field Management"
+msgstr "إدارة الحقول"
+
+msgid "True"
+msgstr "صحيح"
+
+msgid "False"
+msgstr "خطأ"
+
+msgid "None"
+msgstr "لا شيء"
+
+msgid "Custom Layout"
+msgstr "تخطيط مخصص"
+
+#, python-format
+msgid "%(label)s (always required)"
+msgstr "%(label)s (مطلوب دائمًا)"
+
+#, python-format
+msgid "%(label)s (Required)"
+msgstr "%(label)s (مطلوب)"
+
+msgid "Select Model"
+msgstr "اختر النموذج"
+
+msgid "Field"
+msgstr "الحقل"
+
+msgid "Model"
+msgstr "النموذج"
+
+msgid "Option 1, Option 2, Option 3"
+msgstr "خيار 1، خيار 2، خيار 3"
+
+msgid "HTML is not allowed in Field Name."
+msgstr "لا يُسمح بترميز HTML في اسم الحقل."
+
+msgid "Choices are required for this field type."
+msgstr "الخيارات مطلوبة لهذا النوع من الحقول."
+
+msgid "Custom fields are not supported for this model."
+msgstr "الحقول المخصصة غير مدعومة لهذا النموذج."
+
+msgid "Yes"
+msgstr "نعم"
+
+msgid "No"
+msgstr "لا"
+
+msgid "This field is required."
+msgstr "هذا الحقل مطلوب."
+
+msgid "Select a valid choice."
+msgstr "اختر خياراً صالحاً."
+
+msgid "Enter a valid number."
+msgstr "أدخل رقماً صالحاً."
+
+msgid "Enter a valid date."
+msgstr "أدخل تاريخاً صالحاً."
+
+msgid "Enter a valid date/time."
+msgstr "أدخل تاريخاً ووقتاً صالحين."
+
+msgid "You don't have permission to change this field."
+msgstr "ليس لديك صلاحية لتغيير هذا الحقل."
+
+msgid "Custom Fields"
+msgstr "الحقول المخصصة"
+
+msgid "Form Layout"
+msgstr "تخطيط النموذج"
+
+msgid "Field Requirements"
+msgstr "متطلبات الحقول"
+
+msgid "Required"
+msgstr "مطلوب"
+
+msgid ""
+"When enabled the field must be filled in. When disabled the field becomes "
+"optional on create and edit forms."
+msgstr ""
+"عند التفعيل يجب تعبئة الحقل. وعند التعطيل يصبح الحقل اختيارياً في نماذج "
+"الإنشاء والتعديل."
+
+msgid "Field Requirement"
+msgstr "متطلب الحقل"
+
+msgid "Optional"
+msgstr "اختياري"
+
+msgid "Select a valid model."
+msgstr "اختر نموذجاً صالحاً."
+
+#, python-format
+msgid "%(model)s does not support configurable field requirements."
+msgstr "%(model)s لا يدعم متطلبات الحقول القابلة للتهيئة."
+
+#, python-format
+msgid "%(field)s is not a field on %(model)s."
+msgstr "%(field)s ليس حقلاً في %(model)s."
+
+msgid "This field cannot be configured."
+msgstr "لا يمكن تهيئة هذا الحقل."
+
+#, python-format
+msgid ""
+"%(field)s cannot be made optional because the database has no way to store "
+"an empty value for it. Allow null values on the field first."
+msgstr ""
+"لا يمكن جعل %(field)s اختيارياً لأن قاعدة البيانات لا تملك طريقة لتخزين قيمة"
+" فارغة له. اسمح بالقيم الفارغة (null) في الحقل أولاً."
+
+msgid "Show on Form"
+msgstr "إظهار في النموذج"
+
+msgid "Sequence"
+msgstr "التسلسل"
+
+msgid "Full Width"
+msgstr "عرض كامل"
+
+msgid "Form Layout Field"
+msgstr "حقل تخطيط النموذج"
+
+msgid "Form Layout Fields"
+msgstr "حقول تخطيط النموذج"
+
+msgid "Small Text"
+msgstr "نص قصير"
+
+msgid "Large Text"
+msgstr "نص طويل"
+
+msgid "Number"
+msgstr "رقم"
+
+msgid "Multiple Choice"
+msgstr "اختيار متعدد"
+
+msgid "Single Choice"
+msgstr "اختيار واحد"
+
+msgid "Date"
+msgstr "التاريخ"
+
+msgid "Date and Time"
+msgstr "التاريخ والوقت"
+
+msgid "Boolean"
+msgstr "منطقي (نعم/لا)"
+
+msgid "Field Name"
+msgstr "اسم الحقل"
+
+msgid "Field Type"
+msgstr "نوع الحقل"
+
+msgid "Comma-separated list of choices (only for Multiple Choice type)"
+msgstr "قائمة خيارات مفصولة بفواصل (لنوع الاختيار المتعدد فقط)"
+
+msgid "Choices"
+msgstr "الخيارات"
+
+msgid "Display Order"
+msgstr "ترتيب العرض"
+
+msgid "Span both columns of the form."
+msgstr "يمتد على عمودَي النموذج."
+
+msgid "Custom Field"
+msgstr "حقل مخصص"
+
+msgid "Field Definition"
+msgstr "تعريف الحقل"
+
+msgid "Object ID"
+msgstr "معرّف الكائن"
+
+msgid "Value"
+msgstr "القيمة"
+
+msgid "Numeric Value"
+msgstr "القيمة الرقمية"
+
+msgid "Date Value"
+msgstr "قيمة التاريخ"
+
+msgid "Date and Time Value"
+msgstr "قيمة التاريخ والوقت"
+
+msgid "Custom Field Value"
+msgstr "قيمة الحقل المخصص"
+
+msgid "Custom Field Values"
+msgstr "قيم الحقول المخصصة"
+
+msgid "Can add Custom Field"
+msgstr "يمكنه إضافة حقل مخصص"
+
+msgid "Can change Custom Field"
+msgstr "يمكنه تغيير حقل مخصص"
+
+msgid "Can delete Custom Field"
+msgstr "يمكنه حذف حقل مخصص"
+
+msgid "Can view Custom Field"
+msgstr "يمكنه عرض حقل مخصص"
+
+msgid "Can create own Custom Field"
+msgstr "يمكنه إنشاء حقل مخصص خاص به"
+
+msgid "Can change own Custom Field"
+msgstr "يمكنه تغيير حقل مخصص خاص به"
+
+msgid "Can delete own Custom Field"
+msgstr "يمكنه حذف حقل مخصص خاص به"
+
+msgid "Can view own Custom Field"
+msgstr "يمكنه عرض حقل مخصص خاص به"
+
+msgid "Can add Custom Field Value"
+msgstr "يمكنه إضافة قيمة حقل مخصص"
+
+msgid "Can change Custom Field Value"
+msgstr "يمكنه تغيير قيمة حقل مخصص"
+
+msgid "Can delete Custom Field Value"
+msgstr "يمكنه حذف قيمة حقل مخصص"
+
+msgid "Can view Custom Field Value"
+msgstr "يمكنه عرض قيمة حقل مخصص"
+
+msgid "Can create own Custom Field Value"
+msgstr "يمكنه إنشاء قيمة حقل مخصص خاصة به"
+
+msgid "Can change own Custom Field Value"
+msgstr "يمكنه تغيير قيمة حقل مخصص خاصة به"
+
+msgid "Can delete own Custom Field Value"
+msgstr "يمكنه حذف قيمة حقل مخصص خاصة به"
+
+msgid "Can view own Custom Field Value"
+msgstr "يمكنه عرض قيمة حقل مخصص خاصة به"
+
+msgid "Search Fields…"
+msgstr "البحث في الحقول…"
+
+msgid "All"
+msgstr "الكل"
+
+msgid "Shown"
+msgstr "المعروضة"
+
+msgid "Hidden"
+msgstr "مخفي"
+
+msgid "Show all"
+msgstr "إظهار الكل"
+
+msgid "Hide optional"
+msgstr "إخفاء الاختيارية"
+
+msgid "Show all listed fields on the form"
+msgstr "إظهار جميع الحقول المدرجة في النموذج"
+
+msgid "Hide all listed optional fields. Required fields stay on."
+msgstr "إخفاء جميع الحقول الاختيارية المدرجة. تبقى الحقول المطلوبة ظاهرة."
+
+msgid "Drag to reorder"
+msgstr "اسحب لإعادة الترتيب"
+
+msgid "Span both columns on the form"
+msgstr "يمتد على عمودَي النموذج"
+
+msgid "Move up"
+msgstr "نقل لأعلى"
+
+msgid "Move down"
+msgstr "نقل لأسفل"
+
+msgid ""
+"Required fields are always shown. Make the field optional in Field "
+"Requirements to hide it."
+msgstr ""
+"الحقول المطلوبة تظهر دائماً. اجعل الحقل اختيارياً في متطلبات الحقول لإخفائه."
+
+msgid "No fields match your search."
+msgstr "لا توجد حقول مطابقة لبحثك."
+
+msgid "No fields are shown."
+msgstr "لا توجد حقول معروضة."
+
+msgid "No fields are hidden."
+msgstr "لا توجد حقول مخفية."
+
+msgid "Clear search"
+msgstr "مسح البحث"
+
+msgid "Show all fields"
+msgstr "إظهار جميع الحقول"
+
+msgid "You have unsaved changes."
+msgstr "لديك تغييرات غير محفوظة."
+
+msgid "No layout saved yet. The standard form with every field is used."
+msgstr "لم يتم حفظ أي تخطيط بعد. يُستخدم النموذج القياسي بكل حقوله."
+
+msgid "Click Edit Layout to choose fields and their order."
+msgstr "انقر على تعديل التخطيط لاختيار الحقول وترتيبها."
+
+msgid "You can view this layout but not change it."
+msgstr "يمكنك عرض هذا التخطيط ولكن لا يمكنك تغييره."
+
+msgid "fields shown"
+msgstr "حقول معروضة"
+
+#, python-format
+msgid "Enter %(name)s"
+msgstr "أدخل %(name)s"
+
+msgid ""
+"Define custom fields to capture additional information on Leads and "
+"Opportunities."
+msgstr "عرّف حقولاً مخصصة لجمع معلومات إضافية عن العملاء المحتملين والفرص."
+
+msgid "Name"
+msgstr "الاسم"
+
+msgid "Type"
+msgstr "النوع"
+
+msgid "Order"
+msgstr "الترتيب"
+
+msgid "Edit"
+msgstr "تعديل"
+
+msgid "Delete"
+msgstr "حذف"
+
+msgid ""
+"Choose which fields your team must fill in when creating or editing records."
+msgstr "اختر الحقول التي يجب على فريقك تعبئتها عند إنشاء السجلات أو تعديلها."
+
+msgid "Requirement"
+msgstr "المتطلب"
+
+msgid ""
+"Choose which fields appear and in what order. Available as a Custom Layout "
+"mode on create and edit forms."
+msgstr ""
+"اختر الحقول التي تظهر وبأي ترتيب. متاح كوضع تخطيط مخصص في نماذج الإنشاء "
+"والتعديل."
+
+msgid "Fields Shown"
+msgstr "الحقول المعروضة"
+
+msgid "Last Updated"
+msgstr "آخر تحديث"
+
+msgid "Create Form Layout"
+msgstr "إنشاء تخطيط نموذج"
+
+msgid "Form layout created."
+msgstr "تم إنشاء تخطيط النموذج."
+
+msgid "All form layouts"
+msgstr "جميع تخطيطات النماذج"
+
+#, python-format
+msgid "%(model)s Form Layout"
+msgstr "تخطيط نموذج %(model)s"
+
+msgid "Save Layout"
+msgstr "حفظ التخطيط"
+
+msgid "Edit Layout"
+msgstr "تعديل التخطيط"
+
+msgid "Cancel"
+msgstr "إلغاء"
+
+msgid "Discard your unsaved changes?"
+msgstr "هل تريد تجاهل تغييراتك غير المحفوظة؟"
+
+msgid "Delete this form layout? The create form goes back to the default."
+msgstr ""
+"هل تريد حذف تخطيط النموذج هذا؟ سيعود نموذج الإنشاء إلى التخطيط الافتراضي."
+
+msgid "Create form layout saved."
+msgstr "تم حفظ تخطيط نموذج الإنشاء."
+
+msgid "Create form reset to the default layout."
+msgstr "تمت إعادة نموذج الإنشاء إلى التخطيط الافتراضي."

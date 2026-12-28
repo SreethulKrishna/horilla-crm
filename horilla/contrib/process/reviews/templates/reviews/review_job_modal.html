@@ -1,5 +1,3 @@
-{% load i18n static %}
-
 <form
     hx-post="{% url 'reviews:review_job_detail_view' job.pk %}"
     hx-target="#modalBox"
@@ -8,16 +6,7 @@
     {% csrf_token %}
     <div class="relative bg-white rounded-lg shadow-sm">
         <div class="p-5">
-            <div class="flex justify-between items-center mb-4">
-                <h2 class="text-md font-semibold">{% trans "Review Job" %}</h2>
-                <button
-                    type="button"
-                    onclick="closeModal()"
-                    class="text-gray-500 hover:text-red-500 text-xl cursor-pointer"
-                >
-                    <img src="{% static 'assets/icons/close.svg' %}" alt="{% trans 'Close' %}">
-                </button>
-            </div>
+            {% modal_header _("Review Job") %}
 
             <div class="grid grid-cols-2 gap-x-8 text-sm mb-3">
                 <div><span class="font-semibold">{% trans "Process" %}:</span> {{ job.reviews }}</div>
@@ -25,26 +14,7 @@
             </div>
 
             {% if total_approvers > 1 %}
-                <div class="flex items-center gap-2 text-xs mb-4 rounded-md px-3 py-2">
-                    <svg
-                        class="w-4 h-4 text-primary-600 shrink-0"
-                        fill="none"
-                        stroke="currentColor"
-                        viewBox="0 0 24 24"
-                    >
-                        <path
-                            stroke-linecap="round"
-                            stroke-linejoin="round"
-                            stroke-width="2"
-                            d="M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0zm6 3a2 2 0 11-4 0 2 2 0 014 0zM7 10a2 2 0 11-4 0 2 2 0 014 0z"
-                        />
-                    </svg>
-                    <span class="text-primary-700 font-bold">
-                        {% blocktrans with done=approvers_done total=total_approvers %}
-                            {{ done }} / {{ total }} approved.
-                        {% endblocktrans %}
-                    </span>
-                </div>
+                {% include "reviews/partials/approved_count.html" with extra_class="mb-4" %}
             {% endif %}
 
             <h3 class="text-sm font-semibold bg-primary-300 text-primary-600 rounded-md p-3 mb-3">
@@ -101,20 +71,14 @@
                             </div>
                             <div class="col-span-2 text-xs">
                                 {% if field.status == "approved" %}
-                                    <span
-                                        class="px-2 py-1 rounded bg-green-100 text-green-700"
-                                    >{% trans "Approved" %}</span>
+                                    {% status_badge _("Approved") variant="success" %}
                                 {% elif field.status == "rejected" %}
-                                    <span
-                                        class="px-2 py-1 rounded bg-red-100 text-red-700"
-                                    >{% trans "Rejected" %}</span>
+                                    {% status_badge _("Rejected") variant="danger" %}
                                 {% else %}
-                                    <span
-                                        class="px-2 py-1 rounded bg-gray-100 text-gray-600"
-                                    >{% trans "Pending" %}</span>
+                                    {% status_badge _("Pending") variant="neutral" %}
                                 {% endif %}
                             </div>
-                            <div class="col-span-2 text-right relative">
+                            <div class="col-span-2 text-end relative">
                                 {% if can_decide and job.status == "pending" and not field.can_inline_edit %}
                                     <button
                                         type="button"
@@ -139,11 +103,7 @@
                                         onclick="document.getElementById('inline-value-text-{{ forloop.counter }}').classList.add('hidden'); document.getElementById('inline-edit-form-{{ forloop.counter }}').classList.remove('hidden'); this.classList.add('hidden'); document.getElementById('inline-action-btns-{{ forloop.counter }}').classList.remove('hidden')"
                                         title="{% trans 'Edit rejected field' %}"
                                     >
-                                        <img
-                                            src="{% static 'assets/icons/pen.svg' %}"
-                                            alt="{% trans 'Edit' %}"
-                                            class="w-4 h-4"
-                                        >
+                                        {% themed_icon "assets/icons/edit.svg" "w-4 h-4 shrink-0" %}
                                     </button>
                                     <div
                                         id="inline-action-btns-{{ forloop.counter }}"
@@ -176,11 +136,6 @@
                                     </div>
                                 {% endif %}
                             </div>
-                            {% if field.comment %}
-                                <div class="col-span-12 text-xs text-dark-200 pb-1">
-                                    <span class="font-medium">{% trans "Comment" %}:</span> {{ field.comment }}
-                                </div>
-                            {% endif %}
                         </div>
                     {% endfor %}
                 {% else %}

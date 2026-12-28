@@ -1,7 +1,7 @@
 """
 Core models for the approvals app.
 
-- ApprovalRule: one *approval process* (module, name, triggers, process-level actions in process_config).
+- ApprovalRule: one *approval process* (module, name, triggers).
 - ApprovalProcessRule: one *rule* inside the process (criteria + approvers); multiple per process.
 - ApprovalCondition / ApprovalStep: belong to a process rule.
 
@@ -26,7 +26,7 @@ from horilla.utils.translation import gettext_lazy as _
 
 class ApprovalRule(HorillaCoreModel):
     """
-    Holds module, execution triggers, and optional legacy process_config.
+    Holds module, execution triggers for an approval process.
     Per-rule steps 3–6 live on ApprovalProcessRule.rule_config.
     """
 
@@ -37,27 +37,20 @@ class ApprovalRule(HorillaCoreModel):
         on_delete=models.CASCADE,
         limit_choices_to=limit_content_types("approval_models"),
         related_name="approval_rules",
-        help_text="Model this process applies to.",
+        help_text=_("Model this process applies to."),
         verbose_name=_("Module"),
     )
 
     description = models.TextField(blank=True)
     trigger_on_create = models.BooleanField(
         default=True,
-        verbose_name=_("When record is created"),
+        verbose_name=_("When Record Is Created"),
         help_text=_("Run this process when a new record is created."),
     )
     trigger_on_edit = models.BooleanField(
         default=False,
-        verbose_name=_("When record is edited"),
+        verbose_name=_("When Record Is Edited"),
         help_text=_("Run this process when a record is edited."),
-    )
-    process_config = models.JSONField(
-        default=dict,
-        blank=True,
-        help_text=_(
-            "Optional process-wide defaults. Prefer rule_config on each process rule."
-        ),
     )
 
     def get_detail_url(self):
@@ -82,8 +75,25 @@ class ApprovalRule(HorillaCoreModel):
 
     def is_active_col(self):
         """Return HTML toggle for active status column."""
+        if self.is_active:
+            confirm_message = _(
+                "Are you sure you want to deactivate this approval process?"
+            )
+        else:
+            confirm_message = _(
+                "Activating this will deactivate any other active approval "
+                "process for the %(module)s module. Do you want to continue?"
+            ) % {"module": self.model}
         return render_template(
-            path="approval_process_is_active_col.html", context={"instance": self}
+            path="components/toggle_active_col.html",
+            context={
+                "instance": self,
+                "toggle_url": reverse_lazy(
+                    "approvals:approval_process_toggle_view", kwargs={"pk": self.pk}
+                ),
+                "change_permission": "approvals.change_approvalrule",
+                "confirm_message": confirm_message,
+            },
         )
 
     def get_execute_display(self) -> str:
@@ -100,13 +110,14 @@ class ApprovalRule(HorillaCoreModel):
     class Meta:
         """Meta options for ApprovalRule."""
 
-        verbose_name = _("Approval process")
-        verbose_name_plural = _("Approval processes")
+        verbose_name = _("Approval Process")
+        verbose_name_plural = _("Approval Processes")
 
     def __str__(self) -> str:
         return str(self.name)
 
 
+@permission_exempt_model
 class ApprovalProcessRule(HorillaCoreModel):
     """
     One rule inside an approval process.
@@ -127,7 +138,7 @@ class ApprovalProcessRule(HorillaCoreModel):
         ApprovalRule,
         on_delete=models.CASCADE,
         related_name="process_rules",
-        verbose_name=_("Approval process"),
+        verbose_name=_("Approval Process"),
     )
     order = models.PositiveIntegerField(
         default=1,
@@ -138,8 +149,8 @@ class ApprovalProcessRule(HorillaCoreModel):
     class Meta:
         """Meta options for ApprovalProcessRule."""
 
-        verbose_name = _("Approval process rule")
-        verbose_name_plural = _("Approval process rules")
+        verbose_name = _("Approval Process Rule")
+        verbose_name_plural = _("Approval Process Rules")
         ordering = ["order", "id"]
         constraints = [
             models.UniqueConstraint(
@@ -173,6 +184,7 @@ class ApprovalProcessRule(HorillaCoreModel):
         )
 
 
+@permission_exempt_model
 class ApprovalStep(HorillaCoreModel):
     """
     One approval step (approver) within a process rule.
@@ -217,8 +229,8 @@ class ApprovalStep(HorillaCoreModel):
     class Meta:
         """Meta options for ApprovalStep."""
 
-        verbose_name = _("Approval step")
-        verbose_name_plural = _("Approval steps")
+        verbose_name = _("Approval Step")
+        verbose_name_plural = _("Approval Steps")
         ordering = ["order", "id"]
 
     def __str__(self) -> str:  # pragma: no cover - trivial
@@ -233,7 +245,7 @@ class ApprovalCondition(HorillaCoreModel):
         ApprovalProcessRule,
         on_delete=models.CASCADE,
         related_name="conditions",
-        verbose_name=_("Process rule"),
+        verbose_name=_("Process Rule"),
     )
     field = models.CharField(max_length=100, verbose_name=_("Field Name"))
     operator = models.CharField(
@@ -289,9 +301,11 @@ class ApprovalInstance(HorillaCoreModel):
     )
     object_id = models.CharField(
         max_length=64,
-        help_text="Primary key of the target object, stored as string.",
+        help_text=_("Primary key of the target object, stored as string."),
     )
-    content_object = models.GenericForeignKey("content_type", "object_id")
+    content_object = models.GenericForeignKey(
+        "content_type", "object_id", verbose_name=_("Record")
+    )
 
     requested_by = models.ForeignKey(
         settings.AUTH_USER_MODEL,
@@ -299,12 +313,14 @@ class ApprovalInstance(HorillaCoreModel):
         null=True,
         blank=True,
         related_name="requested_approvals",
+        verbose_name=_("Requested By"),
     )
 
     status = models.CharField(
         max_length=16,
         choices=STATUS_CHOICES,
         default="pending",
+        db_index=True,
         verbose_name=_("Status"),
     )
 
@@ -317,11 +333,23 @@ class ApprovalInstance(HorillaCoreModel):
         help_text=_("The step currently awaiting decision, if any."),
     )
 
+    delegated_approver = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="delegated_approval_instances",
+        help_text=_(
+            "When set, overrides current_step's approver for this instance only, "
+            "without altering the shared process rule's step configuration."
+        ),
+    )
+
     class Meta:
         """Meta options for ApprovalInstance."""
 
-        verbose_name = "Approval instance"
-        verbose_name_plural = "Approval instances"
+        verbose_name = _("Approval Instance")
+        verbose_name_plural = _("Approval Instances")
         indexes = [
             models.Index(fields=["content_type", "object_id"]),
         ]
@@ -358,6 +386,7 @@ class ApprovalInstance(HorillaCoreModel):
         )
 
 
+@permission_exempt_model
 class ApprovalDecision(HorillaCoreModel):
     """A single approve/reject decision on a step."""
 
@@ -370,11 +399,13 @@ class ApprovalDecision(HorillaCoreModel):
         ApprovalInstance,
         on_delete=models.CASCADE,
         related_name="decisions",
+        verbose_name=_("Instance"),
     )
     step = models.ForeignKey(
         ApprovalStep,
         on_delete=models.CASCADE,
         related_name="decisions",
+        verbose_name=_("Step"),
     )
 
     decided_by = models.ForeignKey(
@@ -383,21 +414,23 @@ class ApprovalDecision(HorillaCoreModel):
         null=True,
         blank=True,
         related_name="approval_decisions",
+        verbose_name=_("Decided By"),
     )
 
     decision = models.CharField(
         max_length=16,
         choices=DECISION_CHOICES,
+        verbose_name=_("Decision"),
     )
-    comment = models.TextField(blank=True)
+    comment = models.TextField(blank=True, verbose_name=_("Comment"))
 
-    decided_at = models.DateTimeField(auto_now_add=True)
+    decided_at = models.DateTimeField(auto_now_add=True, verbose_name=_("Decided At"))
 
     class Meta:
         """Meta options for ApprovalDecision."""
 
-        verbose_name = "Approval decision"
-        verbose_name_plural = "Approval decisions"
+        verbose_name = _("Approval Decision")
+        verbose_name_plural = _("Approval Decisions")
         ordering = ["-decided_at", "-id"]
 
     def __str__(self) -> str:  # pragma: no cover - trivial

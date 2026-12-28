@@ -1,22 +1,11 @@
-{% load static i18n %}
-<div class="flex justify-between p-5 pb-0">
-    <h2 class="text-lg font-semibold">{% trans "Select Mail Template" %}</h2>
-    <button id="close" class="text-gray-500 hover:text-red-500 text-xl cursor-pointer" onclick="closeModal()">
-        <img src="{% static 'assets/icons/close.svg' %}" alt="{% trans 'Close' %}">
-    </button>
-</div>
-<div class="pt-0 p-5">
+<div class="p-5">
+    {% modal_header _("Select Mail Template") button_id="close" %}
+
     <form method="post" class="space-y-3">
         {% csrf_token %}
         <div>{{ form.template }}</div>
         <div class="flex justify-end">
-            <button
-                class="text-sm px-4 py-2 bg-primary-600 rounded-md hover:bg-primary-800 transition duration-300 text-white"
-                type="button"
-                onclick="selectTemplate()"
-            >
-                {% trans "Select Template" %}
-            </button>
+            {% btn _("Select Template") type="button" onclick="selectTemplate()" %}
         </div>
     </form>
 </div>
@@ -33,7 +22,7 @@
         const selectedOption = templateSelect.options[templateSelect.selectedIndex];
         const templateId = templateSelect.value;
 
-        fetch(`{% url 'mail:get_template_content' %}?template_id=${templateId}`, {
+        fetch(`{% url 'mail:get_template_content' %}?template_id=${templateId}&model_name={{ model_name|urlencode }}&object_id={{ object_id|urlencode }}`, {
             method: 'GET',
             headers: {
                 'X-Requested-With': 'XMLHttpRequest',
@@ -53,13 +42,11 @@
                 }
 
 
-                if (targetWindow.$ && targetWindow.$('#summernote').length) {
-                    const $summernote = targetWindow.$('#summernote');
-
-                    if ($summernote.next('.note-editor').length) {
+                var $editor = targetWindow.$ ? targetWindow.$('#message_content') : null;
+                if ($editor && $editor.length && targetWindow.HorillaRichText) {
+                    if (targetWindow.HorillaRichText.hasEditor($editor)) {
                         // Set the body content
-                        $summernote.summernote('code', data.body);
-                        targetWindow.$('#message_content').val(data.body);
+                        targetWindow.HorillaRichText.setContent($editor, data.body);
 
                         // Set the subject if available
                         if (data.subject) {

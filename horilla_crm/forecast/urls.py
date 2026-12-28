@@ -2,7 +2,10 @@
 URL configuration for the forecast app.
 """
 
+# First party imports (Horilla)
 from horilla.urls import path
+
+# Local imports
 from horilla_crm.forecast import views
 
 app_name = "forecast"
@@ -21,6 +24,21 @@ urlpatterns = [
         "forecast-type-tab-view/<int:pk>/",
         views.ForecastTypeTabView.as_view(),
         name="forecast_type_tab_view",
+    ),
+    path(
+        "forecast-role-users/",
+        views.ForecastRoleUsersView.as_view(),
+        name="forecast_role_users",
+    ),
+    path(
+        "forecast-role-target-users/",
+        views.ForecastRoleTargetUsersView.as_view(),
+        name="forecast_role_target_users",
+    ),
+    path(
+        "forecast-role-total-edit/",
+        views.ForecastRoleTotalEditView.as_view(),
+        name="forecast_role_total_edit",
     ),
     path(
         "forecast-charts-modal/",
@@ -61,11 +79,6 @@ urlpatterns = [
         "toggle-role-based/",
         views.ToggleRoleBasedView.as_view(),
         name="toggle_role_based",
-    ),
-    path(
-        "toggle-condition-fields/",
-        views.ToggleConditionFieldsView.as_view(),
-        name="toggle_condition_fields",
     ),
     path(
         "update-target-help-text/",

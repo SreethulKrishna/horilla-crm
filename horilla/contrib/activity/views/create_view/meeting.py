@@ -3,16 +3,22 @@ Meeting create/update form view.
 """
 
 from django.contrib import messages
-from django.contrib.auth.mixins import LoginRequiredMixin
-from django.utils.functional import cached_property  # type: ignore
 
+# Third-party imports (Django)
+from django.forms.utils import ErrorDict
+
+from horilla.auth.mixins import LoginRequiredMixin
 from horilla.contrib.core.models import HorillaContentType
 from horilla.contrib.generics.views import HorillaSingleFormView
-from horilla.http import Http404, HttpResponse
 from horilla.shortcuts import get_object_or_404
 from horilla.urls import reverse_lazy
 from horilla.utils.decorators import htmx_required, method_decorator
+from horilla.utils.functional import cached_property  # type: ignore
 
+# First-party imports (Horilla)
+from horilla.web import Http404, ScriptResponse
+
+# Local imports (Horilla)
 from ...forms import MeetingsForm
 from ...models import Activity
 from .meeting_helpers import generate_meeting_url, send_meeting_invites
@@ -29,26 +35,6 @@ class MeetingsCreateForm(
     form_class = MeetingsForm
     template_name = "meeting_create_form.html"
     save_and_new = False
-    fields = [
-        "object_id",
-        "content_type",
-        "title",
-        "subject",
-        "start_datetime",
-        "end_datetime",
-        "status",
-        "owner",
-        "participants",
-        "meeting_host",
-        "is_all_day",
-        "is_online",
-        "location",
-        "meeting_provider",
-        "reminder",
-        "activity_type",
-        "mail_template",
-    ]
-    modal_height = False
 
     @cached_property
     def form_url(self):
@@ -59,6 +45,7 @@ class MeetingsCreateForm(
         return reverse_lazy("activity:meeting_create_form")
 
     def get_initial(self):
+        """Set initial meeting form values including all-day/online toggles and related record."""
         initial = super().get_initial()
         if self.request.method == "POST":
             initial["is_all_day"] = self.request.POST.get("is_all_day") == "on"
@@ -82,6 +69,19 @@ class MeetingsCreateForm(
                     except (HorillaContentType.DoesNotExist, ValueError, TypeError):
                         pass
 
+            # The All Day toggle reloads the form with GET; keep what the user
+            # has already entered instead of resetting it.
+            if "status" in self.request.GET:
+                for name, form_field in self.form_class.base_fields.items():
+                    if name in ("is_all_day", "is_online") or (
+                        name not in self.request.GET
+                    ):
+                        continue
+                    if getattr(form_field.widget, "allow_multiple_selected", False):
+                        initial[name] = self.request.GET.getlist(name)
+                    else:
+                        initial[name] = self.request.GET.get(name)
+
             if toggle_is_all_day == "true" and self.kwargs.get("pk"):
                 initial["is_all_day"] = False
             elif all_day is not None:
@@ -104,7 +104,8 @@ class MeetingsCreateForm(
                     ct_row = HorillaContentType.objects.get(model=model_name.lower())
                     initial["content_type"] = ct_row.id
                 initial["activity_type"] = "meeting"
-                initial["owner"] = self.request.user
+                if not self.request.GET.get("owner"):
+                    initial["owner"] = self.request.user
 
         return initial
 
@@ -130,10 +131,11 @@ class MeetingsCreateForm(
             except Http404:
                 messages.error(
                     request,
-                    f"{self.model._meta.verbose_name.title()} not found or no longer exists.",
+                    f"{self.model._meta.verbose_name} not found or no longer exists.",
                 )
-                return HttpResponse(
-                    "<script>$('#reloadButton').click();closeModal();</script>"
+                return ScriptResponse(
+                    reload=True,
+                    close=True,
                 )
             object_id = object_id or activity.object_id
             model_name = model_name or activity.content_type.model
@@ -159,6 +161,7 @@ class MeetingsCreateForm(
         return context
 
     def post(self, request, *args, **kwargs):
+        """Re-render the form when the is_online toggle is changed via HTMX."""
         if request.POST.get("_toggle_field") == "is_online":
             self.object = None
             pk = self.kwargs.get("pk")
@@ -168,6 +171,8 @@ class MeetingsCreateForm(
                 except Http404:
                     pass
             form = self.get_form()
+            # Toggle only re-renders the layout; don't show validation errors
+            form._errors = ErrorDict()
             context = self.get_context_data(form=form)
             return self.render_to_response(context)
         return super().post(request, *args, **kwargs)
@@ -202,15 +207,20 @@ class MeetingsCreateForm(
         participant_emails = list(
             form.instance.participants.exclude(email="").values_list("email", flat=True)
         )
-        all_recipients = list(dict.fromkeys(participant_emails + external_emails))
+        host_email = getattr(form.instance.meeting_host, "email", "") or ""
+        all_recipients = list(
+            dict.fromkeys(
+                ([host_email] if host_email else [])
+                + participant_emails
+                + external_emails
+            )
+        )
         if all_recipients:
             form.instance.start_datetime = form.instance.start_datetime or start_dt
             form.instance.end_datetime = form.instance.end_datetime or end_dt
             send_meeting_invites(self, form.instance, all_recipients)
 
-        return HttpResponse(
-            "<script>htmx.trigger('#MeetingsTab','click');closeModal();</script>"
-        )
+        return ScriptResponse(extra="htmx.trigger('#MeetingsTab','click');", close=True)
 
     # Keep these as instance methods so ActivityCreateView can call them via bridge
     def _generate_url(self, provider, host, activity):

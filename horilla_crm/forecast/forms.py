@@ -10,14 +10,15 @@ from decimal import Decimal, InvalidOperation
 # Third-party imports (Django)
 from django import forms
 
+# First party imports (Horilla)
 from horilla.auth.models import User
 from horilla.contrib.generics.forms import HorillaModelForm
-
-# First-party / Horilla imports
+from horilla.core.exceptions import ValidationError
 from horilla.urls import reverse_lazy
 from horilla.utils.translation import gettext_lazy as _
 
-# Local application imports
+# Local imports
+from . import role_targets
 from .models import ForecastCondition, ForecastTarget, ForecastType
 
 logger = logging.getLogger(__name__)
@@ -33,70 +34,55 @@ class ForecastTargetForm(HorillaModelForm):
         "forcasts_type",
         "target_amount",
         "is_role_based",
-        "is_period_same",
-        "is_target_same",
-        "is_forecast_type_same",
+        "is_whole_role",
+        "include_below",
     ]
 
     is_role_based = forms.BooleanField(
         required=False,
-        label="Role-Based Assignment",
-        help_text="Filter users by selected role",
+        label=_("Role-Based Assignment"),
+        help_text=_("Filter users by selected role"),
         widget=forms.CheckboxInput(
             attrs={
                 "class": "sr-only peer",
                 "hx-post": reverse_lazy("forecast:toggle_role_based"),
                 "hx-target": "#condition-fields-container",
                 "hx-swap": "innerHTML",
-                "hx-include": '[name="role"],[name="is_role_based"],[name="is_period_same"],[name="is_target_same"],[name="is_forecast_type_same"],[name="period"],[name="target_amount"],[name="forcasts_type"]',
+                "hx-include": '[name="role"],[name="is_role_based"],[name="period"],[name="target_amount"],[name="forcasts_type"],[name="is_whole_role"],[name="include_below"]',
                 "hx-trigger": "change",
             }
         ),
     )
 
-    is_period_same = forms.BooleanField(
+    is_whole_role = forms.BooleanField(
         required=False,
-        label="Same Period for All",
-        help_text="Apply the same period for all users",
+        label=_("Target Is for the Whole Role"),
+        help_text=_("Enter one total and divide it among the users in the role"),
         widget=forms.CheckboxInput(
             attrs={
                 "class": "sr-only peer",
-                "hx-post": reverse_lazy("forecast:toggle_condition_fields"),
+                "hx-post": reverse_lazy("forecast:toggle_role_based"),
                 "hx-target": "#condition-fields-container",
                 "hx-swap": "innerHTML",
-                "hx-include": '[name="is_period_same"],[name="is_target_same"],[name="is_forecast_type_same"],[name="period"],[name="target_amount"],[name="forcasts_type"],[name="role"],[name="is_role_based"]',
+                "hx-include": '[name="role"],[name="is_role_based"],[name="is_whole_role"],[name="include_below"],[name="period"],[name="target_amount"],[name="forcasts_type"],[name="wr_amount"],[name="wr_period"],[name="wr_type"]',
                 "hx-trigger": "change",
             }
         ),
     )
 
-    is_target_same = forms.BooleanField(
+    include_below = forms.BooleanField(
         required=False,
-        label="Same Target for All",
-        help_text="Apply the same target amount for all users",
-        widget=forms.CheckboxInput(
-            attrs={
-                "class": "sr-only peer",
-                "hx-post": reverse_lazy("forecast:toggle_condition_fields"),
-                "hx-target": "#condition-fields-container",
-                "hx-swap": "innerHTML",
-                "hx-include": '[name="is_period_same"],[name="is_target_same"],[name="is_forecast_type_same"],[name="period"],[name="target_amount"],[name="forcasts_type"],[name="role"],[name="is_role_based"]',
-                "hx-trigger": "change",
-            }
+        label=_("Include Roles Below"),
+        help_text=_(
+            "Divide the total across this role and every role below it, by role"
         ),
-    )
-
-    is_forecast_type_same = forms.BooleanField(
-        required=False,
-        label="Same Forecast Type for All",
-        help_text="Apply the same forecast type for all users",
         widget=forms.CheckboxInput(
             attrs={
                 "class": "sr-only peer",
-                "hx-post": reverse_lazy("forecast:toggle_condition_fields"),
+                "hx-post": reverse_lazy("forecast:toggle_role_based"),
                 "hx-target": "#condition-fields-container",
                 "hx-swap": "innerHTML",
-                "hx-include": '[name="is_period_same"],[name="is_target_same"],[name="is_forecast_type_same"],[name="period"],[name="target_amount"],[name="forcasts_type"],[name="role"],[name="is_role_based"]',
+                "hx-include": '[name="role"],[name="is_role_based"],[name="is_whole_role"],[name="include_below"],[name="wr_amount"],[name="wr_period"],[name="wr_type"]',
                 "hx-trigger": "change",
             }
         ),
@@ -107,9 +93,10 @@ class ForecastTargetForm(HorillaModelForm):
 
         model = ForecastTarget
         fields = "__all__"
+        exclude = ["currency", "current_amount"]
         widgets = {
             "target_amount": forms.NumberInput(
-                attrs={"step": "0.01", "min": "0", "placeholder": "Enter target"}
+                attrs={"step": "0.01", "min": "0", "placeholder": _("Enter Target")}
             ),
         }
 
@@ -128,17 +115,11 @@ class ForecastTargetForm(HorillaModelForm):
             if field_name in self.fields and field_name not in condition_fields:
                 self.fields[field_name].required = False
 
-        # Add HTMX attributes for forcasts_type on main form only
-        if "forcasts_type" in self.fields and not self.row_id:
-            self.fields["forcasts_type"].widget.attrs.update(
-                {
-                    "hx-post": reverse_lazy("forecast:update_target_help_text"),
-                    "hx-target": "#target_amount_help_text",
-                    "hx-swap": "innerHTML",
-                    "hx-include": '[name="forcasts_type"]',
-                    "hx-trigger": "change",
-                }
-            )
+        # These are checked by the view, not the browser, so Django does not mark them
+        # required. They are still required, so do not offer the "x" to clear them.
+        for field_name in ["role", "period", "forcasts_type"]:
+            if field_name in self.fields:
+                self.fields[field_name].widget.attrs["data-allow-clear"] = "false"
 
         if "role" in self.fields:
             self.fields["role"].widget.attrs.update(
@@ -146,7 +127,7 @@ class ForecastTargetForm(HorillaModelForm):
                     "hx-post": reverse_lazy("forecast:toggle_role_based"),
                     "hx-target": "#condition-fields-container",
                     "hx-swap": "innerHTML",
-                    "hx-include": '[name="role"],[name="is_role_based"],[name="is_period_same"],[name="is_target_same"],[name="is_forecast_type_same"],[name="period"],[name="target_amount"],[name="forcasts_type"]',
+                    "hx-include": '[name="role"],[name="is_role_based"],[name="period"],[name="target_amount"],[name="forcasts_type"],[name="is_whole_role"],[name="include_below"]',
                     "hx-trigger": "change",
                 }
             )
@@ -165,7 +146,7 @@ class ForecastTargetForm(HorillaModelForm):
         except (InvalidOperation, TypeError, ValueError):
             return target_amount
         if value < 0:
-            raise forms.ValidationError("Target amount cannot be negative.")
+            raise ValidationError(_("Target amount cannot be negative."))
         return target_amount
 
     def clean(self):
@@ -188,10 +169,51 @@ class ForecastTargetForm(HorillaModelForm):
         return cleaned_data
 
 
+class ForecastTargetAmountForm(HorillaModelForm):
+    """
+    Edit one target's amount.
+
+    A target that belongs to a role total also offers "Also Change the Role Total",
+    so the person editing decides on purpose whether the role total follows the new
+    sum or stays as it was (and keeps showing the difference). The switch is only
+    offered to someone who could set a target for every user in that role total.
+    """
+
+    update_role_total = forms.BooleanField(
+        required=False,
+        label=_("Also Change the Role Total"),
+        widget=forms.CheckboxInput(
+            attrs={
+                "data_help": _(
+                    "Make the role target equal to what its targets add up to after "
+                    "this change. Leave off to keep the role target as it was."
+                )
+            }
+        ),
+    )
+
+    class Meta:
+        """Meta settings for ForecastTargetAmountForm."""
+
+        model = ForecastTarget
+        fields = ["target_amount"]
+
+    def __init__(self, *args, request=None, **kwargs):
+        super().__init__(*args, request=request, **kwargs)
+        note = role_targets.note_of(self.instance) if self.instance.pk else None
+        user = getattr(request, "user", None)
+        if (
+            not note
+            or user is None
+            or not role_targets.can_change_total(user, ForecastTarget, note["batch"])
+        ):
+            self.fields.pop("update_role_total", None)
+
+
 class ForecastTypeForm(HorillaModelForm):
     """Form to create or update forecast types with condition rows."""
 
-    field_order = ["name", "forecast_type", "description"]
+    field_order = ["name", "is_active", "forecast_type", "description"]
 
     def __init__(self, *args, **kwargs):
         kwargs["condition_model"] = ForecastCondition
@@ -229,10 +251,5 @@ class ForecastTypeForm(HorillaModelForm):
         """Meta settings for ForecastTypeForm."""
 
         model = ForecastType
-        fields = "__all__"
-        exclude = [
-            "include_pipeline",
-            "include_best_case",
-            "include_closed",
-            "include_commit",
-        ]
+        fields = ["name", "is_active", "forecast_type", "description"]
+        keep_on_form = ["is_active"]

@@ -1,9 +1,7 @@
 """Opportunity detail view and detail tab/activity/notes/history section views."""
 
-# Third-party imports (Django)
-from django.contrib.auth.mixins import LoginRequiredMixin
-from django.utils.functional import cached_property  # type: ignore
-
+# First party imports (Horilla)
+from horilla.auth.mixins import LoginRequiredMixin
 from horilla.contrib.activity.views import HorillaActivitySectionView
 from horilla.contrib.generics.mixins import RecentlyViewedMixin
 from horilla.contrib.generics.views import (
@@ -14,34 +12,42 @@ from horilla.contrib.generics.views import (
     HorillaNotesAttachementSectionView,
 )
 from horilla.db.models import ForeignKey
-from horilla.http import Http404
-
-# First-party / Horilla imports
 from horilla.urls import reverse_lazy
-from horilla.utils.decorators import method_decorator, permission_required_or_denied
+from horilla.utils.decorators import method_decorator
+from horilla.utils.functional import cached_property  # type: ignore
 from horilla.utils.translation import gettext_lazy as _
+from horilla.web import Http404
+
+# Local imports
+from horilla_crm.opportunities.forms import OpportunitySingleForm
 from horilla_crm.opportunities.models import Opportunity
 
+from .access import opportunity_view_required
 from .base import OpportunityListView
 
 
-@method_decorator(
-    permission_required_or_denied(
-        ["opportunities.view_opportunity", "opportunities.view_own_opportunity"]
-    ),
-    name="dispatch",
-)
+@method_decorator(opportunity_view_required, name="dispatch")
 class OpportunityDetailView(RecentlyViewedMixin, LoginRequiredMixin, HorillaDetailView):
     """Detail view for opportunities."""
 
     model = Opportunity
+
+    @cached_property
+    def new_button(self):
+        """New button shown in the detail header (same as the list's New)"""
+        user = self.request.user
+        if user.has_perm("opportunities.add_opportunity") or user.has_perm(
+            "opportunities.add_own_opportunity"
+        ):
+            return {
+                "url": f"""{reverse_lazy("opportunities:opportunity_single_create")}?new=true""",
+                "attrs": {"id": "opportunity-detail-create"},
+            }
+        return None
+
     pipeline_field = "stage"
     tab_url = reverse_lazy("opportunities:opportunity_detail_view_tabs")
     actions = OpportunityListView.actions
-    breadcrumbs = [
-        ("Sales", "leads:leads_view"),
-        ("Opportunites", "opportunities:opportunities_view"),
-    ]
 
     body = [
         "name",
@@ -83,9 +89,18 @@ class OpportunityDetailView(RecentlyViewedMixin, LoginRequiredMixin, HorillaDeta
 
         return badges
 
+    def _pipeline_choice(self, *args, is_final=False, **kwargs):
+        """CRM helper: attach ``is_final`` (not part of HorillaDetailView)."""
+        choice = self._make_pipeline_choice(*args, **kwargs)
+        choice["is_final"] = bool(is_final)
+        return choice
+
     def get_pipeline_choices(self):
         """
         Override to group Closed Won and Closed Lost into a single "Closed" option.
+
+        Uses ``related_obj`` on each pill (same pattern as HorillaKanbanView).
+        ``is_final`` is set here only — Closed Lost may not have model.is_final=True.
         """
         if not self.pipeline_field:
             return []
@@ -150,7 +165,6 @@ class OpportunityDetailView(RecentlyViewedMixin, LoginRequiredMixin, HorillaDeta
                     # Regular open stages
                     is_completed = False
                     is_current = related_obj.id == current_id
-                    is_final = getattr(related_obj, "is_final", False)
 
                     # If current stage is "Closed Lost", don't mark other stages as completed
                     # They should appear gray/ash instead of green
@@ -161,13 +175,13 @@ class OpportunityDetailView(RecentlyViewedMixin, LoginRequiredMixin, HorillaDeta
                         )
 
                     pipeline.append(
-                        (
+                        self._pipeline_choice(
                             str(related_obj),
                             related_obj.id,
                             is_completed,
                             is_current,
-                            is_final,
-                            False,  # Not closed won
+                            related_obj=related_obj,
+                            is_final=bool(getattr(related_obj, "is_final", False)),
                         )
                     )
 
@@ -195,29 +209,28 @@ class OpportunityDetailView(RecentlyViewedMixin, LoginRequiredMixin, HorillaDeta
                 if is_current_closed and current_value:
                     # Check if it's closed (won or lost) - both need custom styling
                     is_closed = current_stage_type in ["won", "lost"]
-                    # Show the actual closed stage name
                     pipeline.append(
-                        (
-                            str(
-                                current_value
-                            ),  # Show actual stage name (e.g., "Closed Won" or "Closed Lost")
+                        self._pipeline_choice(
+                            str(current_value),
                             current_value.id,
                             is_closed_completed,
-                            True,  # This is the current stage
-                            True,  # Mark as final stage
-                            is_closed,  # Flag to indicate if it's closed (won or lost) for custom styling
+                            True,
+                            related_obj=current_value,
+                            use_custom_colors=is_closed,
+                            is_final=True,
                         )
                     )
                 else:
                     # Show "Closed" option that opens the selection modal
                     pipeline.append(
-                        (
+                        self._pipeline_choice(
                             _("Closed"),
-                            "closed",  # Special identifier for closed stage
+                            "closed",
                             is_closed_completed,
-                            False,  # Not current if we're showing "Closed"
-                            True,  # Mark as final stage
-                            False,  # Not closed won
+                            False,
+                            related_obj=closed_won_stage or closed_lost_stage,
+                            use_custom_colors=False,
+                            is_final=True,
                         )
                     )
         else:
@@ -261,12 +274,7 @@ class OpportunityDetailView(RecentlyViewedMixin, LoginRequiredMixin, HorillaDeta
         return None
 
 
-@method_decorator(
-    permission_required_or_denied(
-        ["opportunities.view_opportunity", "opportunities.view_own_opportunity"]
-    ),
-    name="dispatch",
-)
+@method_decorator(opportunity_view_required, name="dispatch")
 class OpportunityDetailViewTabView(LoginRequiredMixin, HorillaDetailTabView):
     """Detail view tab view for opportunities."""
 
@@ -278,44 +286,22 @@ class OpportunityDetailViewTabView(LoginRequiredMixin, HorillaDetailTabView):
     urls = {
         "details": "opportunities:opportunity_details_tab",
         "activity": "opportunities:opportunity_activity_detail_view",
-        "cadences": "cadences:opportunity_cadences_tab",
         "related_lists": "opportunities:opportunity_related_lists",
         "notes_attachments": "opportunities:opportunity_notes_attachments",
         "history": "opportunities:opportunity_history_tab_view",
     }
 
 
-@method_decorator(
-    permission_required_or_denied(
-        ["opportunities.view_opportunity", "opportunities.view_own_opportunity"]
-    ),
-    name="dispatch",
-)
+@method_decorator(opportunity_view_required, name="dispatch")
 class OpportunityDetailTab(LoginRequiredMixin, HorillaDetailSectionView):
     """Detail tab view for opportunities."""
 
     model = Opportunity
-    non_editable_fields = ["expected_revenue"]
-    excluded_fields = [
-        "id",
-        "created_at",
-        "additional_info",
-        "updated_at",
-        "history",
-        "is_active",
-        "created_by",
-        "updated_by",
-        "company",
-        "forecast_category",
-    ]
+    form_class = OpportunitySingleForm
+    non_editable_fields = ["expected_revenue", "forecast_category", "probability"]
 
 
-@method_decorator(
-    permission_required_or_denied(
-        ["opportunities.view_opportunity", "opportunities.view_own_opportunity"]
-    ),
-    name="dispatch",
-)
+@method_decorator(opportunity_view_required, name="dispatch")
 class OpportunityActivityTabView(LoginRequiredMixin, HorillaActivitySectionView):
     """
     Activity Tab View
@@ -324,12 +310,7 @@ class OpportunityActivityTabView(LoginRequiredMixin, HorillaActivitySectionView)
     model = Opportunity
 
 
-@method_decorator(
-    permission_required_or_denied(
-        ["opportunities.view_opportunity", "opportunities.view_own_opportunity"]
-    ),
-    name="dispatch",
-)
+@method_decorator(opportunity_view_required, name="dispatch")
 class OpportunitiesNotesAndAttachments(
     LoginRequiredMixin, HorillaNotesAttachementSectionView
 ):
@@ -338,12 +319,7 @@ class OpportunitiesNotesAndAttachments(
     model = Opportunity
 
 
-@method_decorator(
-    permission_required_or_denied(
-        ["opportunities.view_opportunity", "opportunities.view_own_opportunity"]
-    ),
-    name="dispatch",
-)
+@method_decorator(opportunity_view_required, name="dispatch")
 class OpportunityHistoryTabView(LoginRequiredMixin, HorillaHistorySectionView):
     """
     History Tab View

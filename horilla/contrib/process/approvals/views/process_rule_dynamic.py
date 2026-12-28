@@ -5,19 +5,16 @@ HTMX fragment views for approval process rule compose dynamic area.
 # Standard library imports
 import json
 
-# Third-party imports (Django)
-from django.contrib.auth.mixins import LoginRequiredMixin
-from django.views import View
+from horilla.apps import apps
 
 # First party imports (Horilla)
-from horilla.apps import apps
+from horilla.auth.mixins import LoginRequiredMixin
 from horilla.auth.models import User
 from horilla.contrib.core.models import Role
 from horilla.contrib.generics.forms import condition_fields as condition_fields_module
-
-# First party imports (Horilla)
 from horilla.contrib.mail.models import HorillaMailTemplate
 from horilla.contrib.notifications.models import NotificationTemplate
+from horilla.contrib.utils.middlewares import get_active_company
 from horilla.shortcuts import render
 from horilla.urls import reverse_lazy
 from horilla.utils.decorators import (
@@ -25,6 +22,8 @@ from horilla.utils.decorators import (
     method_decorator,
     permission_required_or_denied,
 )
+from horilla.utils.translation import gettext_lazy as _
+from horilla.views.generic import View
 
 # Local imports
 from ..models import ApprovalCondition, ApprovalProcessRule, ApprovalRule
@@ -32,7 +31,9 @@ from ..models import ApprovalCondition, ApprovalProcessRule, ApprovalRule
 
 @method_decorator(htmx_required, name="dispatch")
 @method_decorator(
-    permission_required_or_denied(["approvals.change_approvalrule"]),
+    permission_required_or_denied(
+        ["approvals.add_approvalrule", "approvals.change_approvalrule"]
+    ),
     name="dispatch",
 )
 class ApprovalProcessRuleActionFormView(LoginRequiredMixin, View):
@@ -61,6 +62,18 @@ class ApprovalProcessRuleActionFormView(LoginRequiredMixin, View):
             side = "approval"
         if action not in ("update_field", "assign_task", "mail", "notification"):
             action = ""
+        if process_pk and not str(process_pk).isdigit():
+            return render(
+                request,
+                "action_config_error.html",
+                {
+                    "side": side,
+                    "error": _(
+                        'The selected approval process "%(process)s" is invalid.'
+                    )
+                    % {"process": str(process_pk)[:50]},
+                },
+            )
         model_name = ""
         field_meta = []
         email_to_choices = [("self", "Self (User who triggered)")]
@@ -78,7 +91,7 @@ class ApprovalProcessRuleActionFormView(LoginRequiredMixin, View):
                 ) | notification_templates.filter(company__isnull=True)
         except Exception:
             pass
-        active_company = getattr(request, "active_company", None)
+        active_company = get_active_company(request)
         users = User.objects.filter(is_active=True)
         if active_company is not None:
             users = users.filter(company=active_company)
@@ -155,8 +168,9 @@ class ApprovalProcessRuleActionFormView(LoginRequiredMixin, View):
                             {
                                 "name": f.name,
                                 "label": str(
-                                    getattr(f, "verbose_name", f.name)
-                                ).title(),
+                                    getattr(f, "verbose_name", None)
+                                    or f.name.replace("_", " ").title()
+                                ),
                                 "type": dtype,
                                 "choices": choices,
                             }
@@ -166,7 +180,10 @@ class ApprovalProcessRuleActionFormView(LoginRequiredMixin, View):
                             continue
                         try:
                             if f.get_internal_type() == "EmailField":
-                                label = str(getattr(f, "verbose_name", f.name)).title()
+                                label = str(
+                                    getattr(f, "verbose_name", None)
+                                    or f.name.replace("_", " ").title()
+                                )
                                 email_to_choices.append(
                                     (
                                         f"instance.{f.name}",
@@ -185,7 +202,10 @@ class ApprovalProcessRuleActionFormView(LoginRequiredMixin, View):
                             getattr(f, "many_to_one", False)
                             and getattr(f, "related_model", None) == User
                         ):
-                            fk_label = str(getattr(f, "verbose_name", f.name)).title()
+                            fk_label = str(
+                                getattr(f, "verbose_name", None)
+                                or f.name.replace("_", " ").title()
+                            )
                             # Email action: resolve to address via instance.<fk>.email only.
                             email_to_choices.append(
                                 (
@@ -210,22 +230,7 @@ class ApprovalProcessRuleActionFormView(LoginRequiredMixin, View):
             model_name = model_name or model_name_query or ""
             model_cls = self._resolve_model_by_name(model_name)
             if model_cls:
-                for f in list(model_cls._meta.fields) + list(
-                    model_cls._meta.many_to_many
-                ):
-                    if f.name in {
-                        "id",
-                        "pk",
-                        "created_at",
-                        "updated_at",
-                        "created_by",
-                        "updated_by",
-                        "company",
-                        "additional_info",
-                    }:
-                        continue
-                    if not getattr(f, "editable", True):
-                        continue
+                for f in condition_fields_module.get_condition_model_fields(model_cls):
                     dtype = "text"
                     if getattr(f, "choices", None):
                         dtype = "choice"
@@ -238,7 +243,10 @@ class ApprovalProcessRuleActionFormView(LoginRequiredMixin, View):
                     field_meta.append(
                         {
                             "name": f.name,
-                            "label": str(getattr(f, "verbose_name", f.name)).title(),
+                            "label": str(
+                                getattr(f, "verbose_name", None)
+                                or f.name.replace("_", " ").title()
+                            ),
                             "type": dtype,
                             "choices": choices,
                         }
@@ -277,7 +285,9 @@ class ApprovalProcessRuleActionFormView(LoginRequiredMixin, View):
 
 @method_decorator(htmx_required, name="dispatch")
 @method_decorator(
-    permission_required_or_denied(["approvals.change_approvalrule"]),
+    permission_required_or_denied(
+        ["approvals.add_approvalrule", "approvals.change_approvalrule"]
+    ),
     name="dispatch",
 )
 class ApprovalProcessRuleComposeDynamicView(LoginRequiredMixin, View):
@@ -328,7 +338,10 @@ class ApprovalProcessRuleComposeDynamicView(LoginRequiredMixin, View):
             fields.append(
                 {
                     "name": f.name,
-                    "label": str(getattr(f, "verbose_name", f.name)).title(),
+                    "label": str(
+                        getattr(f, "verbose_name", None)
+                        or f.name.replace("_", " ").title()
+                    ),
                 }
             )
         return fields

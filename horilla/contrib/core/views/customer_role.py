@@ -1,12 +1,12 @@
-﻿"""
+"""
 This view handles the methods for team role view
 """
 
 # Third-party imports (Django)
 from django.contrib import messages
-from django.contrib.auth.mixins import LoginRequiredMixin
-from django.utils.functional import cached_property
 
+# First-party imports (Horilla)
+from horilla.auth.mixins import LoginRequiredMixin
 from horilla.contrib.generics.views import (
     HorillaListView,
     HorillaNavView,
@@ -14,10 +14,6 @@ from horilla.contrib.generics.views import (
     HorillaSingleFormView,
     HorillaView,
 )
-from horilla.http import HttpResponse
-
-# First-party imports (Horilla)
-# First party imports (Horilla)
 from horilla.urls import reverse_lazy
 from horilla.utils.decorators import (
     htmx_required,
@@ -25,7 +21,9 @@ from horilla.utils.decorators import (
     permission_required,
     permission_required_or_denied,
 )
+from horilla.utils.functional import cached_property
 from horilla.utils.translation import gettext_lazy as _
+from horilla.web import HxTriggerResponse, ScriptResponse
 
 # Local imports
 from ..filters import CustomerRoleFilter
@@ -33,7 +31,9 @@ from ..models import CustomerRole
 
 
 @method_decorator(
-    permission_required_or_denied("core.view_customerrole"),
+    permission_required_or_denied(
+        "core.view_customerrole", wrapper_id="customer-role-view"
+    ),
     name="dispatch",
 )
 class CustomerRoleView(LoginRequiredMixin, HorillaView):
@@ -41,7 +41,8 @@ class CustomerRoleView(LoginRequiredMixin, HorillaView):
     Template view for customer role page
     """
 
-    template_name = "customer_role/customer_role_view.html"
+    template_name = "settings/settings_list_shell.html"
+    view_id = "customer-role-view"
     nav_url = reverse_lazy("core:customer_role_nav_view")
     list_url = reverse_lazy("core:customer_role_list_view")
 
@@ -53,6 +54,7 @@ class CustomerRoleNavbar(LoginRequiredMixin, HorillaNavView):
     Navbar fro customer role
     """
 
+    nav_description = _("Define roles for the customer contacts you work with.")
     search_url = reverse_lazy("core:customer_role_list_view")
     main_url = reverse_lazy("core:customer_role_view")
     filterset_class = CustomerRoleFilter
@@ -63,7 +65,6 @@ class CustomerRoleNavbar(LoginRequiredMixin, HorillaNavView):
     model_name = "CustomerRole"
     model_app_label = "core"
     nav_width = False
-    gap_enabled = False
     url_name = "customer_role_list_view"
     border_enabled = False
 
@@ -75,7 +76,7 @@ class CustomerRoleNavbar(LoginRequiredMixin, HorillaNavView):
         """
         if self.request.user.has_perm("core.add_customerrole"):
             return {
-                "url": f"""{ reverse_lazy('core:customer_role_create_form')}?new=true""",
+                "url": f"""{reverse_lazy("core:customer_role_create_form")}?new=true""",
                 "attrs": {"id": "customer-role-create"},
             }
         return None
@@ -88,9 +89,9 @@ class CustomerRoleNavbar(LoginRequiredMixin, HorillaNavView):
         if self.request.user.has_perm("core.view_customerrole"):
             return [
                 {
-                    "action": _("Add Column to List"),
+                    "action": _("List Fields"),
                     "attrs": f"""
-                            hx-get="{reverse_lazy('generics:column_selector')}?app_label={self.model_app_label}&model_name={self.model_name}&url_name={self.url_name}"
+                            hx-get="{reverse_lazy("generics:column_selector")}?app_label={self.model_app_label}&model_name={self.model_name}&url_name={self.url_name}"
                             onclick="openModal()"
                             hx-target="#modalBox"
                             hx-swap="innerHTML"
@@ -114,12 +115,19 @@ class CustomerRoleListView(LoginRequiredMixin, HorillaListView):
     filterset_class = CustomerRoleFilter
     search_url = reverse_lazy("core:customer_role_list_view")
     main_url = reverse_lazy("core:customer_role_view")
-    table_width = False
-    table_height_as_class = "h-[calc(_100vh_-_260px_)]"
     bulk_select_option = False
-    header_attrs = [
-        {"description": {"style": "width: 300px;"}},
-    ]
+
+    @cached_property
+    def no_record_add_button(self):
+        """
+        Get the configuration for the "Add" button when no record exist.
+        """
+        if self.request.user.has_perm("core.add_customerrole"):
+            return {
+                "url": f"""{reverse_lazy("core:customer_role_create_form")}?new=true""",
+                "attrs": 'id="customer-role-create"',
+            }
+        return None
 
     columns = ["customer_role_name", "description"]
 
@@ -154,9 +162,6 @@ class CustomerRoleListView(LoginRequiredMixin, HorillaListView):
 
 
 @method_decorator(htmx_required, name="dispatch")
-@method_decorator(
-    permission_required_or_denied("core.add_customerrole"), name="dispatch"
-)
 class CustomerRoleFormView(LoginRequiredMixin, HorillaSingleFormView):
     """
     create and update from view for customer role
@@ -166,7 +171,6 @@ class CustomerRoleFormView(LoginRequiredMixin, HorillaSingleFormView):
     fields = ["customer_role_name", "description"]
     full_width_fields = ["customer_role_name", "description"]
     modal_height = False
-    form_title = _("Customer Role")
     save_and_new = False
 
     @cached_property
@@ -189,8 +193,8 @@ class CustomerRoleFormView(LoginRequiredMixin, HorillaSingleFormView):
             try:
                 self.model.objects.get(pk=pk)
             except self.model.DoesNotExist:
-                messages.error(request, "The requested data does not exist.")
-                return HttpResponse("<script>$('reloadButton').click();</script>")
+                messages.error(request, _("The requested data does not exist."))
+                return ScriptResponse(reload=True)
 
         return super().get(request, *args, **kwargs)
 
@@ -208,4 +212,4 @@ class CustomerRoleDeleteView(LoginRequiredMixin, HorillaSingleDeleteView):
     model = CustomerRole
 
     def get_post_delete_response(self):
-        return HttpResponse("<script>htmx.trigger('#reloadButton','click');</script>")
+        return HxTriggerResponse()

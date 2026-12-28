@@ -7,27 +7,25 @@ import calendar
 from datetime import datetime
 from functools import cached_property
 
-from django.contrib import messages
-
 # Third-party imports (Django)
-from django.contrib.auth.mixins import LoginRequiredMixin
-from django.views import View
-from django.views.generic import DetailView, TemplateView
-from django.views.generic.edit import FormView
-
-from horilla.contrib.generics.views import HorillaSingleFormView
+from django.contrib import messages
+from django.utils.html import escape
+from django.utils.translation import gettext_lazy as _
 
 # First party imports (Horilla)
-from horilla.http import HttpNotFound, HttpResponse
+from horilla.auth.mixins import LoginRequiredMixin
+from horilla.contrib.generics.views import HorillaSingleFormView
+from horilla.contrib.utils.middlewares import get_active_company
 from horilla.shortcuts import get_object_or_404, render
 from horilla.urls import reverse_lazy
 from horilla.utils.decorators import htmx_required, method_decorator
 from horilla.utils.decorators.wrapper import permission_required_or_denied
-from horilla.utils.translation import gettext_lazy as _
+from horilla.views.generic import DetailView, TemplateView, View
+from horilla.web import HttpNotFound, HttpResponse, ScriptResponse
 
 # Local imports
 from ..forms import FiscalYearForm
-from ..mixins import FiscalYearCalendarMixin
+from ..mixins import FiscalYearCalendarMixin, get_start_date_day_error
 from ..models import FiscalYear, FiscalYearInstance
 
 
@@ -45,7 +43,7 @@ class CompanyFiscalYearTab(LoginRequiredMixin, TemplateView):
         Get context data for fiscal year tab.
         """
         context = super().get_context_data(**kwargs)
-        company = getattr(self.request, "active_company", None)
+        company = get_active_company(self.request)
         if company:
             cmp = company
         else:
@@ -81,7 +79,6 @@ class FiscalYearFormView(LoginRequiredMixin, HorillaSingleFormView):
     """
 
     model = FiscalYear
-    form_title = "Fiscal Year Configuration"
     form_class = FiscalYearForm
     full_width_fields = [
         "fiscal_year_type",
@@ -251,8 +248,8 @@ class FiscalYearFormView(LoginRequiredMixin, HorillaSingleFormView):
 
     def form_valid(self, form):
         super().form_valid(form)
-        return HttpResponse(
-            "<script>htmx.trigger('#tab-fiscal-year-view','click');closeModal();</script>"
+        return ScriptResponse(
+            extra="htmx.trigger('#tab-fiscal-year-view','click');", close=True
         )
 
 
@@ -263,12 +260,13 @@ class FiscalYearFormView(LoginRequiredMixin, HorillaSingleFormView):
     ),
     name="dispatch",
 )
-class FiscalYearFieldsView(LoginRequiredMixin, FormView):
+class FiscalYearFieldsView(LoginRequiredMixin, View):
     """
-    HTMX endpoint for dynamically updating form fields
+    HTMX GET-only endpoint for dynamically updating fiscal year form fields.
     """
 
     template_name = "settings/fiscal_year_fields.html"
+    http_method_names = ["get", "head", "options"]
 
     def get(self, request, *args, **kwargs):
         """
@@ -412,6 +410,62 @@ class FiscalYearFieldsView(LoginRequiredMixin, FormView):
     ),
     name="dispatch",
 )
+class CalculateStartDateDayView(LoginRequiredMixin, View):
+    """
+    HTMX endpoint to calculate the start_date_day (first matching date in the
+    selected start_date_month) for a given week_start_day and update the
+    start_date_day input field.
+    """
+
+    def get(self, request, *args, **kwargs):
+        """
+        Return the day input partial with the first day of the selected month
+        that falls on the selected week start day.
+        """
+        start_date_month = request.GET.get("start_date_month")
+        week_start_day = (request.GET.get("week_start_day") or "").lower().strip()
+        current_year = datetime.now().year
+        form = FiscalYearForm()
+        day_value = ""
+
+        weekday_mapping = {
+            "mon": 0,
+            "tue": 1,
+            "wed": 2,
+            "thu": 3,
+            "fri": 4,
+            "sat": 5,
+            "sun": 6,
+        }
+        month_names = [m.lower() for m in calendar.month_name if m]
+
+        if start_date_month and week_start_day in weekday_mapping:
+            try:
+                month_str = start_date_month.lower().strip()
+                month = (
+                    month_names.index(month_str) + 1
+                    if month_str in month_names
+                    else int(start_date_month)
+                )
+                if 1 <= month <= 12:
+                    first_weekday = calendar.monthrange(current_year, month)[0]
+                    day_value = (
+                        (weekday_mapping[week_start_day] - first_weekday) % 7
+                    ) + 1
+            except ValueError:
+                pass
+
+        context = {"form": form, "start_date_day_value": day_value}
+        return render(request, "settings/start_date_day_input.html", context)
+
+
+@method_decorator(htmx_required, name="dispatch")
+@method_decorator(
+    permission_required_or_denied(
+        ["core.add_fiscalyear", "core.change_fiscalyear"],
+    ),
+    name="dispatch",
+)
 class CalculateWeekStartDayView(LoginRequiredMixin, View):
     """
     HTMX endpoint to calculate the day of the week for a given start_date_month and start_date_day
@@ -485,14 +539,13 @@ class CalculateWeekStartDayView(LoginRequiredMixin, View):
     ),
     name="dispatch",
 )
-class FiscalYearCalendarPreviewView(
-    LoginRequiredMixin, FormView, FiscalYearCalendarMixin
-):
+class FiscalYearCalendarPreviewView(LoginRequiredMixin, View, FiscalYearCalendarMixin):
     """
-    HTMX endpoint to preview the fiscal year calendar based on user selections.
+    HTMX GET-only endpoint to preview the fiscal year calendar based on user selections.
     """
 
     template_name = "settings/fiscal_year_calendar_preview.html"
+    http_method_names = ["get", "head", "options"]
 
     def get(self, request, *args, **kwargs):
         """
@@ -509,11 +562,25 @@ class FiscalYearCalendarPreviewView(
             ),
         }
         start_date_month = request.GET.get("start_date_month", "january")
-        start_date_day = int(request.GET.get("start_date_day", 1))
+        start_date_day = request.GET.get("start_date_day") or 1
         week_start_day = request.GET.get("week_start_day", "monday")
 
+        error = get_start_date_day_error(start_date_month, start_date_day)
+        if error:
+            # Show the error under the Start Date Day field instead of in the preview modal
+            response = HttpResponse(
+                f'<p id="fiscal-start-day-error" class="text-xs text-red-600 mt-1">'
+                f"{escape(error)}</p>"
+                "<script>closeCalendarPreviewModal();"
+                "var e=document.querySelectorAll('#fiscal-start-day-error');"
+                "for(var i=0;i<e.length-1;i++){e[i].remove();}</script>"
+            )
+            response["HX-Retarget"] = "#start_date_day_container"
+            response["HX-Reswap"] = "beforeend"
+            return response
+
         context = self.get_calendar_data(
-            fiscal_year_data, start_date_month, start_date_day, week_start_day
+            fiscal_year_data, start_date_month, int(start_date_day), week_start_day
         )
         context.update(
             {
@@ -549,6 +616,18 @@ class FiscalYearCalendarView(LoginRequiredMixin, DetailView, FiscalYearCalendarM
             return HttpResponse(
                 "<script>$('#tab-fiscal-year-view').click();closeCalendarPreviewModal()</script>"
             )
+
+        selected_instance_id = request.GET.get("fy_instance")
+        if selected_instance_id and not (
+            selected_instance_id.isdigit()
+            and FiscalYearInstance.objects.filter(
+                id=selected_instance_id, fiscal_year_config_id=pk
+            ).exists()
+        ):
+            messages.error(request, _("Invalid fiscal year instance selected."))
+            return HttpResponse(
+                "<script>$('#tab-fiscal-year-view').click();closeCalendarPreviewModal()</script>"
+            )
         return super().get(request, *args, **kwargs)
 
     def get_object(self, queryset=None):
@@ -557,7 +636,7 @@ class FiscalYearCalendarView(LoginRequiredMixin, DetailView, FiscalYearCalendarM
         try:
             return FiscalYear.objects.get(pk=pk)
         except (FiscalYear.DoesNotExist, ValueError, TypeError) as e:
-            raise HttpNotFound(e)
+            raise HttpNotFound(e) from e
 
     def get_context_data(self, **kwargs):
         """Add fiscal year instances, calendar data, and navigation context."""
@@ -575,7 +654,7 @@ class FiscalYearCalendarView(LoginRequiredMixin, DetailView, FiscalYearCalendarM
         start_date_month = fiscal_year.start_date_month
         start_date_day = fiscal_year.start_date_day
         week_start_day = fiscal_year.week_start_day
-        company = getattr(self.request, "active_company", None)
+        company = get_active_company(self.request)
         fiscal_year_instances = FiscalYearInstance.objects.filter(
             fiscal_year_config=fiscal_year, company=company
         ).order_by("start_date")
@@ -594,7 +673,7 @@ class FiscalYearCalendarView(LoginRequiredMixin, DetailView, FiscalYearCalendarM
         if selected_instance_id:
             try:
                 selected_instance = fiscal_year_instances.get(id=selected_instance_id)
-            except FiscalYearInstance.DoesNotExist:
+            except (FiscalYearInstance.DoesNotExist, ValueError, TypeError):
                 selected_instance = current_instance
         else:
             selected_instance = current_instance

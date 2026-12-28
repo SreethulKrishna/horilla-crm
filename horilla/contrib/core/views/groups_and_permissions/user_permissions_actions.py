@@ -4,15 +4,14 @@ Views for managing user permissions in the permissions module.
 
 # Third-party imports (Django)
 from django.contrib import messages
-from django.contrib.auth.mixins import LoginRequiredMixin
 from django.contrib.auth.models import Permission
-from django.views import View
+from django.db import DataError
+
+from horilla.apps import apps
 
 # First party imports (Horilla)
-from horilla.apps import apps
+from horilla.auth.mixins import LoginRequiredMixin
 from horilla.auth.models import User
-from horilla.http import HttpResponse, JsonResponse
-from horilla.registry.permission_registry import PERMISSION_EXEMPT_MODELS
 from horilla.shortcuts import get_object_or_404
 from horilla.utils.decorators import (
     htmx_required,
@@ -20,6 +19,8 @@ from horilla.utils.decorators import (
     permission_required_or_denied,
 )
 from horilla.utils.translation import gettext_lazy as _
+from horilla.views.generic import View
+from horilla.web import JsonResponse, ScriptResponse
 
 # Local imports
 from .permission_utils import PermissionUtils
@@ -48,14 +49,21 @@ class UpdateUserPermissionsView(LoginRequiredMixin, View):
             user = get_object_or_404(User, id=user_id)
         except Exception:
             messages.error(request, _("User does not exist"))
-            return HttpResponse("<script>$('#reloadButton').click();</script>")
+            return ScriptResponse(reload=True)
 
         perm_id = request.POST.get("permission_id")
         checked = request.POST.get("checked") == "true"
 
         try:
             permission = Permission.objects.get(id=perm_id)
-        except Permission.DoesNotExist:
+        except (
+            Permission.DoesNotExist,
+            ValueError,
+            TypeError,
+            OverflowError,
+            DataError,
+        ):
+            # Missing, non-numeric (e.g. "abc") or too-large permission id.
             return JsonResponse({"success": False, "message": "Permission not found"})
 
         if checked:
@@ -71,7 +79,7 @@ class UpdateUserPermissionsView(LoginRequiredMixin, View):
                 f"Permission '{permission.name}' removed from {user.get_full_name()}.",
             )
 
-        return HttpResponse("<script>$('#reloadMessagesButton').click();</script>")
+        return ScriptResponse(msgs=True)
 
 
 @method_decorator(
@@ -96,7 +104,7 @@ class UpdateUserModelPermissionsView(LoginRequiredMixin, View):
             user = get_object_or_404(User, id=user_id)
         except Exception:
             messages.error(self.request, _("User Does not Exist"))
-            return HttpResponse("<script>$('#reloadButton').click();</script>")
+            return ScriptResponse(reload=True)
 
         model_name = request.POST.get("model_name")
         app_label = request.POST.get("app_label")
@@ -106,6 +114,13 @@ class UpdateUserModelPermissionsView(LoginRequiredMixin, View):
             return JsonResponse(
                 {"success": False, "message": "Model information not provided"}
             )
+
+        try:
+            model = apps.get_model(app_label, model_name)
+        except LookupError:
+            return JsonResponse({"success": False, "message": "Model not found"})
+
+        model_verbose_name = model._meta.verbose_name
 
         try:
             permissions = PermissionUtils.get_model_permissions(app_label, model_name)
@@ -122,17 +137,21 @@ class UpdateUserModelPermissionsView(LoginRequiredMixin, View):
                 user.user_permissions.add(*permission_objects)
                 messages.success(
                     request,
-                    f"All permissions added for {model_name} to user {user.username}.",
+                    _("All permissions added for {model} to user {username}.").format(
+                        model=model_verbose_name, username=user.username
+                    ),
                 )
             else:
                 user.user_permissions.remove(*permission_objects)
                 messages.success(
                     request,
-                    f"All permissions removed for {model_name} from user {user.username}.",
+                    _(
+                        "All permissions removed for {model} from user {username}."
+                    ).format(model=model_verbose_name, username=user.username),
                 )
 
             # Return success response
-            return HttpResponse(status=200)
+            return ScriptResponse(msgs=True)
 
         except Exception as e:
             return JsonResponse(
@@ -163,22 +182,12 @@ class UpdateUserAllPermissionsView(LoginRequiredMixin, View):
             user = get_object_or_404(User, id=user_id)
         except Exception:
             messages.error(self.request, _("User Does not Exist"))
-            return HttpResponse("<script>$('#reloadButton').click();</script>")
+            return ScriptResponse(reload=True)
 
         checked = request.POST.get("checked") == "true"
 
         try:
-            all_permissions = []
-            for model in apps.get_models():
-                model_name = model.__name__
-                if model_name in PERMISSION_EXEMPT_MODELS:
-                    continue
-                permissions = PermissionUtils.get_model_permissions(
-                    model._meta.app_label, model_name
-                )
-                all_permissions.extend(
-                    Permission.objects.filter(id__in=[p["id"] for p in permissions])
-                )
+            all_permissions = PermissionUtils.get_all_permission_ids()
 
             if not all_permissions:
                 return JsonResponse(
@@ -197,7 +206,7 @@ class UpdateUserAllPermissionsView(LoginRequiredMixin, View):
                 )
 
             # Return success response
-            return HttpResponse(status=200)
+            return ScriptResponse(msgs=True)
 
         except Exception as e:
             return JsonResponse(
@@ -270,7 +279,7 @@ class BulkUpdateUserModelPermissionsView(LoginRequiredMixin, View):
                     f"All {model_name} permissions removed from {users.count()} user(s).",
                 )
 
-            return HttpResponse(status=200)
+            return ScriptResponse(msgs=True)
 
         except Exception as e:
             return JsonResponse(
@@ -309,17 +318,7 @@ class BulkUpdateUserAllPermissionsView(LoginRequiredMixin, View):
                     {"success": False, "message": "No valid users found"}
                 )
 
-            all_permissions = []
-            for model in apps.get_models():
-                model_name = model.__name__
-                if model_name in PERMISSION_EXEMPT_MODELS:
-                    continue
-                permissions = PermissionUtils.get_model_permissions(
-                    model._meta.app_label, model_name
-                )
-                all_permissions.extend(
-                    Permission.objects.filter(id__in=[p["id"] for p in permissions])
-                )
+            all_permissions = PermissionUtils.get_all_permission_ids()
 
             if not all_permissions:
                 return JsonResponse(
@@ -332,7 +331,16 @@ class BulkUpdateUserAllPermissionsView(LoginRequiredMixin, View):
                 else:
                     user.user_permissions.remove(*all_permissions)
 
-            return HttpResponse(status=200)
+            if checked:
+                messages.success(
+                    request, _("All permissions granted to selected users.")
+                )
+            else:
+                messages.success(
+                    request, _("All permissions revoked from selected users.")
+                )
+
+            return ScriptResponse(msgs=True)
 
         except Exception as e:
             return JsonResponse(

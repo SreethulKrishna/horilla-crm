@@ -5,19 +5,21 @@ This module mirrors core and accounts API patterns including search, filtering,
 bulk update, bulk delete, permissions, and documentation.
 """
 
+# Standard library imports
 import logging
 
+# Third-party imports (other)
 from drf_yasg import openapi
 from drf_yasg.utils import swagger_auto_schema
 from rest_framework import permissions, viewsets
+from rest_framework.decorators import action
 
-from horilla.contrib.core.api.docs import (
-    BULK_DELETE_DOCS,
-    BULK_UPDATE_DOCS,
-    SEARCH_FILTER_DOCS,
-)
-from horilla.contrib.core.api.mixins import BulkOperationsMixin, SearchFilterMixin
-from horilla.contrib.core.api.permissions import IsCompanyMember
+# First party imports (Horilla)
+from horilla.api.docs import BULK_DELETE_DOCS, BULK_UPDATE_DOCS, SEARCH_FILTER_DOCS
+from horilla.api.mixins import BulkOperationsMixin, SearchFilterMixin
+from horilla.api.permissions import HorillaModelPermissions, IsCompanyMember
+
+# Local imports
 from horilla_crm.contacts.api.docs import (
     CONTACT_CREATE_DOCS,
     CONTACT_DETAIL_DOCS,
@@ -64,15 +66,20 @@ class ContactViewSet(SearchFilterMixin, BulkOperationsMixin, viewsets.ModelViewS
 
     queryset = Contact.objects.all()
     serializer_class = ContactSerializer
-    permission_classes = [permissions.IsAuthenticated, IsCompanyMember]
+    permission_classes = [
+        permissions.IsAuthenticated,
+        IsCompanyMember,
+        HorillaModelPermissions,
+    ]
+    scope_list_to_view_permission = True
 
     # Search across common contact fields
     search_fields = [
         "first_name",
         "last_name",
         "email",
-        "phone",
-        "secondary_phone",
+        "contact_number",
+        "secondary_contact_number",
         "address_city",
         "address_state",
         "address_country",
@@ -120,6 +127,7 @@ class ContactViewSet(SearchFilterMixin, BulkOperationsMixin, viewsets.ModelViewS
     @swagger_auto_schema(
         request_body=bulk_update_body, operation_description=BULK_UPDATE_DOCS
     )
+    @action(detail=False, methods=["post"])
     def bulk_update(self, request):
         """Update multiple contacts in a single request"""
         return super().bulk_update(request)
@@ -127,6 +135,7 @@ class ContactViewSet(SearchFilterMixin, BulkOperationsMixin, viewsets.ModelViewS
     @swagger_auto_schema(
         request_body=bulk_delete_body, operation_description=BULK_DELETE_DOCS
     )
+    @action(detail=False, methods=["post"])
     def bulk_delete(self, request):
         """Delete multiple contacts in a single request"""
         return super().bulk_delete(request)

@@ -2,8 +2,10 @@
 URL configuration for the Contacts app.
 """
 
+# First party imports (Horilla)
 from horilla.urls import path
 
+# Local imports
 from . import views
 
 app_name = "contacts"
@@ -48,6 +50,11 @@ urlpatterns = [
         "related-account-contact-create-form/",
         views.RelatedContactFormView.as_view(),
         name="related_account_contact_create_form",
+    ),
+    path(
+        "related-account-contact-single-create-form/",
+        views.RelatedContactSingleFormView.as_view(),
+        name="related_account_contact_single_create_form",
     ),
     path(
         "contact-delete/<int:pk>/",

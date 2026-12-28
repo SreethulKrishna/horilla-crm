@@ -1,7 +1,6 @@
 {% extends "index.html" %}
-{% load static i18n horilla_tags %}
 {% block content %}
-    <div class="modelcontent">
+    <div class="flex modelcontent">
         {% include "components/sub_sidebar.html" %}
         {% has_perm "opportunities.view_opportunity" as can_view_forecast %}
         {% has_perm "opportunities.view_own_opportunity" as can_view_own_forecast %}
@@ -16,51 +15,35 @@
                 </div>
 
                 <div class="p-5 pt-24">
-                    <div class="relative h-[calc(_100vh_-_200px_)] [box-shadow:0px_0px_20px_0px_rgb(0_0_0_/_5%)] p-4 pb-0 bg-white rounded-md">
+                    <div class="relative z-0 h-[calc(_100vh_-_180px_)] [box-shadow:0px_0px_20px_0px_rgb(0_0_0_/_5%)] p-4 pb-0 bg-white rounded-md flex flex-col custom-scroll">
                         {% if request.active_company %}
                             {% if type_count > 0 %}
                                 <div
                                     id="forecast-tab-content"
+                                    class="flex-1 min-h-0 flex flex-col"
                                     hx-get="{% url 'forecast:forecast_tab_view' %}?{{ request.GET.urlencode }}"
                                     hx-trigger="load"
                                 >
                                 </div>
                             {% else %}
-                                <div class="flex justify-between items-center h-20"></div>
-                                <img
-                                    src="{% static 'assets/img/not-found.svg' %}"
-                                    alt="404"
-                                    class="w-60 m-auto mb-4 mt-5"
-                                >
-                                <p class="text-sm text-center mb-3">
-                                    {% trans 'No Forecast Type set. Set it from settings.' %}
-                                </p>
-                                {% has_perm "forecast.add_forecastytpe"  as add_forcasttype %}
-                                {% if  add_forcasttype %}
-                                    <button
-                                        onclick="window.location.href='crm/forecast/forecast-type-view/'"
-                                        class="text-sm px-4 py-2 bg-primary-600 rounded-md hover:bg-primary-800 transition duration-300 text-[white] m-auto flex"
-                                    >
-                                        {% trans "Go To Forecast Type" %}
-                                    </button>
-                                {% endif %}
+                                <div class="flex-1 flex flex-col items-center justify-center">
+                                    {% trans "No Forecast Type set. Set it from settings." as empty_state_message %}
+                                    {% include "components/empty_state.html" with message=empty_state_message %}
+                                    {% has_perm "forecast.add_forecastytpe"  as add_forcasttype %}
+                                    {% if  add_forcasttype %}
+                                        {% url 'forecast:forecast_type_view' as forecast_type_url %}
+                                        {% btn _("Go To Forecast Type") tag="a" href=forecast_type_url extra_class="flex" %}
+                                    {% endif %}
+                                </div>
                             {% endif %}
                         {% else %}
-                            <div class="flex justify-between items-center h-20"></div>
-                            <img
-                                src="{% static 'assets/img/activate-company.svg' %}"
-                                alt="{% trans 'Activate company' %}"
-                                class="w-60 m-auto mb-4 mt-5"
-                            >
-                            <p class="text-sm text-center mb-3">
-                                {% trans "Please create or activate your company." %}
-                            </p>
+                            {% include "components/empty_states/activate_company.html" %}
                         {% endif %}
                     </div>
                 </div>
             </div>
         {% else %}
-            <div class="flex-[1_0] leftspace transition-all duration-300 ease-in-out">
+            <div id="mainContent" class="flex-[1_0] leftspace transition-all duration-300 ease-in-out">
                 <div class="h-full w-full min-h-full flex flex-col box-border p-4">
                     <div class="bg-white rounded-xl [box-shadow:0px_0px_20px_0px_rgb(0_0_0_/_5%)] w-full max-w-full box-border flex-1 min-h-0 flex items-center justify-center p-5">
                         <div class="error-container flex flex-col items-center justify-center text-center w-full max-w-full">
@@ -70,8 +53,10 @@
                                 width="300"
                                 class="max-w-full h-auto flex justify-center m-auto"
                             >
-                            <h2 class="error-title">{% trans "Permission Denied" %}</h2>
-                            <p class="error-description pb-3">{% trans "You do not have permission to view this page." %}</p>
+                            <h2 class="text-2xl font-semibold">{% trans "Permission Denied" %}</h2>
+                            <p class="text-base text-gray-500 mb-5 max-w-xl">
+                                {% trans "You do not have permission to view this page." %}
+                            </p>
                         </div>
                     </div>
                 </div>

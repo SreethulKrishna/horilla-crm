@@ -1,0 +1,910 @@
+# SOME DESCRIPTIVE TITLE.
+# Copyright (C) YEAR THE PACKAGE'S COPYRIGHT HOLDER
+# This file is distributed under the same license as the PACKAGE package.
+# FIRST AUTHOR <EMAIL@ADDRESS>, YEAR.
+#
+msgid ""
+msgstr ""
+"Project-Id-Version: PACKAGE VERSION\n"
+"Report-Msgid-Bugs-To: \n"
+"POT-Creation-Date: 2026-08-18 14:05+0000\n"
+"PO-Revision-Date: 2026-08-01 12:00+0330\n"
+"Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
+"Language-Team: LANGUAGE <LL@li.org>\n"
+"Language: fa\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Plural-Forms: nplurals=2; plural=(n > 1);\n"
+
+msgid "Booking"
+msgstr "رزرو"
+
+msgid ""
+"Public scheduling pages with slot availability, online meeting links (Zoom, "
+"Google Meet, Microsoft Teams), CRM lead integration, and confirmation, "
+"reminder, reschedule, and cancellation emails."
+msgstr ""
+"صفحات زمان‌بندی عمومی با در دسترس بودن زمان‌ها، لینک‌های جلسات آنلاین (Zoom،"
+" Google Meet، Microsoft Teams)، یکپارچه‌سازی با سرنخ‌های CRM، و ایمیل‌های "
+"تأیید، یادآوری، تغییر زمان و لغو."
+
+msgid ""
+"Resolve public booking slots in the booker's timezone instead of the "
+"server's. New booking pages pick up the shared theme accent color instead of"
+" a hardcoded default."
+msgstr ""
+
+msgid "Registered Booking for export_data."
+msgstr ""
+
+#| msgid ""
+#| "Added HorillaModalDetailView with clickable rows, prev/next navigation, and "
+#| "status change actions; replaced hardcoded modal colors with Horilla theme "
+#| "variables. Split booking/views.py into booking_page, booking_list, and "
+#| "public modules. Use load_branding() TITLE as the fallback company name in "
+#| "reminder and confirmation emails."
+msgid ""
+"Added ModalDetailView with clickable rows, prev/next navigation, and status "
+"change actions; replaced hardcoded modal colors with theme variables. Split "
+"booking/views.py into booking_page, booking_list, and public modules. Use "
+"load_branding() TITLE as the fallback company name in reminder and "
+"confirmation emails."
+msgstr ""
+"HorillaModalDetailView با ردیف‌های قابل کلیک، ناوبری قبلی/بعدی و اقدامات "
+"تغییر وضعیت اضافه شد؛ رنگ‌های ثابت مودال با متغیرهای تم Horilla جایگزین "
+"شدند. booking/views.py به ماژول‌های booking_page، booking_list و public "
+"تقسیم شد. از load_branding() TITLE به عنوان نام شرکت جایگزین در ایمیل‌های "
+"یادآوری و تأیید استفاده شد."
+
+#| msgid ""
+#| "Improved booking calendar UX with timezone-aware slot display and "
+#| "confirmation rendering. Fixed the public date-strip to read date-object "
+#| "properties instead of stale outer-scope month/day variables. Adopted the "
+#| "horilla.utils.timezone shim and standardized first-party import groups "
+#| "across booking models, tasks, utils, and views."
+msgid ""
+"Improved booking calendar UX with timezone-aware slot display and "
+"confirmation rendering. Fixed the public date-strip to read date-object "
+"properties instead of stale outer-scope month/day variables. Adopted the "
+"utils.timezone shim and standardized first-party import groups across "
+"booking models, tasks, utils, and views."
+msgstr ""
+"تجربه کاربری تقویم رزرو با نمایش زمان‌ها با آگاهی از منطقه زمانی و رندر "
+"تأیید بهبود یافت. نوار تاریخ عمومی برای خواندن ویژگی‌های شیء تاریخ به جای "
+"متغیرهای ماه/روز محدوده خارجی کهنه اصلاح شد. شیم horilla.utils.timezone "
+"پذیرفته شد و گروه‌های واردات طرف اول در مدل‌ها، وظایف، ابزارها و نمایش‌های "
+"رزرو استاندارد شدند."
+
+msgid ""
+"Select2 timezone picker and clearer public scheduling layout. HTMX toggles "
+"for allow_cancel, allow_reschedule, and is_online with better online/offline"
+" location controls and brand-color widget rendering. Per-booking-page mail "
+"templates for confirmation, cancellation, and reschedule — plus Celery "
+"reminder emails aligned with CRM lead/contact/activity hooks."
+msgstr ""
+"انتخابگر منطقه زمانی Select2 و چیدمان زمان‌بندی عمومی واضح‌تر. کلیدهای HTMX "
+"برای اجازه لغو، اجازه تغییر زمان و آنلاین بودن با کنترل‌های مکان "
+"آنلاین/آفلاین بهتر و رندر ویجت رنگ برند. قالب‌های ایمیل در هر صفحه رزرو برای"
+" تأیید، لغو و تغییر زمان — به علاوه ایمیل‌های یادآوری Celery هماهنگ با "
+"قلاب‌های سرنخ/مخاطب/فعالیت CRM."
+
+msgid ""
+"Initial release: booking pages with business-hour or shift-hour "
+"availability, public booking forms, embed URLs, custom questions and brand "
+"colors, My Bookings under My Jobs, settings under General Settings, optional"
+" mail templates for confirmation/cancellation/reschedule, Celery reminder "
+"tasks, and automatic lead and activity creation on booking submission."
+msgstr ""
+"انتشار اولیه: صفحات رزرو با در دسترس بودن ساعت کاری یا ساعت شیفت، فرم‌های "
+"رزرو عمومی، آدرس‌های جاسازی، سوالات سفارشی و رنگ‌های برند، رزروهای من در زیر"
+" وظایف من، تنظیمات در زیر تنظیمات عمومی، قالب‌های ایمیل اختیاری برای "
+"تأیید/لغو/تغییر زمان، وظایف یادآوری Celery، و ایجاد خودکار سرنخ و فعالیت در "
+"هنگام ثبت رزرو."
+
+msgid "e.g. 30-Minute Intro Call"
+msgstr "مثلاً تماس معرفی ۳۰ دقیقه‌ای"
+
+msgid "Booking Form Information"
+msgstr "اطلاعات فرم رزرو"
+
+msgid "Meeting Scheduling Settings"
+msgstr "تنظیمات زمان‌بندی جلسه"
+
+msgid ""
+"Meeting details that are not collected from the user but required for "
+"scheduling."
+msgstr ""
+"جزئیات جلسه که از کاربر جمع‌آوری نمی‌شوند اما برای زمان‌بندی الزامی هستند."
+
+msgid "Minimum minutes before a slot can be booked"
+msgstr "حداقل دقیقه قبل از اینکه یک زمان قابل رزرو باشد"
+
+msgid "How many days ahead visitors can book"
+msgstr "تعداد روزهایی که بازدیدکنندگان می‌توانند از قبل رزرو کنند"
+
+msgid "Minutes before each meeting"
+msgstr "دقیقه قبل از هر جلسه"
+
+msgid "Minutes after each meeting"
+msgstr "دقیقه بعد از هر جلسه"
+
+msgid ""
+"Send reminder email X hours before the meeting. Leave blank to disable."
+msgstr ""
+"ارسال ایمیل یادآوری X ساعت قبل از جلسه. برای غیرفعال کردن خالی بگذارید."
+
+msgid "Meeting provider is required for online meetings."
+msgstr "ارائه‌دهنده جلسه برای جلسات آنلاین الزامی است."
+
+msgid "Your Name"
+msgstr "نام شما"
+
+msgid "Full name"
+msgstr "نام کامل"
+
+msgid "Your Email"
+msgstr "ایمیل شما"
+
+msgid "email@example.com"
+msgstr "email@example.com"
+
+msgid "Notes"
+msgstr "یادداشت‌ها"
+
+msgid "Any Additional Information..."
+msgstr "هر اطلاعات اضافی..."
+
+msgid "My Bookings"
+msgstr "رزروهای من"
+
+msgid "Calendar Booking"
+msgstr "رزرو تقویم"
+
+msgid "Zoom"
+msgstr "زوم"
+
+msgid "Google Meet"
+msgstr "گوگل میت"
+
+msgid "Microsoft Teams"
+msgstr "مایکروسافت تیمز"
+
+msgid "Pending"
+msgstr "در انتظار"
+
+msgid "Confirmed"
+msgstr "تأیید شده"
+
+msgid "Cancelled"
+msgstr "لغو شده"
+
+msgid "Completed"
+msgstr "تکمیل شده"
+
+msgid "No Show"
+msgstr "حضور نیافته"
+
+msgid "Business Hour"
+msgstr "ساعت کاری"
+
+msgid "Company business hours that govern available booking slots."
+msgstr "ساعات کاری شرکت که زمان‌های قابل رزرو را کنترل می‌کنند."
+
+msgid "Shift Hours"
+msgstr "ساعات شیفت"
+
+msgid ""
+"Use shift hours schedule for slot availability instead of business hours."
+msgstr ""
+"استفاده از برنامه ساعت شیفت برای در دسترس بودن زمان‌ها به جای ساعات کاری."
+
+msgid "Slug"
+msgstr "نامک"
+
+msgid "Unique URL identifier for the booking page."
+msgstr "شناسه یکتای URL برای صفحه رزرو."
+
+msgid "Title"
+msgstr "عنوان"
+
+msgid "Description"
+msgstr "توضیحات"
+
+msgid "Duration (minutes)"
+msgstr "مدت زمان (دقیقه)"
+
+msgid "Online Meeting"
+msgstr "جلسه آنلاین"
+
+msgid "Meeting Provider"
+msgstr "ارائه‌دهنده جلسه"
+
+msgid "Required when Online Meeting is enabled."
+msgstr "زمانی که جلسه آنلاین فعال است الزامی است."
+
+msgid "Location"
+msgstr "مکان"
+
+msgid "Physical address for in-person meetings."
+msgstr "آدرس فیزیکی برای جلسات حضوری."
+
+msgid "Buffer Before (minutes)"
+msgstr "زمان بافر قبل (دقیقه)"
+
+msgid "Buffer After (minutes)"
+msgstr "زمان بافر بعد (دقیقه)"
+
+msgid "Max Bookings Per Day"
+msgstr "حداکثر رزرو در روز"
+
+msgid "Leave blank for unlimited."
+msgstr "برای نامحدود خالی بگذارید."
+
+msgid "Advance Notice (minutes)"
+msgstr "اطلاع قبلی (دقیقه)"
+
+msgid "Minimum notice required before a booking can be made."
+msgstr "حداقل اطلاع‌رسانی مورد نیاز قبل از انجام رزرو."
+
+msgid "Booking Window (days)"
+msgstr "پنجره رزرو (روز)"
+
+msgid "How many days into the future visitors can book."
+msgstr "تعداد روزهایی که بازدیدکنندگان می‌توانند در آینده رزرو کنند."
+
+msgid "Custom Questions"
+msgstr "سوالات سفارشی"
+
+msgid "List of questions to ask the booker."
+msgstr "لیست سوالاتی که از رزروکننده پرسیده می‌شود."
+
+msgid "Reminder (hours before)"
+msgstr "یادآوری (ساعت قبل)"
+
+msgid "Allow Rescheduling"
+msgstr "اجازه تغییر زمان"
+
+msgid "Reschedule Cutoff (days)"
+msgstr "مهلت تغییر زمان (روز)"
+
+msgid "Prevent rescheduling if less than X days before the meeting."
+msgstr "در صورت کمتر از X روز قبل از جلسه، از تغییر زمان جلوگیری کنید."
+
+msgid "Allow Cancellation"
+msgstr "اجازه لغو"
+
+msgid "Cancel Cutoff (days)"
+msgstr "مهلت لغو (روز)"
+
+msgid "Prevent cancellation if less than X days before the meeting."
+msgstr "در صورت کمتر از X روز قبل از جلسه، از لغو جلوگیری کنید."
+
+msgid "Brand Color"
+msgstr "رنگ برند"
+
+msgid "Hex color used on the public booking page (e.g. #e54f38)."
+msgstr "رنگ هگز استفاده شده در صفحه رزرو عمومی (مثلاً #e54f38)."
+
+msgid "Host"
+msgstr "میزبان"
+
+msgid "Participants"
+msgstr "شرکت‌کنندگان"
+
+msgid ""
+"Users who will be added as participants to every meeting booked via this "
+"page."
+msgstr ""
+"کاربرانی که به عنوان شرکت‌کننده به هر جلسه رزرو شده از طریق این صفحه اضافه "
+"می‌شوند."
+
+msgid "Confirmation Email Template"
+msgstr "قالب ایمیل تأیید"
+
+msgid "Optional. Overrides the default confirmation email design."
+msgstr "اختیاری. طراحی پیش‌فرض ایمیل تأیید را بازنویسی می‌کند."
+
+msgid "Cancellation Email Template"
+msgstr "قالب ایمیل لغو"
+
+msgid "Optional. Overrides the default cancellation email design."
+msgstr "اختیاری. طراحی پیش‌فرض ایمیل لغو را بازنویسی می‌کند."
+
+msgid "Reschedule Email Template"
+msgstr "قالب ایمیل تغییر زمان"
+
+msgid "Optional. Overrides the default reschedule email design."
+msgstr "اختیاری. طراحی پیش‌فرض ایمیل تغییر زمان را بازنویسی می‌کند."
+
+msgid "Booking Page"
+msgstr "صفحه رزرو"
+
+msgid "Booking Pages"
+msgstr "صفحات رزرو"
+
+msgid "Booker Name"
+msgstr "نام رزروکننده"
+
+msgid "Booker Email"
+msgstr "ایمیل رزروکننده"
+
+msgid "Start Date & Time"
+msgstr "تاریخ و زمان شروع"
+
+msgid "End Date & Time"
+msgstr "تاریخ و زمان پایان"
+
+msgid "Status"
+msgstr "وضعیت"
+
+msgid "Question Answers"
+msgstr "پاسخ‌های سوالات"
+
+msgid "Meeting URL"
+msgstr "آدرس جلسه"
+
+msgid "Cancellation Token"
+msgstr "توکن لغو"
+
+msgid "Cancellation Reason"
+msgstr "دلیل لغو"
+
+msgid "Booker Timezone"
+msgstr "منطقه زمانی رزروکننده"
+
+msgid "Meeting Activity"
+msgstr "فعالیت جلسه"
+
+msgid "Bookings"
+msgstr "رزروها"
+
+msgid "Enter Meeting Location"
+msgstr "مکان جلسه را وارد کنید"
+
+msgid "Select a date to see available times."
+msgstr "برای مشاهده زمان‌های موجود، یک تاریخ انتخاب کنید."
+
+msgid "Available times"
+msgstr "زمان‌های موجود"
+
+msgid "No available slots for this date."
+msgstr "هیچ زمان موجودی برای این تاریخ وجود ندارد."
+
+msgid "Cancel Booking"
+msgstr "لغو رزرو"
+
+msgid "Booking Cancelled"
+msgstr "رزرو لغو شد"
+
+msgid "Your booking for"
+msgstr "رزرو شما برای"
+
+msgid "has been cancelled."
+msgstr "لغو شد."
+
+msgid "Already "
+msgstr "قبلاً "
+
+msgid "This booking has already been"
+msgstr "این رزرو قبلاً"
+
+msgid "Cancellation Unavailable"
+msgstr "لغو در دسترس نیست"
+
+msgid "Cancellation is no longer available as the meeting is too soon."
+msgstr "لغو دیگر در دسترس نیست زیرا جلسه خیلی نزدیک است."
+
+#, python-format
+#| msgid ""
+#| "\n"
+#| "            Cancellation is not allowed within %(days)s day(s) of the meeting.\n"
+#| "            "
+msgid ""
+"\n"
+"                        Cancellation is not allowed within %(days)s day(s) of the meeting.\n"
+"                    "
+msgstr ""
+"\n"
+"            لغو در %(days)s روز قبل از جلسه مجاز نیست.\n"
+"            "
+
+msgid "Cancel Booking?"
+msgstr "لغو رزرو؟"
+
+msgid "Meeting:"
+msgstr "جلسه:"
+
+msgid "Date:"
+msgstr "تاریخ:"
+
+msgid "at"
+msgstr "در"
+
+msgid "Host:"
+msgstr "میزبان:"
+
+msgid "Reason for cancellation"
+msgstr "دلیل لغو"
+
+msgid "optional"
+msgstr "اختیاری"
+
+msgid "Let the host know why you are cancelling..."
+msgstr "به میزبان بگویید چرا لغو می‌کنید..."
+
+msgid "Yes, Cancel Booking"
+msgstr "بله، لغو رزرو"
+
+msgid "Booking Confirmed"
+msgstr "رزرو تأیید شد"
+
+msgid "You're booked!"
+msgstr "شما رزرو شدید!"
+
+msgid "A confirmation has been sent to your email."
+msgstr "یک تأییدیه به ایمیل شما ارسال شد."
+
+msgid "Your booking has been rescheduled successfully."
+msgstr "رزرو شما با موفقیت تغییر زمان یافت."
+
+msgid "Meeting"
+msgstr "جلسه"
+
+msgid "Date & Time"
+msgstr "تاریخ و زمان"
+
+msgid "Duration"
+msgstr "مدت زمان"
+
+msgid "min"
+msgstr "دقیقه"
+
+msgid "Meeting Link"
+msgstr "لینک جلسه"
+
+msgid "Join Meeting"
+msgstr "پیوستن به جلسه"
+
+msgid "Reschedule"
+msgstr "تغییر زمان"
+
+msgid "Hosted by"
+msgstr "میزبانی شده توسط"
+
+msgid "Online"
+msgstr "آنلاین"
+
+msgid "Timezone"
+msgstr "منطقه زمانی"
+
+msgid "Select Date"
+msgstr "انتخاب تاریخ"
+
+msgid "Select Time"
+msgstr "انتخاب زمان"
+
+msgid "Your Details"
+msgstr "جزئیات شما"
+
+msgid "Back"
+msgstr "بازگشت"
+
+msgid "12hr"
+msgstr "۱۲ ساعته"
+
+msgid "24hr"
+msgstr "۲۴ ساعته"
+
+msgid "Pick a date first"
+msgstr "ابتدا یک تاریخ انتخاب کنید"
+
+msgid "Booking Summary"
+msgstr "خلاصه رزرو"
+
+msgid "Personal Details"
+msgstr "جزئیات شخصی"
+
+msgid "Full Name"
+msgstr "نام کامل"
+
+msgid "Enter your full name"
+msgstr "نام کامل خود را وارد کنید"
+
+msgid "Email Address"
+msgstr "آدرس ایمیل"
+
+msgid "Select"
+msgstr "انتخاب"
+
+msgid "Additional Notes"
+msgstr "یادداشت‌های اضافی"
+
+msgid "Previous"
+msgstr "قبلی"
+
+msgid "Confirm Booking"
+msgstr "تأیید رزرو"
+
+msgid "No slots available for this day"
+msgstr "هیچ زمان موجودی برای این روز وجود ندارد"
+
+msgid "Failed to load slots."
+msgstr "بارگذاری زمان‌ها ناموفق بود."
+
+msgid "Reschedule Booking"
+msgstr "تغییر زمان رزرو"
+
+msgid "Current:"
+msgstr "جاری:"
+
+msgid "Rescheduling Unavailable"
+msgstr "تغییر زمان در دسترس نیست"
+
+msgid "This booking cannot be rescheduled."
+msgstr "این رزرو قابل تغییر زمان نیست."
+
+msgid "Status:"
+msgstr "وضعیت:"
+
+msgid "Loading..."
+msgstr "در حال بارگذاری..."
+
+msgid "Confirm Reschedule"
+msgstr "تأیید تغییر زمان"
+
+msgid "No slots available."
+msgstr "هیچ زمان موجودی نیست."
+
+msgid "Availability"
+msgstr "در دسترس بودن"
+
+msgid "Close"
+msgstr "بستن"
+
+msgid "Business Hours"
+msgstr "ساعات کاری"
+
+msgid "Weekly Schedule"
+msgstr "برنامه هفتگی"
+
+msgid "Closed"
+msgstr "بسته"
+
+msgid "Host Unavailability"
+msgstr "عدم دسترسی میزبان"
+
+msgid "User"
+msgstr "کاربر"
+
+msgid "From"
+msgstr "از"
+
+msgid "To"
+msgstr "تا"
+
+msgid "Reason"
+msgstr "دلیل"
+
+msgid "Open-ended"
+msgstr "باز"
+
+msgid "No unavailability blocks set."
+msgstr "هیچ بلوک عدم دسترسی تنظیم نشده است."
+
+msgid "Share & Embed"
+msgstr "اشتراک‌گذاری و جاسازی"
+
+msgid "Public Booking Link"
+msgstr "لینک رزرو عمومی"
+
+msgid "Copy"
+msgstr "کپی"
+
+msgid "Link copied!"
+msgstr "لینک کپی شد!"
+
+msgid "Embed Code"
+msgstr "کد جاسازی"
+
+msgid "Embed code copied!"
+msgstr "کد جاسازی کپی شد!"
+
+msgid "New Booking Page"
+msgstr "صفحه رزرو جدید"
+
+msgid "Business Hours Required"
+msgstr "ساعات کاری الزامی است"
+
+msgid ""
+"Please configure Business Hours for your company before creating a Booking "
+"Page."
+msgstr "لطفاً قبل از ایجاد صفحه رزرو، ساعات کاری شرکت خود را پیکربندی کنید."
+
+msgid "Set up Business Hours"
+msgstr "تنظیم ساعات کاری"
+
+msgid "Change Booking Status"
+msgstr "تغییر وضعیت رزرو"
+
+msgid "New Status"
+msgstr "وضعیت جدید"
+
+msgid "Edit"
+msgstr "ویرایش"
+
+msgid "Booker"
+msgstr "رزروکننده"
+
+msgid "Email"
+msgstr "ایمیل"
+
+msgid "Change Status"
+msgstr "تغییر وضعیت"
+
+msgid "Booking Detail"
+msgstr "جزئیات رزرو"
+
+msgid "Start"
+msgstr "شروع"
+
+msgid "End"
+msgstr "پایان"
+
+msgid "Monday"
+msgstr "دوشنبه"
+
+msgid "Tuesday"
+msgstr "سه‌شنبه"
+
+msgid "Wednesday"
+msgstr "چهارشنبه"
+
+msgid "Thursday"
+msgstr "پنج‌شنبه"
+
+msgid "Friday"
+msgstr "جمعه"
+
+msgid "Saturday"
+msgstr "شنبه"
+
+msgid "Sunday"
+msgstr "یک‌شنبه"
+
+msgid "Create booking pages so others can schedule time with you."
+msgstr ""
+
+msgid "Duration (min)"
+msgstr "مدت زمان (دقیقه)"
+
+msgid "Active"
+msgstr "فعال"
+
+msgid "Embed"
+msgstr "جاسازی"
+
+msgid "Delete"
+msgstr "حذف"
+
+msgid "Your name is required."
+msgstr "نام شما الزامی است."
+
+msgid "Your email is required."
+msgstr "ایمیل شما الزامی است."
+
+msgid "Please select a date."
+msgstr "لطفاً یک تاریخ انتخاب کنید."
+
+msgid "Please select a time slot."
+msgstr "لطفاً یک زمان انتخاب کنید."
+
+msgid "Invalid date or time."
+msgstr "تاریخ یا زمان نامعتبر است."
+
+msgid "That slot is no longer available. Please choose another."
+msgstr "این زمان دیگر در دسترس نیست. لطفاً یکی دیگر را انتخاب کنید."
+
+msgid "Please select a date and time."
+msgstr "لطفاً یک تاریخ و زمان انتخاب کنید."
+
+msgid "That slot is no longer available."
+msgstr "این زمان دیگر در دسترس نیست."
+
+#: booking/templates/public/booking_cancel.html:135 booking/templates/public/booking_cancel.html:79 booking/templates/public/booking_form.html:495
+msgid "Back to booking"
+msgstr "بازگشت به رزرو"
+
+#: booking/templates/public/booking_form.html:349
+msgid "Rescheduling"
+msgstr "در حال تغییر زمان"
+
+#: booking/templates/public/booking_form.html:350
+msgid "Current time"
+msgstr "زمان فعلی"
+
+#: booking/templates/public/booking_form.html:541
+msgid "New Time"
+msgstr "زمان جدید"
+
+#: booking/templates/public/booking_form.html:726
+msgid "Host is unavailable on this day"
+msgstr "میزبان در این روز در دسترس نیست"
+
+#: booking/templates/public/booking_form.html:727
+msgid "All slots are booked for this day"
+msgstr "همه زمان‌های این روز رزرو شده است"
+
+#: booking/templates/public/booking_form.html:729
+msgid "Host is unavailable at this time"
+msgstr "میزبان در این زمان در دسترس نیست"
+
+#: booking/templates/public/booking_form.html:730
+msgid "This slot is already booked"
+msgstr "این زمان قبلاً رزرو شده است"
+
+#: booking/views/public.py:263
+msgid "This email already has the maximum number of upcoming bookings for this page. Cancel one to book another."
+msgstr "این ایمیل به حداکثر تعداد رزروهای پیش‌رو برای این صفحه رسیده است. برای رزرو جدید، یکی از آن‌ها را لغو کنید."
+
+msgid "Why is this booking being cancelled?"
+msgstr "چرا این رزرو لغو می‌شود؟"
+
+msgid "Select Meeting Provider"
+msgstr "انتخاب ارائه‌دهنده جلسه"
+
+#, python-format
+msgid "Status changed from %(old)s to %(new)s."
+msgstr "وضعیت از %(old)s به %(new)s تغییر کرد."
+
+msgid "Upcoming Bookings"
+msgstr "رزروهای پیش‌رو"
+
+msgid "Meetings booked with you"
+msgstr "جلسه‌هایی که با شما رزرو شده‌اند"
+
+msgid "Starts"
+msgstr "شروع"
+
+msgid "No outgoing mail server is set up. Add one under Mail settings before creating a booking page."
+msgstr "هیچ سرور ایمیل خروجی تنظیم نشده است. پیش از ساختن صفحه رزرو، یکی در تنظیمات ایمیل اضافه کنید."
+
+msgid "Team Booking"
+msgstr "رزرو تیمی"
+
+msgid "Let several customers book the same time, each with a different team member."
+msgstr "چند مشتری بتوانند یک زمان را رزرو کنند، هرکدام با یک عضو متفاوت از تیم."
+
+msgid "Booking Confirmation"
+msgstr "تأیید رزرو"
+
+msgid "Optionally hold each booking until it is confirmed."
+msgstr "در صورت نیاز، هر رزرو را تا زمان تأیید نگه دارید."
+
+#, python-format
+msgid "These people still have pending or confirmed bookings and cannot be removed: %(names)s. Complete, cancel or reschedule those bookings first."
+msgstr "این افراد هنوز رزرو در انتظار یا تأییدشده دارند و نمی‌توان آن‌ها را حذف کرد: %(names)s. ابتدا آن رزروها را تکمیل یا لغو کنید یا زمانشان را تغییر دهید."
+
+msgid "A One-to-One page needs at least one participant. Choose the people who take its bookings."
+msgstr "صفحه تک‌به‌تک دست‌کم یک شرکت‌کننده لازم دارد. افرادی را که رزروهای این صفحه را انجام می‌دهند انتخاب کنید."
+
+msgid "A Group page needs at least one participant. Choose the people who join the meeting with the host."
+msgstr "صفحه گروهی دست‌کم یک شرکت‌کننده لازم دارد. افرادی را که همراه میزبان در جلسه حاضر می‌شوند انتخاب کنید."
+
+msgid "Connect a meeting account under My Settings, Meeting, then choose it here. An online meeting needs a meeting provider."
+msgstr "در «تنظیمات من»، بخش «جلسه»، یک حساب جلسه متصل کنید و سپس آن را اینجا انتخاب کنید. جلسه آنلاین به ارائه‌دهنده جلسه نیاز دارد."
+
+msgid "Leave blank for unlimited. Group: the most bookings the page takes in a day. One-to-One: the most bookings each person takes in a day, and a day closes when everyone has reached it."
+msgstr "برای نامحدود بودن خالی بگذارید. گروهی: بیشترین تعداد رزروی که صفحه در یک روز می‌پذیرد. تک‌به‌تک: بیشترین تعداد رزروی که هر نفر در یک روز می‌پذیرد؛ وقتی همه به این سقف برسند آن روز بسته می‌شود."
+
+msgid "People who join the meeting. Group: all of them join every meeting. One-to-One: one of them is picked for each booking. At least one participant is required. On a One-to-One page, a person with pending or confirmed bookings cannot be removed."
+msgstr "افرادی که در جلسه حاضر می‌شوند. گروهی: همه‌ی آن‌ها در هر جلسه حاضرند. تک‌به‌تک: برای هر رزرو یکی از آن‌ها انتخاب می‌شود. دست‌کم یک شرکت‌کننده لازم است. در صفحه تک‌به‌تک، کسی که رزرو در انتظار یا تأییدشده دارد قابل حذف نیست."
+
+msgid "Booking emails for this page are sent from this server. Pages created before this option existed keep using the company's primary outgoing mail server until one is chosen here."
+msgstr "ایمیل‌های رزرو این صفحه از این سرور ارسال می‌شوند. صفحه‌هایی که پیش از افزوده شدن این گزینه ساخته شده‌اند، تا وقتی سروری اینجا انتخاب نشود از سرور ایمیل خروجی اصلی شرکت استفاده می‌کنند."
+
+msgid "Meeting Type"
+msgstr "نوع جلسه"
+
+msgid "Group: the host and all participants join every meeting, and a time is shown only when all of them are free. One-to-One: one free participant is picked for each booking, and a time stays open while at least one participant is free."
+msgstr "گروهی: میزبان و همه شرکت‌کنندگان در هر جلسه حاضرند و یک زمان فقط وقتی نمایش داده می‌شود که همه آزاد باشند. تک‌به‌تک: برای هر رزرو یک شرکت‌کننده‌ی آزاد انتخاب می‌شود و تا وقتی دست‌کم یک نفر آزاد باشد، آن زمان باز می‌ماند."
+
+msgid "Assignment Mode"
+msgstr "روش تخصیص"
+
+msgid "One-to-One only. Customers do not choose the person. Automatic: the system picks one. Manual: a user with permission picks one after the booking is made."
+msgstr "فقط برای تک‌به‌تک. مشتری فرد را انتخاب نمی‌کند. خودکار: سیستم یک نفر را انتخاب می‌کند. دستی: کاربری که دسترسی دارد، پس از ثبت رزرو یک نفر را انتخاب می‌کند."
+
+msgid "Used when the assignment mode is automatic. Least Booked: the person with the fewest bookings in the last 30 days gets the next one, so bookings are shared evenly. Rotate: bookings go to each person in turn, starting with whoever was assigned longest ago."
+msgstr "وقتی روش تخصیص خودکار است استفاده می‌شود. کمترین رزرو: رزرو بعدی به کسی می‌رسد که در ۳۰ روز گذشته کمترین رزرو را داشته، تا رزروها یکسان تقسیم شوند. نوبتی: رزروها به نوبت به هر نفر می‌رسند و از کسی شروع می‌شود که بیشترین زمان از آخرین تخصیص او گذشته است."
+
+msgid "Require Confirmation"
+msgstr "نیاز به تأیید"
+
+msgid "Bookings stay pending until they are confirmed. The meeting link and confirmation email are sent only after confirmation."
+msgstr "رزروها تا زمان تأیید در انتظار می‌مانند. لینک جلسه و ایمیل تأیید فقط پس از تأیید ارسال می‌شوند."
+
+msgid "Confirmed By"
+msgstr "تأییدکننده"
+
+msgid "Who confirms or rejects a pending booking. Assigned Member: the person the booking is assigned to. Page Host: the person who owns this booking page. Superusers can always confirm."
+msgstr "چه کسی رزرو در انتظار را تأیید یا رد می‌کند. عضو تخصیص‌یافته: کسی که رزرو به او تخصیص داده شده است. میزبان صفحه: کسی که مالک این صفحه رزرو است. ابرکاربران همیشه می‌توانند تأیید کنند."
+
+msgid "Auto Cancel After Hours"
+msgstr "لغو خودکار پس از چند ساعت"
+
+msgid "Number of hours a pending booking waits for confirmation. After that it is cancelled and the slot is released. 0 means never auto cancel."
+msgstr "تعداد ساعتی که رزرو در انتظار، منتظر تأیید می‌ماند. پس از آن لغو و زمانش آزاد می‌شود. ۰ یعنی هرگز خودکار لغو نشود."
+
+msgid "Pending Bookings Block the Slot"
+msgstr "رزروهای در انتظار، زمان را پر می‌کنند"
+
+msgid "When on, a pending booking uses up its slot until it is confirmed or cancelled."
+msgstr "اگر روشن باشد، رزرو در انتظار تا وقتی تأیید یا لغو شود زمان خود را پر نگه می‌دارد."
+
+msgid "Group"
+msgstr "گروهی"
+
+msgid "One-to-One"
+msgstr "تک‌به‌تک"
+
+msgid "Confirmation Requested At"
+msgstr "زمان درخواست تأیید"
+
+msgid "When the booking started waiting for confirmation. Used by the auto-cancel timer."
+msgstr "زمانی که رزرو منتظر تأیید شد. زمان‌سنج لغو خودکار از آن استفاده می‌کند."
+
+msgid "Team member taking this booking. Empty on older bookings."
+msgstr "عضو تیمی که این رزرو را انجام می‌دهد. برای رزروهای قدیمی‌تر خالی است."
+
+msgid "Least Booked"
+msgstr "کمترین رزرو"
+
+msgid "Rotate"
+msgstr "نوبتی"
+
+msgid "Assigned Member"
+msgstr "عضو تخصیص‌یافته"
+
+msgid "Page Host"
+msgstr "میزبان صفحه"
+
+msgid "Select Person"
+msgstr "انتخاب فرد"
+
+msgid "Include this reason in the email to the customer"
+msgstr "این دلیل در ایمیل به مشتری نوشته شود"
+
+msgid "Request received"
+msgstr "درخواست دریافت شد"
+
+msgid "Your booking is waiting for confirmation. We will email you the meeting details as soon as it is confirmed."
+msgstr "رزرو شما در انتظار تأیید است. به محض تأیید، جزئیات جلسه را برایتان ایمیل می‌کنیم."
+
+msgid "You are not allowed to change this booking's status."
+msgstr "شما اجازه تغییر وضعیت این رزرو را ندارید."
+
+msgid "A confirmed booking cannot be set back to Pending. Cancel it instead."
+msgstr "رزرو تأییدشده را نمی‌توان به «در انتظار» برگرداند. به‌جای آن، لغوش کنید."
+
+msgid "You are not allowed to confirm or reject this booking."
+msgstr "شما اجازه تأیید یا رد این رزرو را ندارید."
+
+#, python-format
+msgid "%(problem)s Connect it before confirming this booking."
+msgstr "%(problem)s پیش از تأیید این رزرو، آن را متصل کنید."
+
+msgid "This time is no longer free, so the booking cannot be confirmed."
+msgstr "این زمان دیگر آزاد نیست؛ بنابراین رزرو قابل تأیید نیست."
+
+msgid "This booking cannot be assigned."
+msgstr "این رزرو قابل تخصیص نیست."
+
+msgid "A booking cannot be left unassigned. Choose another person."
+msgstr "رزرو نمی‌تواند بدون فرد تخصیص‌یافته بماند. فرد دیگری را انتخاب کنید."
+
+msgid "That team member is not free at this time."
+msgstr "آن عضو تیم در این زمان آزاد نیست."
+
+msgid "Booking assigned."
+msgstr "رزرو تخصیص داده شد."

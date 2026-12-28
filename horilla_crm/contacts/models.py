@@ -2,24 +2,26 @@
 Models for managing contacts in the CRM system, including contact details,
 """
 
-from django.conf import settings
-
 # Third-party imports (Django)
-from django.db.models.signals import pre_save
+from django.conf import settings
 from django.dispatch import receiver
+
+# Third-party imports (other)
 from django_countries.fields import CountryField
 
+# First party imports (Horilla)
 from horilla.apps import apps
 from horilla.contrib.core.models import HorillaCoreModel
 from horilla.contrib.utils.middlewares import _thread_local
-
-# First-party / Horilla imports
+from horilla.core.exceptions import ValidationError
 from horilla.db import models
+from horilla.db.models.signals import pre_save
 from horilla.urls import reverse_lazy
+from horilla.utils import timezone
 from horilla.utils.choices import LANGUAGE_CHOICES
 from horilla.utils.translation import gettext_lazy as _
 
-# First-party / Horilla apps
+# Local imports
 from horilla_crm.scoring_rules.utils import compute_score
 
 CONTACT_SOURCE_CHOICES = [
@@ -27,6 +29,7 @@ CONTACT_SOURCE_CHOICES = [
     ("phone_inquiry", _("Phone Inquiry")),
     ("partner_referral", _("Partner Referral")),
     ("purchased_list", _("Purchased List")),
+    ("email", _("Email")),
     ("other", _("Other")),
 ]
 
@@ -34,10 +37,14 @@ CONTACT_SOURCE_CHOICES = [
 class Contact(HorillaCoreModel):
     """Django model for Contact object."""
 
+    IMPORT_MATCH_FIELDS = "email"
+
+    STATE_FIELD_NAME = "address_state"
+    COUNTRY_FIELD_NAME = "address_country"
+
     contact_owner = models.ForeignKey(
         settings.AUTH_USER_MODEL,
         on_delete=models.PROTECT,
-        default="",
         verbose_name=_("Contact Owner"),
         related_name="owned_contacts",
     )
@@ -47,20 +54,19 @@ class Contact(HorillaCoreModel):
     first_name = models.CharField(verbose_name=_("First Name"), max_length=80)
     last_name = models.CharField(verbose_name=_("Last Name"), max_length=80)
     email = models.EmailField(verbose_name=_("Email"), max_length=100)
-    phone = models.CharField(
-        verbose_name=_("Phone"), max_length=40, blank=True, null=True
+    contact_number = models.CharField(
+        verbose_name=_("Contact Number"), max_length=40, blank=True, null=True
     )
-    secondary_phone = models.CharField(
-        verbose_name=_("Secondary Phone"), max_length=40, blank=True, null=True
+    secondary_contact_number = models.CharField(
+        verbose_name=_("Secondary Contact Number"), max_length=40, blank=True, null=True
     )
-
-    address_city = models.CharField(
-        verbose_name=_("City"), max_length=100, blank=True, null=True
-    )
+    address_country = CountryField(verbose_name=_("Country"), blank=True, default="")
     address_state = models.CharField(
         verbose_name=_("State"), max_length=100, blank=True, null=True
     )
-    address_country = CountryField(verbose_name=_("Country"))
+    address_city = models.CharField(
+        verbose_name=_("City"), max_length=100, blank=True, null=True
+    )
     address_zip = models.CharField(
         verbose_name=_("Zip"), max_length=20, blank=True, null=True
     )
@@ -84,8 +90,8 @@ class Contact(HorillaCoreModel):
     assistant = models.CharField(
         verbose_name=_("Assistant"), max_length=100, blank=True, null=True
     )
-    assistant_phone = models.CharField(
-        verbose_name=_("Assistant Phone"), max_length=40, blank=True, null=True
+    assistant_contact_number = models.CharField(
+        verbose_name=_("Assistant Contact Number"), max_length=40, blank=True, null=True
     )
     languages = models.CharField(
         verbose_name=_("Languages"),
@@ -96,8 +102,42 @@ class Contact(HorillaCoreModel):
     )
     is_primary = models.BooleanField(verbose_name=_("Is Primary"), default=False)
     contact_score = models.IntegerField(default=0, verbose_name=_("Contact Score"))
+    message_id = models.CharField(
+        max_length=255, unique=True, null=True, blank=True, editable=False
+    )
 
     OWNER_FIELDS = ["contact_owner"]
+
+    # Icons shown beside values on kanban and card views
+    FIELD_ICONS = {
+        "get_account_name": "fa-building",
+        "email": "fa-envelope",
+        "contact_number": "fa-phone",
+        "birth_date": "fa-cake-candles",
+        "contact_owner": "fa-user-tie",
+        "title": "fa-id-badge",
+        "first_name": "fa-user",
+        "last_name": "fa-user",
+        "secondary_contact_number": "fa-phone-volume",
+        "address_country": "fa-flag",
+        "address_state": "fa-location-dot",
+        "address_city": "fa-city",
+        "address_zip": "fa-location-dot",
+        "parent_contact": "fa-sitemap",
+        "contact_source": "fa-bullseye",
+        "description": "fa-align-left",
+        "assistant": "fa-user-group",
+        "assistant_contact_number": "fa-phone-volume",
+        "languages": "fa-language",
+        "is_primary": "fa-star",
+        "contact_score": "fa-star",
+    }
+    # Reverse relations whose rows must not be merged into the History tab.
+    FULL_HISTORY_EXCLUDE = ["converted_from_leads"]
+
+    def get_history_sources(self):
+        """Converted leads whose activities, notes and emails also show here."""
+        return list(self.converted_from_leads.all())
 
     class Meta:
         """Meta options for the Contact model."""
@@ -108,17 +148,29 @@ class Contact(HorillaCoreModel):
     def __str__(self):
         return f"{self.first_name or ''} {self.last_name}".strip()
 
+    def get_full_name(self):
+        """Return the contact's first and last name, e.g. for kanban card titles."""
+        return str(self)
+
+    def get_account_name(self):
+        """Return the name of the first account this contact is linked to."""
+        relation = self.account_relationships.select_related("account").first()
+        return relation.account.name if relation else ""
+
     def get_edit_url(self):
         """
         This method to get edit url
         """
-        return reverse_lazy("contacts:contact_update_form", kwargs={"pk": self.pk})
+        return reverse_lazy(
+            "contacts:contact_single_update_form", kwargs={"pk": self.pk}
+        )
 
     def get_delete_related_contact_url(self):
         """
         this method is to get related account delete url
         """
         try:
+            account = None
             request = getattr(_thread_local, "request", None)
             if request and hasattr(request, "resolver_match"):
                 object_id = request.resolver_match.kwargs.get("pk")
@@ -162,6 +214,12 @@ class Contact(HorillaCoreModel):
         """
         return reverse_lazy("contacts:delete_child_contacts", kwargs={"pk": self.pk})
 
+    def get_link_leads_url(self):
+        """
+        This method to get the url that links converted leads to this contact
+        """
+        return reverse_lazy("leads:link_leads_to_contact", kwargs={"pk": self.pk})
+
     def get_change_owner_url(self):
         """
         This method to get change owner url
@@ -176,6 +234,40 @@ class Contact(HorillaCoreModel):
         return reverse_lazy(
             "contacts:contact_single_update_form", kwargs={"pk": self.pk}
         )
+
+    def clean(self):
+        """Validate the birth date and that parent_contact does not create a circular hierarchy."""
+        if self.birth_date and self.birth_date > timezone.localdate():
+            raise ValidationError(
+                {"birth_date": _("Birth date cannot be in the future.")}
+            )
+        if self.parent_contact_id:
+            ancestor = self.parent_contact
+            while ancestor is not None:
+                if ancestor.pk == self.pk:
+                    raise ValidationError(
+                        {
+                            "parent_contact": _(
+                                "Invalid parent contact. This relationship would create a circular hierarchy."
+                            )
+                        }
+                    )
+                ancestor = ancestor.parent_contact
+
+    def save(self, *args, **kwargs):
+        if self.parent_contact_id:
+            ancestor = self.parent_contact
+            visited = set()
+            while ancestor is not None:
+                if ancestor.pk in visited or ancestor.pk == self.pk:
+                    raise ValidationError(
+                        _(
+                            "Invalid parent contact. This relationship would create a circular hierarchy."
+                        )
+                    )
+                visited.add(ancestor.pk)
+                ancestor = ancestor.parent_contact
+        super().save(*args, **kwargs)
 
     def get_detail_url(self):
         """
@@ -251,7 +343,7 @@ class ContactAccountRelationship(HorillaCoreModel):
         on_delete=models.SET_NULL,
         null=True,
         blank=True,
-        verbose_name=_("Role"),
+        verbose_name=_("Customer Role"),
     )
 
     class Meta:
@@ -263,6 +355,22 @@ class ContactAccountRelationship(HorillaCoreModel):
 
     def __str__(self):
         return f"{self.contact} - {self.account} ({self.role})"
+
+    def _related_records(self):
+        """The two records this link joins; either may manage it."""
+        return [side for side in (self.contact, self.account) if side is not None]
+
+    def is_change_granted(self, user):
+        """owner_method hook: the user may change the contact or the account."""
+        from horilla.contrib.generics.views.details import check_record_change_access
+
+        return any(check_record_change_access(user, r) for r in self._related_records())
+
+    def is_delete_granted(self, user):
+        """owner_method hook: the user may remove items under the contact or the account."""
+        from horilla.contrib.generics.views.details import check_child_delete_access
+
+        return any(check_child_delete_access(user, r) for r in self._related_records())
 
     def get_edit_account_contact_relation(self):
         """

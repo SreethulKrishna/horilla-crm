@@ -5,18 +5,12 @@ This module defines the models for import and export functionalities in the Hori
 # Standard library imports
 import logging
 
-# Django imports
-# Third-party imports (Django)
-from django.conf import settings
-from django.utils.html import format_html
-
 from horilla.apps import apps
 from horilla.contrib.utils.methods import render_template
 
 # First party imports (Horilla)
 from horilla.db import models
-from horilla.urls import reverse_lazy
-from horilla.utils.choices import DAY_CHOICES
+from horilla.registry.permission_registry import permission_exempt_model
 from horilla.utils.translation import gettext_lazy as _
 
 # Local imports
@@ -41,6 +35,7 @@ class HorillaImport(models.Model):
         verbose_name = _("Global Import")
 
 
+@permission_exempt_model
 class ImportHistory(HorillaCoreModel):
     """
     Model to track the history of data imports.
@@ -154,9 +149,9 @@ class ImportHistory(HorillaCoreModel):
         if seconds < 60:
             return f"{seconds:.1f}s"
         if seconds < 3600:
-            return f"{seconds/60:.1f}m"
+            return f"{seconds / 60:.1f}m"
 
-        return f"{seconds/3600:.1f}h"
+        return f"{seconds / 3600:.1f}h"
 
     @property
     def module_verbose_name(self):
@@ -186,139 +181,3 @@ class HorillaExport(models.Model):
         default_permissions = ()
         permissions = (("can_view_horilla_export", _("Can View Global Export")),)
         verbose_name = _("Global Export")
-
-
-class ExportSchedule(HorillaCoreModel):
-    """
-    Model to store export schedules for users.
-    """
-
-    FREQUENCY_CHOICES = (
-        ("daily", _("Daily")),
-        ("weekly", _("Weekly")),
-        ("monthly", _("Monthly")),
-    )
-
-    user = models.ForeignKey(
-        settings.AUTH_USER_MODEL,
-        on_delete=models.CASCADE,
-        related_name="export_schedules",
-    )
-    modules = models.JSONField(
-        help_text=_("List of model names, e.g. ['Employee', 'Department']"),
-        verbose_name=_("Modules"),
-    )
-    export_format = models.CharField(
-        max_length=5,
-        choices=[("csv", _("CSV")), ("xlsx", _("Excel")), ("pdf", _("PDF"))],
-        verbose_name=_("Export Format"),
-    )
-    frequency = models.CharField(
-        max_length=10, choices=FREQUENCY_CHOICES, verbose_name=_("Frequency")
-    )
-
-    # ---- monthly / weekly specifics ----
-    day_of_month = models.PositiveSmallIntegerField(
-        null=True, blank=True, help_text=_("1-31 for monthly")
-    )
-    weekday = models.CharField(
-        max_length=9,
-        null=True,
-        blank=True,
-        choices=DAY_CHOICES,
-    )
-
-    start_date = models.DateField(null=True, blank=True)
-    end_date = models.DateField(null=True, blank=True)
-
-    # Yearly
-    yearly_day_of_month = models.PositiveSmallIntegerField(null=True, blank=True)
-    yearly_month = models.PositiveSmallIntegerField(
-        null=True, blank=True, choices=[(i, i) for i in range(1, 13)]
-    )
-
-    last_run = models.DateField(
-        null=True, blank=True, verbose_name=_("Last Executed On")
-    )
-
-    class Meta:
-        """
-        Meta options for the ExportSchedule model.
-        """
-
-        verbose_name = _("Export Schedule")
-        verbose_name_plural = _("Export Schedules")
-
-    PROPERTY_LABELS = {
-        "module_names_display": "Modules",
-        "last_executed": "Last Executed On",
-        "frequency_display": "Schedule Details",
-    }
-
-    def __str__(self):
-        return f"{self.user} – {self.frequency} – {self.export_format}"
-
-    def module_names_display(self):
-        """Return the module names as a comma-separated string."""
-        return ", ".join(self.modules)
-
-    def last_executed(self):
-        """Return formatted last run date"""
-        if self.last_run:
-            return self.last_run
-        return _("Not run yet")
-
-    def get_detail_url(self):
-        """
-        This method to get detail url
-        """
-        return reverse_lazy("core:schedule_export_detail_view", kwargs={"pk": self.pk})
-
-    def get_edit_url(self):
-        """
-        This method to get edit url
-        """
-        return reverse_lazy("core:schedule_modal")
-
-    def get_delete_url(self):
-        """
-        This method to get delete url
-        """
-
-        return reverse_lazy("core:schedule_export_delete", kwargs={"pk": self.pk})
-
-    def frequency_display(self):
-        """Return formatted frequency and date."""
-
-        if self.frequency == "daily":
-            text = _("Every day")
-
-        elif self.frequency == "weekly":
-            weekday = self.get_weekday_display() if self.weekday else ""
-            text = _("Every") + " " + weekday.capitalize()
-
-        elif self.frequency == "monthly" and self.day_of_month:
-            text = _("Day") + f" {self.day_of_month} " + _("of every month")
-
-        elif self.frequency == "yearly":
-            if self.yearly_day_of_month and self.yearly_month:
-                text = f"{self.yearly_day_of_month}/{self.yearly_month}"
-            else:
-                text = _("Yearly")
-        else:
-            text = ""
-
-        if self.start_date:
-            if self.end_date:
-                return format_html(
-                    "{}<br><span class='text-xs text-gray-500'>From: {} to {}</span>",
-                    text,
-                    self.start_date.strftime("%d %b %Y"),
-                    self.end_date.strftime("%d %b %Y"),
-                )
-            return format_html(
-                "{}<br><span class='text-xs text-gray-500'>From: {}</span>",
-                text,
-                self.start_date.strftime("%d %b %Y"),
-            )
-        return format_html("{}", text)

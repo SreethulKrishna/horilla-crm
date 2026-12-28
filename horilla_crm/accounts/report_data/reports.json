@@ -1,0 +1,59 @@
+[
+    {
+        "model": "reports.reportfolder",
+        "pk": 1,
+        "fields": {
+            "name": "Default Reports",
+            "parent": null
+        }
+    },
+    {
+        "model": "reports.reportfolder",
+        "pk": 4,
+        "fields": {
+            "name": "Account Folder",
+            "parent": 1
+        }
+    },
+    {
+        "model": "reports.report",
+        "fields": {
+            "name": "Accounts by Industry",
+            "module": {
+                "app_label": "accounts",
+                "model": "account"
+            },
+            "folder": 4,
+            "selected_columns": "name,account_type,industry,annual_revenue,account_owner",
+            "row_groups": "industry",
+            "column_groups": "",
+            "aggregate_columns": "[{\"field\": \"annual_revenue\", \"aggfunc\": \"sum\"}]",
+            "filters": "",
+            "chart_type": "bar",
+            "chart_field": null,
+            "chart_field_stacked": null,
+            "chart_value_field": "sum__annual_revenue"
+        }
+    },
+    {
+        "model": "reports.report",
+        "fields": {
+            "name": "Top 10 Accounts by Revenue",
+            "module": {
+                "app_label": "accounts",
+                "model": "account"
+            },
+            "folder": 4,
+            "selected_columns": "name,account_type,industry,annual_revenue,account_owner",
+            "row_groups": "name",
+            "column_groups": "",
+            "aggregate_columns": "[{\"field\": \"annual_revenue\", \"aggfunc\": \"sum\"}]",
+            "filters": "{\"annual_revenue\": {\"value\": \"0\", \"operator\": \"gt\", \"logic\": \"and\", \"original_field\": \"annual_revenue\"}}",
+            "chart_type": "bar",
+            "chart_field": null,
+            "chart_field_stacked": null,
+            "chart_value_field": "sum__annual_revenue",
+            "chart_limit": 10
+        }
+    }
+]

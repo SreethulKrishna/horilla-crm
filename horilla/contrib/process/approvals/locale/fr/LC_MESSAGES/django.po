@@ -1,0 +1,898 @@
+# French translations for Horilla Approvals module.
+# Copyright (C) 2024 Horilla
+# This file is distributed under the same license as the Horilla package.
+#
+msgid ""
+msgstr ""
+"Project-Id-Version: Horilla\n"
+"Report-Msgid-Bugs-To: \n"
+"POT-Creation-Date: 2026-12-17 03:32+0000\n"
+"PO-Revision-Date: 2026-06-12 00:00+0000\n"
+"Last-Translator: Horilla Team\n"
+"Language-Team: French\n"
+"Language: fr\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Plural-Forms: nplurals=2; plural=(n > 1);\n"
+
+msgid "Approvals"
+msgstr "Approbations"
+
+msgid "Pending Approvals"
+msgstr "Approbations en attente"
+
+msgid "Waiting for your decision"
+msgstr "En attente de votre décision"
+
+msgid "Record"
+msgstr "Enregistrement"
+
+msgid "Start approval when a new record is created."
+msgstr "Lancer l'approbation lors de la création d'un nouvel enregistrement."
+
+msgid "Start approval when an existing record is edited."
+msgstr ""
+"Lancer l'approbation lors de la modification d'un enregistrement existant."
+
+msgid "Only one process can be active per module at a time."
+msgstr "Un seul processus peut être actif par module à la fois."
+
+#, python-format
+msgid ""
+"'%(name)s' is already the active approval process for this module. "
+"Deactivate it before activating another."
+msgstr ""
+"'%(name)s' est deja le processus d'approbation actif pour ce module. "
+"Desactivez-le avant d'en activer un autre."
+
+msgid "Edit Field"
+msgstr "Modifier le champ"
+
+msgid "Assign Task"
+msgstr "Assigner une tache"
+
+msgid "Mail"
+msgstr "Mail"
+
+msgid "Notification"
+msgstr "Notification"
+
+msgid "Approval: field to update"
+msgstr "Approbation : champ a mettre a jour"
+
+msgid "Ex: status"
+msgstr "Ex : statut"
+
+msgid "Approval: updated value"
+msgstr "Approbation : valeur mise a jour"
+
+msgid "Ex: Approved"
+msgstr "Ex : Approuve"
+
+msgid "Approval: task title"
+msgstr "Approbation : titre de la tache"
+
+msgid "Follow up with requester"
+msgstr "Faire un suivi avec le demandeur"
+
+msgid "Approval: task description"
+msgstr "Approbation : description de la tache"
+
+msgid "Rejection: field to update"
+msgstr "Rejet : champ a mettre a jour"
+
+msgid "Rejection: updated value"
+msgstr "Rejet : valeur mise a jour"
+
+msgid "Ex: Rejected"
+msgstr "Ex : Rejete"
+
+msgid "Rejection: task title"
+msgstr "Rejet : titre de la tache"
+
+msgid "Resolve and Resubmit"
+msgstr "Resoudre et resoumettre"
+
+msgid "Rejection: task description"
+msgstr "Rejet : description de la tache"
+
+msgid "Approval: email subject"
+msgstr "Approbation : objet du mail"
+
+msgid "Approval: email body"
+msgstr "Approbation : corps du mail"
+
+msgid "Rejection: email subject"
+msgstr "Rejet : objet du mail"
+
+msgid "Rejection: email body"
+msgstr "Rejet : corps du mail"
+
+msgid ""
+"Rules are checked in this order; the first rule whose conditions match is "
+"used."
+msgstr ""
+"Les règles sont vérifiées dans cet ordre ; la première règle dont les "
+"conditions correspondent est utilisée."
+
+msgid "Ex: manager"
+msgstr "Ex : manager"
+
+msgid "Position of this step. Steps are approved in ascending order."
+msgstr ""
+"Position de cette étape. Les étapes sont approuvées par ordre croissant."
+
+msgid "Who will approve at this step."
+msgstr "Qui approuvera à cette étape."
+
+msgid ""
+"Select the role whose members can approve (used when approver is Role)."
+msgstr ""
+"Sélectionnez le rôle dont les membres peuvent approuver (utilisé lorsque "
+"l'approbateur est un rôle)."
+
+msgid "User"
+msgstr "Utilisateur"
+
+msgid "Role"
+msgstr "Role"
+
+msgid "Record Owner"
+msgstr "Propriétaire de l'enregistrement"
+
+msgid "Approval Processes"
+msgstr "Processus d'approbation"
+
+msgid "Approval Jobs"
+msgstr "Taches d'approbation"
+
+#, python-format
+msgid ""
+"%(model)s \"%(record)s\" is pending approval and cannot be viewed until a "
+"decision is made."
+msgstr ""
+"%(model)s \"%(record)s\" est en attente d'approbation et ne peut pas être "
+"consulté tant qu'une décision n'a pas été prise."
+
+msgid "Name"
+msgstr "Nom"
+
+msgid "Model this process applies to."
+msgstr "Le modele auquel ce processus s'applique."
+
+msgid "Module"
+msgstr "Module"
+
+msgid "When Record Is Created"
+msgstr "Lors de la création de l'enregistrement"
+
+msgid "Run this process when a new record is created."
+msgstr "Executer ce processus lors de la creation d'un nouvel enregistrement."
+
+msgid "When Record Is Edited"
+msgstr "Lors de la modification de l'enregistrement"
+
+msgid "Run this process when a record is edited."
+msgstr "Executer ce processus lors de la modification d'un enregistrement."
+
+msgid "Are you sure you want to deactivate this approval process?"
+msgstr "Etes-vous sur de vouloir desactiver ce processus d'approbation ?"
+
+#, python-format
+msgid ""
+"Activating this will deactivate any other active approval process for the "
+"%(module)s module. Do you want to continue?"
+msgstr ""
+"L'activation desactivera tout autre processus d'approbation actif pour le "
+"module %(module)s. Voulez-vous continuer ?"
+
+msgid "Create and Edit"
+msgstr "Creer et modifier"
+
+msgid "Create only"
+msgstr "Creation uniquement"
+
+msgid "Edit only"
+msgstr "Modification uniquement"
+
+msgid "Not set"
+msgstr "Non defini"
+
+msgid "Approval Process"
+msgstr "Processus d'approbation"
+
+msgid ""
+"Per-rule JSON: approval_actions, rejection_actions, record_modification, "
+"process_admins (or rule-level admin overrides)."
+msgstr ""
+"JSON par regle : approval_actions, rejection_actions, record_modification, "
+"process_admins (ou remplacements admin au niveau de la regle)."
+
+msgid "Order"
+msgstr "Ordre"
+
+msgid "Sequence of this rule within the process."
+msgstr "Sequence de cette regle dans le processus."
+
+msgid "Approval Process Rule"
+msgstr "Règle du processus d'approbation"
+
+msgid "Approval Process Rules"
+msgstr "Règles du processus d'approbation"
+
+msgid "Specific user"
+msgstr "Utilisateur specifique"
+
+msgid "Manager of record owner"
+msgstr "Responsable du proprietaire de l'enregistrement"
+
+msgid "Sequence order of this step within the rule."
+msgstr "Ordre de sequence de cette etape dans la regle."
+
+msgid "Identifier for the role (implementation-specific)."
+msgstr "Identifiant du role (specifique a l'implementation)."
+
+msgid "Approval Step"
+msgstr "Étape d'approbation"
+
+msgid "Approval Steps"
+msgstr "Étapes d'approbation"
+
+msgid "Process Rule"
+msgstr "Règle du processus"
+
+msgid "Field Name"
+msgstr "Nom du champ"
+
+msgid "Operator"
+msgstr "Operateur"
+
+msgid "Value"
+msgstr "Valeur"
+
+msgid "AND"
+msgstr "ET"
+
+msgid "OR"
+msgstr "OU"
+
+msgid "Logical Operator"
+msgstr "Operateur logique"
+
+msgid "Approval Condition"
+msgstr "Condition d'approbation"
+
+msgid "Approval Conditions"
+msgstr "Conditions d'approbation"
+
+msgid "Pending"
+msgstr "En attente"
+
+msgid "Approved"
+msgstr "Approuve"
+
+msgid "Rejected"
+msgstr "Rejete"
+
+msgid "Cancelled"
+msgstr "Annule"
+
+msgid "Rule"
+msgstr "Regle"
+
+msgid "Primary key of the target object, stored as string."
+msgstr "Cle primaire de l'objet cible, stockee sous forme de chaine."
+
+msgid "Requested By"
+msgstr "Demande par"
+
+msgid "Status"
+msgstr "Statut"
+
+msgid "The step currently awaiting decision, if any."
+msgstr "L'etape en attente de decision, le cas echeant."
+
+msgid ""
+"When set, overrides current_step's approver for this instance only, without "
+"altering the shared process rule's step configuration."
+msgstr ""
+"Lorsqu'il est défini, remplace l'approbateur de l'étape courante "
+"(current_step) pour cette instance uniquement, sans modifier la "
+"configuration des étapes de la règle de processus partagée."
+
+msgid "Approval Instance"
+msgstr "Instance d'approbation"
+
+msgid "Approval Instances"
+msgstr "Instances d'approbation"
+
+msgid "Approve"
+msgstr "Approuver"
+
+msgid "Reject"
+msgstr "Rejeter"
+
+msgid "Instance"
+msgstr "Instance"
+
+msgid "Step"
+msgstr "Etape"
+
+msgid "Decided By"
+msgstr "Decide par"
+
+msgid "Decision"
+msgstr "Decision"
+
+msgid "Comment"
+msgstr "Commentaire"
+
+msgid "Decided At"
+msgstr "Decide le"
+
+msgid "Approval Decision"
+msgstr "Décision d'approbation"
+
+msgid "Approval Decisions"
+msgstr "Décisions d'approbation"
+
+msgid "Configure Approval Action"
+msgstr "Configurer l'action d'approbation"
+
+msgid "Configure Rejection Action"
+msgstr "Configurer l'action de rejet"
+
+msgid "Field"
+msgstr "Champ"
+
+msgid "Select Field"
+msgstr "Sélectionner un champ"
+
+msgid "Task Title"
+msgstr "Titre de la tâche"
+
+msgid "Due Basis"
+msgstr "Base de l'échéance"
+
+msgid "Record Submission Date"
+msgstr "Date de soumission de l'enregistrement"
+
+msgid "Approval Date"
+msgstr "Date d'approbation"
+
+msgid "Rejection Date"
+msgstr "Date de rejet"
+
+msgid "Due In Days"
+msgstr "Échéance en jours"
+
+msgid "Not Started"
+msgstr "Non commence"
+
+msgid "In Progress"
+msgstr "En cours"
+
+msgid "Completed"
+msgstr "Termine"
+
+msgid "Priority"
+msgstr "Priorite"
+
+msgid "Low"
+msgstr "Faible"
+
+msgid "Medium"
+msgstr "Moyenne"
+
+msgid "High"
+msgstr "Elevee"
+
+msgid "Task Description"
+msgstr "Description de la tâche"
+
+msgid "Mail Template"
+msgstr "Modèle d'e-mail"
+
+msgid "Select Template"
+msgstr "Sélectionner un modèle"
+
+msgid "To (email field / email / self)"
+msgstr "A (champ e-mail / e-mail / soi-meme)"
+
+msgid "Also Send To"
+msgstr "Envoyer également à"
+
+msgid "Notification Template"
+msgstr "Modèle de notification"
+
+msgid "To (record field / self)"
+msgstr "A (champ de l'enregistrement / soi-meme)"
+
+msgid "Also Notify To"
+msgstr "Notifier également"
+
+msgid "Custom message (optional, overrides template)"
+msgstr "Message personnalise (optionnel, remplace le modele)"
+
+msgid "Apply"
+msgstr "Appliquer"
+
+msgid "This field is required."
+msgstr "Ce champ est obligatoire."
+
+msgid "Select Value"
+msgstr "Sélectionner une valeur"
+
+msgid "Approval History"
+msgstr "Historique des approbations"
+
+msgid "Resubmit this record for approval?"
+msgstr "Resoumettre cet enregistrement pour approbation ?"
+
+msgid "Resubmit"
+msgstr "Resoumettre"
+
+msgid "Process"
+msgstr "Processus"
+
+msgid "Respond"
+msgstr "Repondre"
+
+msgid "Current Step"
+msgstr "Étape actuelle"
+
+msgid "Completed Steps"
+msgstr "Étapes terminées"
+
+msgid "Progress"
+msgstr "Progression"
+
+msgid "Respond to Approval"
+msgstr "Repondre a l'approbation"
+
+msgid "Delegate"
+msgstr "Deleguer"
+
+msgid "Delegate To"
+msgstr "Deleguer a"
+
+msgid "Select User"
+msgstr "Sélectionner un utilisateur"
+
+msgid "Response Note (Optional)"
+msgstr "Note de reponse (optionnel)"
+
+msgid "Add comments for your decision"
+msgstr "Ajouter des commentaires pour votre decision"
+
+msgid "Submit Response"
+msgstr "Soumettre la reponse"
+
+msgid "Execute on"
+msgstr "Executer lors de"
+
+msgid "Edit"
+msgstr "Modifier"
+
+msgid "Delete"
+msgstr "Supprimer"
+
+msgid "Conditions"
+msgstr "Conditions"
+
+msgid "Approver"
+msgstr "Approbateur"
+
+msgid "Notify Approver"
+msgstr "Notifier l'approbateur"
+
+msgid "Email"
+msgstr "E-mail"
+
+msgid "When Approved"
+msgstr "Lorsque approuvé"
+
+msgid "Actions run after the record is approved"
+msgstr "Actions exécutées après l'approbation de l'enregistrement"
+
+msgid "No actions run when the record is approved."
+msgstr "Aucune action n'est exécutée lorsque l'enregistrement est approuvé."
+
+msgid "When Rejected"
+msgstr "Lorsque rejeté"
+
+msgid "Actions run after the record is rejected"
+msgstr "Actions exécutées après le rejet de l'enregistrement"
+
+msgid "No actions run when the record is rejected."
+msgstr "Aucune action n'est exécutée lorsque l'enregistrement est rejeté."
+
+msgid "Record Modification"
+msgstr "Modification de l'enregistrement"
+
+msgid "Stage"
+msgstr "Etape"
+
+msgid "While Waiting For Approval"
+msgstr "En attente d'approbation"
+
+msgid "All Fields"
+msgstr "Tous les champs"
+
+msgid "No Fields"
+msgstr "Aucun champ"
+
+msgid "When Record Is In Rejected State"
+msgstr "Lorsque l'enregistrement est à l'état rejeté"
+
+msgid "No process rules yet. Use Add rule in the header above."
+msgstr ""
+"Aucune regle de processus pour l'instant. Utilisez Ajouter une regle dans "
+"l'en-tete ci-dessus."
+
+msgid "Action On Approval"
+msgstr "Action lors de l'approbation"
+
+msgid ""
+"Runs automatically once the record is approved. You can select more than "
+"one. Edit Field: set a field on the record. Assign Task: create a follow-up "
+"task. Mail / Notification: send a message."
+msgstr ""
+"S'exécute automatiquement une fois l'enregistrement approuvé. Vous pouvez en"
+" sélectionner plusieurs. Modifier le champ : définir un champ sur "
+"l'enregistrement. Assigner une tâche : créer une tâche de suivi. E-mail / "
+"Notification : envoyer un message."
+
+msgid "Selected:"
+msgstr "Selectionne :"
+
+msgid "none"
+msgstr "aucun"
+
+msgid "Action On Rejection"
+msgstr "Action lors du rejet"
+
+msgid ""
+"Runs automatically if the record is rejected. You can select more than one. "
+"Edit Field: set a field on the record. Assign Task: create a follow-up task."
+" Mail / Notification: send a message."
+msgstr ""
+"S'exécute automatiquement si l'enregistrement est rejeté. Vous pouvez en "
+"sélectionner plusieurs. Modifier le champ : définir un champ sur "
+"l'enregistrement. Assigner une tâche : créer une tâche de suivi. E-mail / "
+"Notification : envoyer un message."
+
+msgid "Who Should Approve"
+msgstr "Qui doit approuver"
+
+msgid ""
+"Add the approvers for this rule. Each row is one approval step; the order "
+"number sets when that approver is asked."
+msgstr ""
+"Ajoutez les approbateurs de cette règle. Chaque ligne correspond à une étape"
+" d'approbation ; le numéro d'ordre détermine quand cet approbateur est "
+"sollicité."
+
+msgid "Approver Type"
+msgstr "Type d'approbateur"
+
+msgid "Approver will be resolved from the record owner at runtime."
+msgstr ""
+"L'approbateur sera resolu a partir du proprietaire de l'enregistrement lors "
+"de l'execution."
+
+msgid "Resolved From Record Owner"
+msgstr "Déterminé à partir du propriétaire de l'enregistrement"
+
+msgid "Remove approver"
+msgstr "Supprimer l'approbateur"
+
+msgid "Add More Approvers"
+msgstr "Ajouter d'autres approbateurs"
+
+msgid "Set Overall Approval Method"
+msgstr "Définir la méthode d'approbation globale"
+
+msgid "Anyone: one approval is enough. Everyone: all approvers must approve."
+msgstr ""
+"N'importe qui : une seule approbation suffit. Tout le monde : tous les "
+"approbateurs doivent approuver."
+
+msgid "Anyone"
+msgstr "N'importe qui"
+
+msgid "Everyone"
+msgstr "Tout le monde"
+
+msgid "Specify The Order"
+msgstr "Spécifier l'ordre"
+
+msgid ""
+"Sequential: approvers are asked one by one in step order. Parallel: all "
+"approvers are asked at the same time."
+msgstr ""
+"Séquentiel : les approbateurs sont sollicités un par un selon l'ordre des "
+"étapes. Parallèle : tous les approbateurs sont sollicités en même temps."
+
+msgid "Sequential"
+msgstr "Sequentiel"
+
+msgid "Parallel"
+msgstr "Parallele"
+
+msgid "Tell approvers when a request is waiting for them."
+msgstr "Prévenez les approbateurs lorsqu'une demande les attend."
+
+msgid ""
+"Choose which fields users can edit at each approval stage, while the record "
+"is waiting for approval and after it is rejected."
+msgstr ""
+"Choisissez les champs que les utilisateurs peuvent modifier à chaque étape "
+"d'approbation, pendant que l'enregistrement est en attente d'approbation et "
+"après son rejet."
+
+msgid ""
+"Choose which fields users can edit while the record is waiting for approval "
+"and after it is rejected. One setting applies to the whole process (Anyone, "
+"Parallel, or a single approver)."
+msgstr ""
+"Choisissez les champs que les utilisateurs peuvent modifier pendant que "
+"l'enregistrement est en attente d'approbation et après son rejet. Un seul "
+"paramètre s'applique à l'ensemble du processus (N'importe qui, Parallèle ou "
+"un seul approbateur)."
+
+msgid "Specific Fields"
+msgstr "Champs specifiques"
+
+msgid "Edit Policy While Waiting"
+msgstr "Politique de modification en attente"
+
+msgid "All fields are editable."
+msgstr "Tous les champs sont modifiables."
+
+msgid "Only specific fields are editable"
+msgstr "Seuls des champs specifiques sont modifiables"
+
+msgid "No fields are editable while waiting."
+msgstr "Aucun champ n'est modifiable en attente."
+
+msgid "Set"
+msgstr "Définir"
+
+msgid "to"
+msgstr "à"
+
+msgid "Create task"
+msgstr "Créer une tâche"
+
+msgid "Due in"
+msgstr "Échéance dans"
+
+msgid "day(s)"
+msgstr "jour(s)"
+
+msgid "priority"
+msgstr "priorité"
+
+msgid "Send Mail"
+msgstr "Envoyer un e-mail"
+
+msgid "To"
+msgstr "A"
+
+msgid "Also"
+msgstr "Également"
+
+msgid "Send Notification"
+msgstr "Envoyer une notification"
+
+msgid "Custom message"
+msgstr "Message personnalise"
+
+msgid "Select Fields"
+msgstr "Selectionner les champs"
+
+msgid "No Fields Available"
+msgstr "Aucun champ disponible"
+
+msgid "This record is pending approval and cannot be edited."
+msgstr ""
+"Cet enregistrement est en attente d'approbation et ne peut pas etre modifie."
+
+msgid "Record has been submitted for approval."
+msgstr "L'enregistrement a ete soumis pour approbation."
+
+msgid "This approval no longer exists."
+msgstr "Cette approbation n'existe plus."
+
+msgid ""
+"Module not found: the linked record no longer exists. The approval entry has"
+" been removed."
+msgstr ""
+"Module introuvable : l'enregistrement lie n'existe plus. L'entree "
+"d'approbation a ete supprimee."
+
+msgid "You do not have permission to resubmit this record."
+msgstr ""
+"Vous n'avez pas la permission de soumettre à nouveau cet enregistrement."
+
+msgid "No approver step configured."
+msgstr "Aucune étape d'approbateur configurée."
+
+msgid "Record resubmitted for approval."
+msgstr "Enregistrement ressoumis pour approbation."
+
+msgid "You do not have permission to update this task."
+msgstr "Vous n'avez pas la permission de mettre à jour cette tâche."
+
+msgid "Invalid task status."
+msgstr "Statut de tâche invalide."
+
+msgid "Invalid related record."
+msgstr "Enregistrement associé invalide."
+
+msgid "Task status updated successfully."
+msgstr "Statut de la tache mis a jour avec succes."
+
+msgid "Details"
+msgstr "Details"
+
+msgid "Decision Timeline"
+msgstr "Chronologie des decisions"
+
+msgid "Tasks"
+msgstr "Taches"
+
+msgid "You do not have access to this approval."
+msgstr "Vous n'avez pas accès à cette approbation."
+
+msgid "Cycle"
+msgstr "Cycle"
+
+msgid "Current (After Resubmit)"
+msgstr "Actuel (apres resoumission)"
+
+msgid "Previous"
+msgstr "Precedent"
+
+msgid "Current"
+msgstr "Actuel"
+
+msgid "My Approval Jobs"
+msgstr "Mes taches d'approbation"
+
+msgid "You do not have access to this approval job."
+msgstr "Vous n'avez pas accès à cette tâche d'approbation."
+
+msgid "You are not an approver for this job."
+msgstr "Vous n'etes pas un approbateur pour cette tache."
+
+msgid "Module not found: the record linked to this approval no longer exists."
+msgstr ""
+"Module introuvable : l'enregistrement lie a cette approbation n'existe plus."
+
+msgid "You are not the approver for this job."
+msgstr "Vous n'êtes pas l'approbateur de cette tâche."
+
+msgid "Invalid decision."
+msgstr "Décision invalide."
+
+msgid "No pending step found."
+msgstr "Aucune étape en attente trouvée."
+
+msgid "Approval delegated successfully."
+msgstr "Approbation deleguee avec succes."
+
+msgid "Approval rejected."
+msgstr "Approbation rejetee."
+
+msgid "Approved. Waiting for other approvers."
+msgstr "Approuve. En attente d'autres approbateurs."
+
+msgid "Approval completed."
+msgstr "Approbation terminee."
+
+msgid "Approved and moved to next approver."
+msgstr "Approuve et transfere a l'approbateur suivant."
+
+msgid "You are not the approver for this pending job."
+msgstr "Vous n'êtes pas l'approbateur de cette tâche en attente."
+
+msgid "You do not have permission to edit this rejected record."
+msgstr "Vous n'avez pas la permission de modifier cet enregistrement rejeté."
+
+msgid "You do not have permission to edit this approved record."
+msgstr ""
+"Vous n'avez pas la permission de modifier cet enregistrement approuvé."
+
+msgid "This record's approval status does not allow edits."
+msgstr ""
+"Le statut d'approbation de cet enregistrement n'autorise pas les "
+"modifications."
+
+msgid "Record not found."
+msgstr "Enregistrement introuvable."
+
+msgid "Invalid field."
+msgstr "Champ invalide."
+
+msgid "Field is not editable."
+msgstr "Ce champ n'est pas modifiable."
+
+msgid "Unknown field."
+msgstr "Champ inconnu."
+
+msgid "Invalid value."
+msgstr "Valeur invalide."
+
+msgid "Failed to update field."
+msgstr "Échec de la mise à jour du champ."
+
+msgid "Field updated successfully."
+msgstr "Champ mis a jour avec succes."
+
+msgid "Set up approval rules and routing for your records."
+msgstr ""
+"Configurez les règles d'approbation et le routage de vos enregistrements."
+
+msgid "Rule Criteria"
+msgstr "Critères de la règle"
+
+msgid "When should this rule apply?"
+msgstr "Quand cette regle doit-elle s'appliquer ?"
+
+#, python-format
+msgid "Rule %(order)s — Criteria"
+msgstr "Regle %(order)s — Criteres"
+
+msgid "Update Process Rule"
+msgstr "Modifier la règle de processus"
+
+msgid "Create Process Rule"
+msgstr "Créer une règle de processus"
+
+msgid "Record owner"
+msgstr "Proprietaire de l'enregistrement"
+
+#, python-format
+msgid ""
+"The same approver is added more than once (%(type)s). Each approver can be "
+"added only once per rule."
+msgstr ""
+"Le même approbateur est ajouté plusieurs fois (%(type)s). Chaque approbateur"
+" ne peut être ajouté qu'une seule fois par règle."
+
+msgid "Add at least one approver in 'Who should approve'."
+msgstr "Ajoutez au moins un approbateur dans « Qui doit approuver »."
+
+msgid "A rule with this order already exists for this process."
+msgstr "Une regle avec cet ordre existe deja pour ce processus."
+
+msgid "Process rule updated successfully."
+msgstr "Regle de processus mise a jour avec succes."
+
+msgid "Process rule created successfully."
+msgstr "Regle de processus creee avec succes."
+
+msgid "activated"
+msgstr "active"
+
+msgid "deactivated"
+msgstr "desactive"
+
+#, python-format
+msgid ""
+"%(name)s %(status)s successfully. %(deactivated)s deactivated for this "
+"module."
+msgstr ""
+"%(name)s %(status)s avec succes. %(deactivated)s desactive pour ce module."
+
+msgid "Add Rule"
+msgstr "Ajouter une regle"
+
+msgid "Edit Process"
+msgstr "Modifier le processus"
+
+msgid "Self (User who triggered)"
+msgstr "Soi-même (utilisateur ayant déclenché)"

@@ -8,28 +8,29 @@ from functools import cached_property
 
 # Third-party imports (Django)
 from django.contrib import messages
-from django.contrib.auth.mixins import LoginRequiredMixin
-from django.utils import timezone
-from django.views.generic import FormView, View
 
+# First party imports (Horilla)
+from horilla.auth.mixins import LoginRequiredMixin
 from horilla.contrib.generics.views import (
     HorillaMultiStepFormView,
     HorillaSingleDeleteView,
     HorillaSingleFormView,
 )
-from horilla.http import Http404, HttpResponse
-from horilla.shortcuts import get_object_or_404, render
-
-# First-party / Horilla imports
-from horilla.urls import reverse_lazy
-from horilla.utils.decorators import (
-    htmx_required,
-    method_decorator,
-    permission_required_or_denied,
+from horilla.contrib.generics.views.details import (
+    check_child_delete_access,
+    check_record_change_access,
 )
+from horilla.contrib.utils.middlewares import get_active_company
+from horilla.core.exceptions import ValidationError
+from horilla.shortcuts import get_object_or_404, render
+from horilla.urls import reverse_lazy
+from horilla.utils import timezone
+from horilla.utils.decorators import htmx_required, method_decorator
 from horilla.utils.translation import gettext_lazy as _
+from horilla.views.generic import FormView, View
+from horilla.web import Http404, HxTriggerResponse, ScriptResponse
 
-# First-party / Horilla apps
+# Local imports
 from horilla_crm.accounts.forms import (
     AccountFormClass,
     AccountSingleForm,
@@ -59,10 +60,24 @@ class AccountFormView(LoginRequiredMixin, HorillaMultiStepFormView):
         "4": _("Description"),
     }
 
-    single_step_url_name = {
-        "create": "accounts:account_single_create_form_view",
-        "edit": "accounts:account_single_edit_form_view",
-    }
+    form_mode = [
+        {
+            "title": _("Single-Step Form"),
+            "url_name": {
+                "create": "accounts:account_single_create_form_view",
+                "edit": "accounts:account_single_edit_form_view",
+            },
+            "active": False,
+        },
+        {
+            "title": _("Multi-Step Form"),
+            "url_name": {
+                "create": "accounts:account_create_form_view",
+                "edit": "accounts:account_edit_form_view",
+            },
+            "active": True,
+        },
+    ]
 
     @cached_property
     def form_url(self):
@@ -82,10 +97,24 @@ class AccountsSingleFormView(LoginRequiredMixin, HorillaSingleFormView):
     full_width_fields = ["description"]
     detail_url_name = "accounts:account_detail_view"
 
-    multi_step_url_name = {
-        "create": "accounts:account_create_form_view",
-        "edit": "accounts:account_edit_form_view",
-    }
+    form_mode = [
+        {
+            "title": _("Single-Step Form"),
+            "url_name": {
+                "create": "accounts:account_single_create_form_view",
+                "edit": "accounts:account_single_edit_form_view",
+            },
+            "active": True,
+        },
+        {
+            "title": _("Multi-Step Form"),
+            "url_name": {
+                "create": "accounts:account_create_form_view",
+                "edit": "accounts:account_edit_form_view",
+            },
+            "active": False,
+        },
+    ]
 
     @cached_property
     def form_url(self):
@@ -118,20 +147,19 @@ class AccountChangeOwnerForm(LoginRequiredMixin, HorillaSingleFormView):
             return reverse_lazy("accounts:account_change_owner", kwargs={"pk": pk})
         return None
 
-    def get(self, request, *args, **kwargs):
-
+    def has_permission(self):
+        user = self.request.user
+        if user.is_superuser:
+            return True
+        if user.has_perm("accounts.change_account") or user.has_perm(
+            "accounts.add_account"
+        ):
+            return True
         account_id = self.kwargs.get("pk")
         if account_id:
             account = get_object_or_404(Account, pk=account_id)
-            if account.account_owner == request.user:
-                return super().get(request, *args, **kwargs)
-
-        if request.user.has_perm("accounts.change_account") or request.user.has_perm(
-            "accounts.add_account"
-        ):
-            return super().get(request, *args, **kwargs)
-
-        return render(request, "403.html")
+            return check_record_change_access(user, account)
+        return False
 
 
 @method_decorator(htmx_required, name="dispatch")
@@ -148,26 +176,32 @@ class AddRelatedContactFormView(LoginRequiredMixin, HorillaSingleFormView):
     hidden_fields = ["account"]
     save_and_new = False
 
-    def get(self, request, *args, **kwargs):
+    def _get_account(self):
+        pk = self.kwargs.get("pk")
+        account_id = self.request.GET.get("id")
 
-        account_id = request.GET.get("id")
-        if request.user.has_perm(
-            "accounts.change_contactaccountrelationship"
-        ) or request.user.has_perm("accounts.add_contactaccountrelationship"):
-            return super().get(request, *args, **kwargs)
+        if pk:
+            rel = get_object_or_404(ContactAccountRelationship, pk=pk)
+            return rel.account
 
         if account_id:
-            account = get_object_or_404(Account, pk=account_id)
+            return get_object_or_404(Account, pk=account_id)
+        return None
 
-            if account.account_owner == request.user:
-                return super().get(request, *args, **kwargs)
-
-        return render(request, "403.html")
+    def has_permission(self):
+        user = self.request.user
+        if user.is_superuser:
+            return True
+        account = self._get_account()
+        if account:
+            return check_record_change_access(user, account)
+        return False
 
     def form_valid(self, form):
         super().form_valid(form)
-        return HttpResponse(
-            "<script>htmx.trigger('#tab-contact_relationships-btn', 'click');closeModal();</script>"
+        return ScriptResponse(
+            extra=HxTriggerResponse.build(id="tab-contact_relationships-btn"),
+            close=True,
         )
 
     def get_initial(self):
@@ -203,25 +237,16 @@ class AddChildAccountFormView(LoginRequiredMixin, FormView):
     header = True
 
     def get(self, request, *args, **kwargs):
-        """Authorize child-account form access based on perms or ownership."""
-
+        """Authorize child-account form access based on parent record permissions."""
         account_id = request.GET.get("id")
-        if request.user.has_perm("accounts.change_account") or request.user.has_perm(
-            "accounts.add_account"
-        ):
-            return super().get(request, *args, **kwargs)
-
         if account_id:
             try:
                 account = get_object_or_404(Account, pk=account_id)
             except Http404:
-                messages.error(request, "Account not found or no longer exists.")
-                return HttpResponse(
-                    "<script>$('#reloadButton').click();closeModal();</script>"
-                )
-            if account.account_owner == request.user:
+                messages.error(request, _("Account not found or no longer exists."))
+                return ScriptResponse(reload=True, close=True)
+            if check_record_change_access(request.user, account):
                 return super().get(request, *args, **kwargs)
-
         return render(request, "403.html")
 
     def get_form_kwargs(self):
@@ -272,56 +297,50 @@ class AddChildAccountFormView(LoginRequiredMixin, FormView):
 
     def form_valid(self, form):
         """Update the selected account's parent_account field and return HTMX response."""
-        response = None
+        selected_account = form.cleaned_data["account"]
+        parent_account = form.cleaned_data["parent_account"]
 
-        if not self.request.user.is_authenticated:
-            messages.error(
-                self.request, _("You must be logged in to perform this action.")
-            )
-            response = self.form_invalid(form)
-        else:
-            selected_account = form.cleaned_data["account"]
-            parent_account = form.cleaned_data["parent_account"]
+        if not parent_account:
+            form.add_error(None, _("No parent account specified in the request."))
+            return self.form_invalid(form)
 
-            if not parent_account:
-                form.add_error(None, _("No parent account specified in the request."))
+        if not check_record_change_access(self.request.user, parent_account):
+            return render(self.request, "403.html")
+
+        try:
+            if selected_account.id == parent_account.id:
+                form.add_error("account", _("An account cannot be its own parent."))
+                response = self.form_invalid(form)
+            elif selected_account.parent_account:
+                form.add_error(
+                    "account", _("This account already has a parent account.")
+                )
                 response = self.form_invalid(form)
             else:
-                try:
-                    if selected_account.id == parent_account.id:
-                        form.add_error(
-                            "account", _("An account cannot be its own parent.")
-                        )
-                        response = self.form_invalid(form)
-                    elif selected_account.parent_account:
-                        form.add_error(
-                            "account", _("This account already has a parent account.")
-                        )
-                        response = self.form_invalid(form)
-                    else:
-                        # Update the selected account
-                        selected_account.parent_account = parent_account
-                        selected_account.updated_at = timezone.now()
-                        selected_account.updated_by = self.request.user
-                        selected_account.company = self.request.active_company
-                        selected_account.save()
-                        messages.success(
-                            self.request, _("Child account assigned successfully.")
-                        )
-                        response = HttpResponse(
-                            "<script>htmx.trigger('#tab-child_accounts-btn', 'click');closeModal();</script>"
-                        )
-                except ValueError:
-                    form.add_error(None, _("Invalid parent account ID format."))
-                    response = self.form_invalid(form)
-                except Exception:
-                    form.add_error(
-                        None,
-                        _(
-                            "An unexpected error occurred while assigning the child account."
-                        ),
-                    )
-                    response = self.form_invalid(form)
+                # Update the selected account
+                selected_account.parent_account = parent_account
+                selected_account.updated_at = timezone.now()
+                selected_account.updated_by = self.request.user
+                selected_account.company = get_active_company(self.request)
+                selected_account.save()
+                messages.success(
+                    self.request, _("Child account assigned successfully.")
+                )
+                response = ScriptResponse(
+                    extra=HxTriggerResponse.build(id="tab-child_accounts-btn"),
+                    close=True,
+                )
+        except ValidationError as e:
+            msg = (
+                next(iter(e.message_dict.values()))[0]
+                if hasattr(e, "message_dict")
+                else e.message
+            )
+            form.add_error("account", msg)
+            response = self.form_invalid(form)
+        except ValueError:
+            form.add_error(None, _("Invalid parent account ID format."))
+            response = self.form_invalid(form)
 
         return response
 
@@ -350,20 +369,34 @@ class AccountPartnerFormView(LoginRequiredMixin, HorillaSingleFormView):
     hidden_fields = ["account"]
     save_and_new = False
 
-    def get(self, request, *args, **kwargs):
-
-        account_id = request.GET.get("id")
-        if request.user.has_perm(
-            "accounts.change_partneraccountrelationship"
-        ) or request.user.has_perm("accounts.add_partneraccountrelationship"):
-            return super().get(request, *args, **kwargs)
-
+    def _get_account(self):
+        pk = self.kwargs.get("pk")
+        account_id = self.request.GET.get("id")
+        if pk:
+            rel = get_object_or_404(PartnerAccountRelationship, pk=pk)
+            return rel.account
         if account_id:
-            account = get_object_or_404(Account, pk=account_id)
-            if account.account_owner == request.user:
-                return super().get(request, *args, **kwargs)
+            return get_object_or_404(Account, pk=account_id)
+        return None
 
-        return render(request, "403.html")
+    def has_permission(self):
+        user = self.request.user
+        if user.is_superuser:
+            return True
+        pk = self.kwargs.get("pk")
+        if pk:
+            # Editing: the link is listed on both accounts' Partner tabs, so
+            # either account's owner may edit it.
+            rel = PartnerAccountRelationship.objects.filter(pk=pk).first()
+            return rel is not None and any(
+                check_record_change_access(user, side)
+                for side in (rel.account, rel.partner)
+                if side is not None
+            )
+        account = self._get_account()
+        if account:
+            return check_record_change_access(user, account)
+        return False
 
     def form_valid(self, form):
         account = form.cleaned_data.get("account")
@@ -374,8 +407,9 @@ class AccountPartnerFormView(LoginRequiredMixin, HorillaSingleFormView):
             existing = existing.exclude(pk=self.object.pk)
 
         super().form_valid(form)
-        return HttpResponse(
-            "<script>htmx.trigger('#tab-partner-btn','click');closeModal();</script>"
+        return ScriptResponse(
+            extra=HxTriggerResponse.build(id="tab-partner-btn"),
+            close=True,
         )
 
     def get_initial(self):
@@ -412,30 +446,20 @@ class ChildAccountDeleteView(LoginRequiredMixin, View):
         """
         child_account = get_object_or_404(Account, pk=pk)
 
-        has_permission = (
-            request.user.has_perm("accounts.change_account")
-            or child_account.account_owner == request.user
-            or (
-                child_account.parent_account
-                and child_account.parent_account.account_owner == request.user
-            )
-        )
+        parent_account = child_account.parent_account or child_account
+        has_permission = check_child_delete_access(request.user, parent_account)
 
         if not has_permission:
             messages.error(
                 request, _("You don't have permission to perform this action.")
             )
-            return HttpResponse(
-                "<script>htmx.trigger('#tab-child_accounts-btn', 'click');</script>"
-            )
+            return HxTriggerResponse(id="tab-child_accounts-btn")
 
         parent_account = child_account.parent_account
 
         if not parent_account:
             messages.warning(request, _("This contact doesn't have a parent account."))
-            return HttpResponse(
-                "<script>htmx.trigger('#tab-child_accounts-btn', 'click');</script>"
-            )
+            return HxTriggerResponse(id="tab-child_accounts-btn")
 
         try:
             child_account.parent_account = None
@@ -450,44 +474,46 @@ class ChildAccountDeleteView(LoginRequiredMixin, View):
                 ),
             )
 
-            return HttpResponse(
-                "<script>htmx.trigger('#tab-child_accounts-btn', 'click');</script>"
-            )
+            return HxTriggerResponse(id="tab-child_accounts-btn")
 
         except Exception:
             messages.error(
                 request, _("An error occurred while removing the child account.")
             )
-            return HttpResponse(
-                "<script>htmx.trigger('#tab-child_accounts-btn', 'click');</script>"
-            )
+            return HxTriggerResponse(id="tab-child_accounts-btn")
 
 
 @method_decorator(htmx_required, name="dispatch")
-@method_decorator(
-    permission_required_or_denied(
-        "accounts.delete_partneraccountrelationship", modal=True
-    ),
-    name="dispatch",
-)
 class PartnerAccountDeleteView(LoginRequiredMixin, HorillaSingleDeleteView):
     """
     Delete view for partner account
     """
 
     model = PartnerAccountRelationship
+    # Access is decided in dispatch() from the parent record, not from the
+    # child model's own delete permission.
+    check_delete_permission = False
+
+    def dispatch(self, request, *args, **kwargs):
+        """
+        Require delete access on either account the link joins: it is listed on
+        both accounts' Partner tabs.
+        """
+        rel = get_object_or_404(PartnerAccountRelationship, pk=self.kwargs.get("pk"))
+        if not any(
+            check_child_delete_access(request.user, side)
+            for side in (rel.account, rel.partner)
+            if side is not None
+        ):
+            return render(request, "403.html", {"modal": True})
+        return super().dispatch(request, *args, **kwargs)
 
     def get_post_delete_response(self):
-        return HttpResponse(
-            "<script>htmx.trigger('#tab-partner-btn','click');</script>"
-        )
+        """Reload the partner tab after deleting the relationship."""
+        return HxTriggerResponse(id="tab-partner-btn")
 
 
 @method_decorator(htmx_required, name="dispatch")
-@method_decorator(
-    permission_required_or_denied("accounts.delete_account", modal=True),
-    name="dispatch",
-)
 class AccountDeleteView(LoginRequiredMixin, HorillaSingleDeleteView):
     """
     Delete view for account
@@ -496,4 +522,4 @@ class AccountDeleteView(LoginRequiredMixin, HorillaSingleDeleteView):
     model = Account
 
     def get_post_delete_response(self):
-        return HttpResponse("<script>htmx.trigger('#reloadButton','click');</script>")
+        return ScriptResponse(reload=True)

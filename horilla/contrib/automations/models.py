@@ -4,7 +4,6 @@ Models for the automations app
 
 # Third-party imports (Django)
 from django.conf import settings
-from django.utils.html import format_html
 
 from horilla.contrib.core.models import HorillaContentType, HorillaCoreModel
 from horilla.contrib.mail.models import HorillaMailConfiguration, HorillaMailTemplate
@@ -13,10 +12,12 @@ from horilla.core.exceptions import ValidationError
 
 # First party imports (Horilla)
 from horilla.db import models
+from horilla.registry.delivery import get_delivery_channel, get_delivery_channels
 from horilla.registry.limiters import limit_content_types
 from horilla.registry.permission_registry import permission_exempt_model
 from horilla.urls import reverse_lazy
 from horilla.utils.choices import OPERATOR_CHOICES
+from horilla.utils.html import format_html
 from horilla.utils.translation import gettext_lazy as _
 
 # Create your automations models here.
@@ -30,6 +31,46 @@ CONDITIONS = [
     ("icontains", _("Contains")),
 ]
 
+#: What automations stored for mail and notification together before the
+#: delivery channels could be combined. It is not a channel; the migration
+#: rewrites it to "mail,notification".
+LEGACY_BOTH = "both"
+LEGACY_BOTH_KEYS = ("mail", "notification")
+
+
+def split_delivery_channels(value):
+    """
+    The channel keys in a stored ``delivery_channel`` value, in order.
+
+    ``"mail,notification"`` gives ``["mail", "notification"]``. Tokens are
+    stripped, empty tokens dropped, repeats kept once, and the old ``both``
+    stands for mail and notification. Compare these tokens, never
+    substrings: ``sms`` is also inside ``sms_backup``.
+    """
+    keys = []
+    for token in str(value or "").split(","):
+        token = token.strip()
+        for key in LEGACY_BOTH_KEYS if token == LEGACY_BOTH else (token,):
+            if key and key not in keys:
+                keys.append(key)
+    return keys
+
+
+def normalize_delivery_channels(value, company=None):
+    """
+    ``value`` (a stored string or a list of keys) as the string to store.
+
+    Returns ``(stored, unknown)``: the keys registered and available to
+    ``company``, comma-separated in ``get_delivery_channels()`` order (each
+    channel's ``order``, then registration order), and the keys that are not.
+    """
+    if not isinstance(value, str):
+        value = ",".join(str(key) for key in value or [])
+    keys = split_delivery_channels(value)
+    available = [channel.key for channel in get_delivery_channels(company)]
+    unknown = [key for key in keys if key not in available]
+    return ",".join(key for key in available if key in keys), unknown
+
 
 class HorillaAutomation(HorillaCoreModel):
     """
@@ -37,16 +78,11 @@ class HorillaAutomation(HorillaCoreModel):
     """
 
     choices = [
-        ("on_create", "On Create"),
-        ("on_update", "On Update"),
-        ("on_create_or_update", "Both Create and Update"),
-        ("on_delete", "On Delete"),
-        ("scheduled", "Scheduled (time-based)"),
-    ]
-    SEND_OPTIONS = [
-        ("mail", "Send as Mail"),
-        ("notification", "Send as Notification"),
-        ("both", "Send as Mail and Notification"),
+        ("on_create", _("On Create")),
+        ("on_update", _("On Update")),
+        ("on_create_or_update", _("Both Create and Update")),
+        ("on_delete", _("On Delete")),
+        ("scheduled", _("Scheduled (time-based)")),
     ]
 
     title = models.CharField(max_length=256, unique=True, verbose_name=_("Title"))
@@ -60,7 +96,7 @@ class HorillaAutomation(HorillaCoreModel):
         verbose_name=_("Module"),
     )
     mail_to = models.TextField(
-        verbose_name=_("Mail to/Notify to"),
+        verbose_name=_("Send To"),
         help_text=_(
             "Specify recipients for email/notifications. Supports:\n"
             "- Direct email: user@example.com\n"
@@ -74,7 +110,7 @@ class HorillaAutomation(HorillaCoreModel):
     also_sent_to = models.ManyToManyField(
         settings.AUTH_USER_MODEL,
         blank=True,
-        verbose_name=_("Also Send to"),
+        verbose_name=_("Also Send To"),
     )
 
     mail_detail_choice = models.TextField(
@@ -108,10 +144,13 @@ class HorillaAutomation(HorillaCoreModel):
             "Select the mail server to use for sending emails. If not selected, the primary mail server will be used."
         ),
     )
+    # The keys of the selected delivery channels (horilla.registry.delivery),
+    # comma-separated in get_delivery_channels() order: "mail", "mail,notification",
+    # "mail,sms". No fixed choices: a channel added by another app must not
+    # change this field, so it never needs a migration here.
     delivery_channel = models.CharField(
         default="mail",
-        max_length=50,
-        choices=SEND_OPTIONS,
+        max_length=255,
         verbose_name=_("Choose Delivery Channel"),
     )
 
@@ -124,15 +163,6 @@ class HorillaAutomation(HorillaCoreModel):
             "Required for scheduled automations."
         ),
     )
-    schedule_offset_amount = models.IntegerField(
-        null=True,
-        blank=True,
-        verbose_name=_("Adjust By"),
-        help_text=_(
-            "How many days/weeks/months away from the Target Date.\n"
-            "Use 0 to send on the same day."
-        ),
-    )
     schedule_offset_direction = models.CharField(
         max_length=10,
         blank=True,
@@ -141,6 +171,15 @@ class HorillaAutomation(HorillaCoreModel):
         help_text=_(
             "Before = send earlier than the Target Date.\n"
             "After = send later than the Target Date."
+        ),
+    )
+    schedule_offset_amount = models.IntegerField(
+        null=True,
+        blank=True,
+        verbose_name=_("Adjust By"),
+        help_text=_(
+            "How many days/weeks/months away from the Target Date.\n"
+            "Use 0 to send on the same day."
         ),
     )
     schedule_offset_unit = models.CharField(
@@ -154,7 +193,9 @@ class HorillaAutomation(HorillaCoreModel):
         null=True,
         blank=True,
         verbose_name=_("Run Time"),
-        help_text=_("Optional. Leave empty to run whenever the scheduler runs."),
+        help_text=_(
+            "The time of day to run the automation. Leave empty to run whenever the scheduler runs."
+        ),
     )
 
     class Meta:
@@ -162,26 +203,108 @@ class HorillaAutomation(HorillaCoreModel):
         Meta class for HorillaAutomation model
         """
 
-        verbose_name = _("Mail and Notification")
-        verbose_name_plural = _("Mail and Notifications")
+        verbose_name = _("Message Automation")
+        verbose_name_plural = _("Message Automations")
+
+    def get_delivery_channels(self):
+        """The selected channel keys, in stored order (``both`` is mail and notification)."""
+        return split_delivery_channels(self.delivery_channel)
 
     def get_template(self):
         """
-        Returns the template content based on the selected delivery channel.
+        Returns the template content based on the selected delivery channels.
         """
-        templates = {
-            "mail": self.mail_template,
-            "notification": self.notification_template,
-        }
+        keys = self.get_delivery_channels()
+        if keys == ["mail"]:
+            return self.mail_template
+        if keys == ["notification"]:
+            return self.notification_template
 
-        if self.delivery_channel in templates:
-            return templates[self.delivery_channel]
-
-        return format_html(
-            "Mail Template: {}<br>Notification Template: {}",
-            self.mail_template,
-            self.notification_template,
+        channels = [
+            channel
+            for channel in (get_delivery_channel(key) for key in keys)
+            if channel is not None
+        ]
+        shows_mail = any(channel.shows_mail_fields() for channel in channels)
+        shows_notification = any(
+            channel.shows_notification_fields() for channel in channels
         )
+        if shows_mail and shows_notification:
+            return format_html(
+                "Mail Template: {}<br>Notification Template: {}",
+                self.mail_template,
+                self.notification_template,
+            )
+        if shows_mail:
+            return self.mail_template
+        if shows_notification:
+            return self.notification_template
+        return None
+
+    def get_mail_to_display(self):
+        """
+        The ``mail_to`` recipients as readable labels (``instance.lead_owner``
+        shows as "Lead Owner"); a value with no matching choice shows as stored.
+        """
+        # Local import: forms import this module.
+        from .forms import get_recipient_choices
+
+        model = self.model.model_class() if self.model_id else None
+        labels = dict(get_recipient_choices(self.delivery_channel, model))
+        parts = [part.strip() for part in (self.mail_to or "").split(",")]
+        return ", ".join(str(labels.get(part, part)) for part in parts if part) or None
+
+    get_mail_to_display.short_description = _("Send To")
+
+    def get_also_sent_to(self):
+        """The users in ``also_sent_to`` as compact chips (one line, "+N", full list in a dialog)."""
+        users = list(self.also_sent_to.all())
+        if not users:
+            return None
+        # Local imports: generics template tags import core models
+        from horilla.contrib.generics.templatetags.horilla_tags._shared import (
+            _get_request_user_company,
+        )
+        from horilla.contrib.generics.templatetags.horilla_tags.display_tags import (
+            render_user_chip_list,
+        )
+
+        _request, viewer, _company = _get_request_user_company()
+        return render_user_chip_list(
+            users,
+            viewer,
+            self,
+            "detail",
+            str(self._meta.get_field("also_sent_to").verbose_name),
+        )
+
+    get_also_sent_to.short_description = _("Also Send To")
+
+    def get_delivery_channel_display(self):
+        """
+        The labels of the selected channels, joined by a comma. A channel
+        whose app is no longer installed shows its stored key.
+        """
+        labels = []
+        for key in self.get_delivery_channels():
+            channel = get_delivery_channel(key)
+            labels.append(str(channel.label) if channel is not None else key)
+        return ", ".join(labels)
+
+    def get_schedule_date_field_display(self):
+        """The verbose name of the scheduled date field (the stored value is the field name)."""
+        name = self.schedule_date_field
+        if not name:
+            return ""
+        model_class = self.model.model_class() if self.model else None
+        if model_class is not None:
+            try:
+                return str(model_class._meta.get_field(name).verbose_name).title()
+            except Exception:  # pylint: disable=broad-except
+                pass
+        return name.replace("_", " ").title()
+
+    get_schedule_date_field_display.short_description = _("Target Date Field")
 
     def clean(self):
         """Validate template fields based on delivery_channel."""
@@ -208,71 +331,77 @@ class HorillaAutomation(HorillaCoreModel):
             if errors:
                 raise ValidationError(errors)
 
-        if (
-            self.delivery_channel == "notification"
-            and not self.notification_template_id
-        ):
+        company = self.company if self.company_id else None
+        stored, unknown = normalize_delivery_channels(self.delivery_channel, company)
+        if unknown:
+            raise ValidationError(
+                {
+                    "delivery_channel": _("Unknown delivery channel: %(keys)s.")
+                    % {"keys": ", ".join(unknown)}
+                }
+            )
+        if not stored:
+            raise ValidationError(
+                {"delivery_channel": _("Select at least one delivery channel.")}
+            )
+        # Registry order; an old "both" becomes "mail,notification".
+        self.delivery_channel = stored
+
+        # Each selected channel needs the template fields it shows: mail
+        # needs the mail template and server, notification its template.
+        channels = [get_delivery_channel(key) for key in stored.split(",")]
+        mail_channel = next(
+            (channel for channel in channels if channel.shows_mail_fields()), None
+        )
+        notification_channel = next(
+            (channel for channel in channels if channel.shows_notification_fields()),
+            None,
+        )
+        if mail_channel is not None:
+            if not self.mail_template_id:
+                raise ValidationError(
+                    {
+                        "mail_template": _(
+                            "Mail template is required when delivery channel is "
+                            "'%(channel)s'."
+                        )
+                        % {"channel": mail_channel.label}
+                    }
+                )
+            if not self.mail_server_id:
+                raise ValidationError(
+                    {
+                        "mail_server": _(
+                            "Outgoing mail server is required when delivery "
+                            "channel is '%(channel)s'."
+                        )
+                        % {"channel": mail_channel.label}
+                    }
+                )
+        if notification_channel is not None and not self.notification_template_id:
             raise ValidationError(
                 {
                     "notification_template": _(
-                        "Notification template is required when delivery channel is "
-                        "'Send as Notification'."
+                        "Notification template is required when delivery "
+                        "channel is '%(channel)s'."
                     )
+                    % {"channel": notification_channel.label}
                 }
             )
-        if self.delivery_channel == "mail":
-            if not self.mail_template_id:
-                raise ValidationError(
-                    {
-                        "mail_template": _(
-                            "Mail template is required when delivery channel is "
-                            "'Send as Mail'."
-                        )
-                    }
-                )
-            if not self.mail_server_id:
-                raise ValidationError(
-                    {
-                        "mail_server": _(
-                            "Outgoing mail server is required when delivery channel is "
-                            "'Send as Mail'."
-                        )
-                    }
-                )
-        if self.delivery_channel == "both":
-            if not self.mail_template_id:
-                raise ValidationError(
-                    {
-                        "mail_template": _(
-                            "Mail template is required when delivery channel is "
-                            "'Send as Mail and Notification'."
-                        )
-                    }
-                )
-            if not self.notification_template_id:
-                raise ValidationError(
-                    {
-                        "notification_template": _(
-                            "Notification template is required when delivery channel is "
-                            "'Send as Mail and Notification'."
-                        )
-                    }
-                )
-            if not self.mail_server_id:
-                raise ValidationError(
-                    {
-                        "mail_server": _(
-                            "Outgoing mail server is required when delivery channel is "
-                            "'Send as Mail and Notification'."
-                        )
-                    }
-                )
 
     def save(self, *args, **kwargs):
-        self.full_clean()
+        self.full_clean(exclude=["created_by", "updated_by"])
         if not self.pk:
             self.method_title = self.title.replace(" ", "_").lower()
         return super().save(*args, **kwargs)
+
+    def get_detail_url(self):
+        """
+        Get the URL of the detail modal for this automation.
+        """
+        return reverse_lazy(
+            "automations:automation_detail_view", kwargs={"pk": self.pk}
+        )
 
     def get_edit_url(self):
         """

@@ -6,7 +6,7 @@ Forms for the keys app
 from django import forms
 
 from horilla.contrib.core.models import Company
-from horilla.contrib.generics.forms import HorillaModelForm
+from horilla.contrib.generics.forms import HorillaModelForm, HorillaSelect
 from horilla.contrib.utils.middlewares import _thread_local
 
 # First party imports (Horilla)
@@ -16,6 +16,7 @@ from horilla.menu import (
     settings_menu,
     sub_section_menu,
 )
+from horilla.utils.translation import gettext_lazy as _
 
 # Local imports
 from .models import ShortcutKey
@@ -26,6 +27,8 @@ class ShortcutKeyForm(HorillaModelForm):
     """
     Form for creating and updating keyboard shortcut keys for users.
     """
+
+    field_order = ["page", "command", "key"]
 
     class Meta:
         """
@@ -42,12 +45,15 @@ class ShortcutKeyForm(HorillaModelForm):
         super().__init__(*args, **kwargs)
 
         choices = []
-        company = getattr(request, "active_company", None)
 
         self.fields["user"].queryset = self.fields["user"].queryset.filter(
             id=request.user.id
         )
-        self.fields["company"].queryset = Company.objects.filter(id=company.id)
+        user_company = getattr(request.user, "company", None)
+        if user_company:
+            self.fields["company"].queryset = Company.objects.filter(id=user_company.id)
+        else:
+            self.fields["company"].queryset = Company.objects.none()
 
         main_sections = main_section_menu.get_main_section_menu(request)
         for item in main_sections:
@@ -61,7 +67,7 @@ class ShortcutKeyForm(HorillaModelForm):
                 choices.append((url, name))
 
         sub_sections = sub_section_menu.get_sub_section_menu(request)
-        for _, items in sub_sections.items():
+        for _section, items in sub_sections.items():
             for item in items:
                 app_label = item.get("app_label")
                 label = item.get("label")
@@ -86,13 +92,13 @@ class ShortcutKeyForm(HorillaModelForm):
                     choices.append((url, label))
 
         self.fields["page"] = forms.ChoiceField(
-            choices=[("", "Select Page")] + choices,
-            label="Page",
+            choices=choices,
+            label=_("Page"),
             required=True,
-            widget=forms.Select(
+            widget=HorillaSelect(
                 attrs={
                     "class": "js-example-basic-single headselect w-full text-sm",
-                    "data-placeholder": "Select Page",
+                    "data-placeholder": _("Select Page"),
                     "id": "id_page",
                 }
             ),
@@ -101,13 +107,13 @@ class ShortcutKeyForm(HorillaModelForm):
         command_choices = self._get_command_choices()
 
         self.fields["command"] = forms.ChoiceField(
-            choices=[("", "Select Command Key")] + command_choices,
-            label="Command Key",
+            choices=command_choices,
+            label=_("Command Key"),
             required=True,
-            widget=forms.Select(
+            widget=HorillaSelect(
                 attrs={
                     "class": "js-example-basic-single headselect w-full text-sm",
-                    "data-placeholder": "Select Command Key",
+                    "data-placeholder": _("Select Command Key"),
                     "id": "id_command",
                 }
             ),

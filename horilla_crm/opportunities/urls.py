@@ -1,6 +1,9 @@
 """URL configuration for opportunities module."""
 
+# First party imports (Horilla)
 from horilla.urls import path
+
+# Local imports
 from horilla_crm.opportunities import views
 
 app_name = "opportunities"
@@ -62,9 +65,19 @@ urlpatterns = [
         name="opportunity_single_create",
     ),
     path(
+        "stage-probability-field/",
+        views.StageProbabilityFieldView.as_view(),
+        name="stage_probability_field",
+    ),
+    path(
         "related-contact-opportunity-create/",
         views.RelatedOpportunityFormView.as_view(),
         name="related_contact_opportunity_create",
+    ),
+    path(
+        "related-contact-opportunity-single-create/",
+        views.RelatedOpportunitySingleFormView.as_view(),
+        name="related_contact_opportunity_single_create",
     ),
     path(
         "opportunity-edit/<int:pk>/",
@@ -378,6 +391,31 @@ urlpatterns = [
         "recalculate-row/<int:opportunity_id>/splits/<int:split_type_id>/",
         views.RecalculateSplitRowView.as_view(),
         name="recalculate_split_row",
+    ),
+    path(
+        "team-selling/access-all/",
+        views.TeamSellingAccessAllView.as_view(),
+        name="team_selling_access_all",
+    ),
+    path(
+        "team-selling/access-roles/",
+        views.TeamSellingAccessRolesView.as_view(),
+        name="team_selling_access_roles",
+    ),
+    path(
+        "team-selling/access-users/",
+        views.TeamSellingAccessUsersView.as_view(),
+        name="team_selling_access_users",
+    ),
+    path(
+        "team-selling/allowed-roles/",
+        views.TeamSellingAllowedRolesListView.as_view(),
+        name="team_selling_allowed_roles_list",
+    ),
+    path(
+        "team-selling/allowed-users/",
+        views.TeamSellingAllowedUsersListView.as_view(),
+        name="team_selling_allowed_users_list",
     ),
     path(
         "team-selling/toggle/",

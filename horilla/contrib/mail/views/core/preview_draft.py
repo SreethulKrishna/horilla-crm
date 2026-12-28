@@ -4,110 +4,42 @@
 import logging
 import re
 
-# Third-party imports
-import bleach
-
 # Third-party imports (Django)
 from django.contrib import messages
-from django.contrib.auth.mixins import LoginRequiredMixin
-from django.utils.html import format_html
 from django.utils.safestring import mark_safe
-from django.views import View
+
+from horilla.apps import apps
 
 # First party imports (Horilla)
-from horilla.apps import apps
+from horilla.auth.mixins import LoginRequiredMixin
 from horilla.contrib.core.models import HorillaContentType
-from horilla.http import HttpResponse
+from horilla.contrib.generics.views.details import check_record_change_access
+from horilla.contrib.utils.methods import has_ssti, has_xss, sanitize_html
+from horilla.contrib.utils.middlewares import get_active_company
 from horilla.shortcuts import render
-from horilla.utils.decorators import (
-    htmx_required,
-    method_decorator,
-    permission_required_or_denied,
-)
+from horilla.utils.decorators import htmx_required, method_decorator
+from horilla.utils.html import format_html
 from horilla.utils.translation import gettext as _
+from horilla.views.generic import View
+from horilla.web import HttpResponse
+
+from ...models import HorillaMail, HorillaMailAttachment, HorillaMailConfiguration
 
 # Local imports
-from ...models import HorillaMail, HorillaMailAttachment, HorillaMailConfiguration
+from .access import record_or_mail_permission_required
 
 logger = logging.getLogger(__name__)
 
-_ALLOWED_TAGS = [
-    "a",
-    "abbr",
-    "b",
-    "blockquote",
-    "br",
-    "caption",
-    "cite",
-    "code",
-    "col",
-    "colgroup",
-    "dd",
-    "del",
-    "details",
-    "div",
-    "dl",
-    "dt",
-    "em",
-    "figcaption",
-    "figure",
-    "h1",
-    "h2",
-    "h3",
-    "h4",
-    "h5",
-    "h6",
-    "hr",
-    "i",
-    "img",
-    "ins",
-    "kbd",
-    "li",
-    "mark",
-    "ol",
-    "p",
-    "pre",
-    "q",
-    "s",
-    "small",
-    "span",
-    "strong",
-    "sub",
-    "summary",
-    "sup",
-    "table",
-    "tbody",
-    "td",
-    "tfoot",
-    "th",
-    "thead",
-    "tr",
-    "u",
-    "ul",
-]
-_ALLOWED_ATTRS = {
-    "*": ["class", "style", "id"],
-    "a": ["href", "title", "target", "rel"],
-    "img": ["src", "alt", "width", "height"],
-    "td": ["colspan", "rowspan"],
-    "th": ["colspan", "rowspan", "scope"],
-    "col": ["span"],
-    "colgroup": ["span"],
-}
-
 
 def _sanitize_html(content):
-    return mark_safe(
-        bleach.clean(content, tags=_ALLOWED_TAGS, attributes=_ALLOWED_ATTRS, strip=True)
-    )
+    return mark_safe(sanitize_html(content))
 
 
 @method_decorator(htmx_required, name="dispatch")
 @method_decorator(
-    permission_required_or_denied(
+    record_or_mail_permission_required(
         [
-            "mail.change_horillamailconfiguration",
-            "mail.view_horillamailconfiguration",
+            "mail.view_horillamail",
         ]
     ),
     name="dispatch",
@@ -124,15 +56,32 @@ class HorillaMailPreviewView(LoginRequiredMixin, View):
 
         pk = self.kwargs.get("pk")
         draft_mail = HorillaMail.objects.filter(pk=pk).first()
-        try:
-            from_mail_config = HorillaMailConfiguration.objects.get(
-                id=draft_mail.sender.id
-            )
-        except Exception as e:
-            messages.error(self.request, e)
-            return HttpResponse(
-                "<script>$('reloadButton').click();closeContentModal();</script>"
-            )
+        if not draft_mail:
+            return HttpResponse(status=404)
+        if draft_mail.content_type and draft_mail.object_id:
+            # A mail under a record is previewed by whoever may change it.
+            try:
+                related = apps.get_model(
+                    draft_mail.content_type.app_label, draft_mail.content_type.model
+                ).objects.get(pk=draft_mail.object_id)
+                allowed = request.user.is_superuser or check_record_change_access(
+                    request.user, related
+                )
+            except Exception:
+                allowed = False
+            if not allowed:
+                return render(request, "403.html", status=403)
+        elif not request.user.has_perm("mail.view_horillamail"):
+            if draft_mail.created_by != request.user:
+                return render(request, "403.html", status=403)
+        from_mail_config = None
+        if draft_mail.sender_id:
+            try:
+                from_mail_config = HorillaMailConfiguration.objects.get(
+                    id=draft_mail.sender_id
+                )
+            except HorillaMailConfiguration.DoesNotExist:
+                pass
 
         attachments = []
         inline_attachments = {}
@@ -150,9 +99,11 @@ class HorillaMailPreviewView(LoginRequiredMixin, View):
             else:
                 attachments.append(attachment)
 
-        # Render subject and body
-        rendered_subject = draft_mail.render_subject()
-        rendered_body = draft_mail.render_body()
+        # Use the snapshot saved at send time when available so that
+        # insert-field variables (e.g. {{ request.user.first_name }}) reflect
+        # the sender's context, not the current viewer's.
+        rendered_subject = draft_mail.rendered_subject or draft_mail.render_subject()
+        rendered_body = draft_mail.rendered_body or draft_mail.render_body()
 
         # Pattern to find cid: in src attributes and capture data-filename if present
         cid_pattern = re.compile(
@@ -236,7 +187,7 @@ class HorillaMailPreviewView(LoginRequiredMixin, View):
                     logger.error("Error finding draft mail: %s", e)
 
             if not draft_mail:
-                company = getattr(request, "active_company", None)
+                company = get_active_company(request)
                 draft_mail = HorillaMail(
                     content_type=content_type,
                     object_id=object_id or 0,
@@ -246,6 +197,23 @@ class HorillaMailPreviewView(LoginRequiredMixin, View):
                     company=company,
                 )
 
+            # Validate subject and body for XSS and SSTI before any rendering
+            if has_xss(subject) or has_ssti(subject):
+                return render(
+                    request,
+                    "mail_preview_error.html",
+                    {"error_message": _("Subject contains dangerous content.")},
+                )
+            # The body is HTML from a rich-text editor so has_xss will always fire
+            # on normal tags like <p>. Only check for SSTI (template injection) here;
+            # HTML is sanitized by sanitize_html before rendering.
+            if has_ssti(message_content):
+                return render(
+                    request,
+                    "mail_preview_error.html",
+                    {"error_message": _("Message body contains dangerous content.")},
+                )
+
             draft_mail.sender = from_mail_config
             draft_mail.to = to_email
             draft_mail.cc = cc_email if cc_email else None
@@ -253,24 +221,50 @@ class HorillaMailPreviewView(LoginRequiredMixin, View):
             draft_mail.subject = subject
             draft_mail.body = message_content
 
+            # request is needed for {{ request.user.first_name }} insert-field variables.
+            # Dangerous paths (request.META, request.session, password, etc.)
+            # are blocked earlier by has_ssti().
             template_context = {
                 "request": request,
                 "user": request.user,
             }
 
-            if hasattr(request, "active_company") and request.active_company:
-                template_context["active_company"] = (
-                    request.active_company
-                    if request.active_company
-                    else request.user.company
-                )
+            active_company = get_active_company(request)
+            if active_company:
+                template_context["active_company"] = active_company
 
             if content_type and object_id:
                 try:
                     model_class = apps.get_model(
                         app_label=content_type.app_label, model_name=content_type.model
                     )
+                    # IDOR fix: verify the requesting user has view permission
+                    # for this model before loading the object
+                    perm = f"{content_type.app_label}.view_{content_type.model}"
                     related_object = model_class.objects.get(pk=object_id)
+                    if not request.user.has_perm(perm):
+                        # Fall back to ownership check via OWNER_FIELDS
+                        owner_fields = getattr(model_class, "OWNER_FIELDS", [])
+                        is_owner = any(
+                            getattr(related_object, f, None) == request.user
+                            for f in owner_fields
+                        )
+                        if not is_owner:
+                            logger.warning(
+                                "User %s attempted to access %s pk=%s without permission",
+                                request.user,
+                                content_type.model,
+                                object_id,
+                            )
+                            return render(
+                                request,
+                                "mail_preview_error.html",
+                                {
+                                    "error_message": _(
+                                        "You do not have permission to access this record."
+                                    )
+                                },
+                            )
                     template_context["instance"] = related_object
                     draft_mail.related_to = related_object
                 except Exception as e:
@@ -303,9 +297,9 @@ class HorillaMailPreviewView(LoginRequiredMixin, View):
                 for attachment in existing_attachments:
                     attachments.append(attachment)
                 for f in uploaded_files:
-
                     attachment = HorillaMailAttachment(
-                        mail=draft_mail, file=f  # each file individually
+                        mail=draft_mail,
+                        file=f,  # each file individually
                     )
                     attachment.save()
                     attachments.append(attachment)
@@ -329,19 +323,41 @@ class HorillaMailPreviewView(LoginRequiredMixin, View):
 
 
 @method_decorator(htmx_required, name="dispatch")
-@method_decorator(
-    permission_required_or_denied(
-        [
-            "mail.change_horillamailconfiguration",
-            "mail.view_horillamailconfiguration",
-        ]
-    ),
-    name="dispatch",
-)
 class CheckDraftChangesView(LoginRequiredMixin, View):
     """
     Check if there are changes to save and return appropriate modal content
     """
+
+    def dispatch(self, request, *args, **kwargs):
+        """Require access to the related record before checking draft changes."""
+        user = request.user
+        if user.is_superuser:
+            return super().dispatch(request, *args, **kwargs)
+        model_name = request.GET.get("model_name")
+        object_id = request.GET.get("object_id")
+        pk = request.GET.get("pk")
+        if model_name and object_id:
+            try:
+                ct = HorillaContentType.objects.get(model=model_name.lower())
+                model_class = apps.get_model(ct.app_label, ct.model)
+                related_obj = model_class.objects.get(pk=object_id)
+                if check_record_change_access(user, related_obj):
+                    return super().dispatch(request, *args, **kwargs)
+            except Exception:
+                pass
+        if pk:
+            try:
+                draft = HorillaMail.objects.get(pk=pk)
+                if draft.content_type and draft.object_id:
+                    model_class = apps.get_model(
+                        draft.content_type.app_label, draft.content_type.model
+                    )
+                    related_obj = model_class.objects.get(pk=draft.object_id)
+                    if check_record_change_access(user, related_obj):
+                        return super().dispatch(request, *args, **kwargs)
+            except Exception:
+                pass
+        return render(request, "403.html", status=403)
 
     def post(self, request, *args, **kwargs):
         """
@@ -359,19 +375,30 @@ class CheckDraftChangesView(LoginRequiredMixin, View):
         )
 
 
-@method_decorator(
-    permission_required_or_denied(
-        [
-            "mail.change_horillamailconfiguration",
-            "mail.view_horillamailconfiguration",
-        ]
-    ),
-    name="dispatch",
-)
 class SaveDraftView(LoginRequiredMixin, View):
     """
     Save the current mail as draft
     """
+
+    def dispatch(self, request, *args, **kwargs):
+        """Require access to the related record before saving a draft."""
+        user = request.user
+        if not user.is_authenticated:
+            return super().dispatch(request, *args, **kwargs)
+        if user.is_superuser:
+            return super().dispatch(request, *args, **kwargs)
+        model_name = request.GET.get("model_name")
+        object_id = request.GET.get("object_id")
+        if model_name and object_id:
+            try:
+                ct = HorillaContentType.objects.get(model=model_name.lower())
+                model_class = apps.get_model(ct.app_label, ct.model)
+                related_obj = model_class.objects.get(pk=object_id)
+                if check_record_change_access(user, related_obj):
+                    return super().dispatch(request, *args, **kwargs)
+            except Exception:
+                pass
+        return render(request, "403.html", status=403)
 
     def post(self, request, *args, **kwargs):
         """
@@ -387,7 +414,7 @@ class SaveDraftView(LoginRequiredMixin, View):
             uploaded_files = request.FILES.getlist("attachments")
             model_name = request.GET.get("model_name")
             object_id = request.GET.get("object_id")
-            company = getattr(request, "active_company", None)
+            company = get_active_company(request)
             pk = request.GET.get("pk")
 
             # Normalize empty HTML content (like <p><br></p> or <p></p>)
@@ -496,7 +523,6 @@ class SaveDraftView(LoginRequiredMixin, View):
                     ).first()
 
             if not draft_mail:
-
                 draft_mail = HorillaMail.objects.create(
                     content_type=content_type,
                     object_id=object_id,
@@ -537,19 +563,30 @@ class SaveDraftView(LoginRequiredMixin, View):
             )
 
 
-@method_decorator(
-    permission_required_or_denied(
-        [
-            "mail.change_horillamailconfiguration",
-            "mail.view_horillamailconfiguration",
-        ]
-    ),
-    name="dispatch",
-)
 class DiscardDraftView(LoginRequiredMixin, View):
     """
     Discard the draft without saving
     """
+
+    def dispatch(self, request, *args, **kwargs):
+        """Require access to the related record before discarding a draft."""
+        user = request.user
+        if not user.is_authenticated:
+            return super().dispatch(request, *args, **kwargs)
+        if user.is_superuser:
+            return super().dispatch(request, *args, **kwargs)
+        model_name = request.GET.get("model_name")
+        object_id = request.GET.get("object_id")
+        if model_name and object_id:
+            try:
+                ct = HorillaContentType.objects.get(model=model_name.lower())
+                model_class = apps.get_model(ct.app_label, ct.model)
+                related_obj = model_class.objects.get(pk=object_id)
+                if check_record_change_access(user, related_obj):
+                    return super().dispatch(request, *args, **kwargs)
+            except Exception:
+                pass
+        return render(request, "403.html", status=403)
 
     def delete(self, request, *args, **kwargs):
         """

@@ -1,0 +1,46 @@
+{% comment %}
+    One user's forecast row inside an expanded period. Shared by the flat user list and
+    the users loaded under a role, so both look and behave the same.
+    Params: user_forecast; last + has_next (this row is the last of a page with more
+    to load). In the flat list the infinite scroll wiring comes from the surrounding
+    period (forecast, forecast_type, search_url, search_params). For users loaded under
+    a role, users_of (the role's key) switches to explicit next_url, hint_id and
+    indicator_id, and indent_style replaces the default name indent.
+{% endcomment %}
+<tr
+    class="user-details-row bg-white {% if last and has_next %}htmx-sentinel{% endif %}"
+    {% if users_of %}data-users-of="{{ users_of }}"{% endif %}
+    {% if last and has_next %}
+        {% if users_of %}
+            hx-get="{{ next_url }}"
+            hx-trigger="intersect once"
+            hx-select="tr.user-details-row"
+            hx-swap="beforebegin"
+            hx-target="{{ hint_id }}"
+            hx-indicator="{{ indicator_id }}"
+        {% else %}
+            hx-get="{{ search_url }}?{{ search_params }}&page={{ forecast.next_page }}&view_id={{ forecast.view_id }}"
+            hx-trigger="intersect once"
+            hx-select="#data-container-{{ forecast_type.id }}-{{ forecast.view_id }} tr.user-details-row"
+            hx-swap="beforebegin"
+            hx-target="#scrollHint-{{ forecast_type.id }}-{{ forecast.view_id }}"
+            hx-indicator="#loadingIndicator-{{ forecast_type.id }}-{{ forecast.view_id }}"
+        {% endif %}
+    {% endif %}
+>
+    <td
+        class="text-[13px] border-b border-[#e5e7eb] text-start px-3 py-2 {% if not indent_style %}ps-8 {% endif %}whitespace-nowrap"{% if indent_style %} style="{{ indent_style }}"{% endif %}
+    >
+        <div class="flex items-center {% if indent_style %}gap-1.5{% else %}gap-2{% endif %}">
+            {# the user's profile picture (or the generated initial avatar), as elsewhere in the app #}
+            <img
+                src="{{ user_forecast.owner.get_avatar }}"
+                alt=""
+                class="{% if indent_style %}w-5 h-5{% else %}w-6 h-6{% endif %} shrink-0 rounded-full object-cover"
+            >
+            <span class="font-medium">{{ user_forecast.owner.get_full_name|default:user_forecast.owner.username }}</span>
+        </div>
+    </td>
+    {% include "forecast_row_cells.html" with row=user_forecast link_id=user_forecast.id %}
+    <td class="border-b border-[#e5e7eb]"></td>
+</tr>

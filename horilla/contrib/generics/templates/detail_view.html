@@ -1,20 +1,22 @@
 {% extends "components/modelcontent_layout.html" %}
-{% load static i18n horilla_tags %}
-
 {% block main_leftspace_class %}{% if request.GET.section and request.GET.section != 'home' %}leftspace{% endif %}{% endblock %}
 {% block main_content_classes %}w-full{% endblock %}
 {% block messages %}{% endblock %}
 
 {% block main %}
-    <div class="p-5">
+    <div class="hidden">
+        {% include 'common/recently_viewed_panel.html' with oob=True %}
+    </div>
+    <div class="p-5 flex flex-col" id="detailViewport" data-viewport-fit>
         {% include "messages.html" %}
-        <div class="flex flex-wrap items-center justify-between gap-3 mb-3">
+        <div class="flex flex-wrap items-center justify-between gap-3 mb-3 flex-shrink-0">
             <ul class="flex flex-wrap gap-y-3 gap-x-5 text-[14px] text-gray-500">
                 {% for label, url in breadcrumbs %}
-                    <li class="{% if not forloop.last %}after:opacity-60 relative after:[content:''] after:absolute after:bg-[url({% static 'assets/icons/right-arrow.svg' %})] after:right-[-13px] after:top-[0] after:bottom-[0] after:m-auto after:bg-no-repeat after:bg-contain after:bg-center after:w-[8px] after:h-[8px]{% endif %}{% if label == obj %}relative text-primary-600 font-semibold {% endif%}">
+                    <li class="{% if not forloop.last %}breadcrumb-sep after:opacity-60 relative after:[content:''] after:absolute after:bg-[url({% static 'assets/icons/right-arrow.svg' %})] after:end-[-13px] after:top-[0] after:bottom-[0] after:m-auto after:bg-no-repeat after:bg-contain after:bg-center after:w-[8px] after:h-[8px]{% endif %}{% if label == obj %}relative text-primary-600 font-semibold {% endif%}">
                         {% if url %}
                             <a
-                                class="cursor-pointer hover:text-primary-600"
+                                title="{{ label }}"
+                                class="inline-block align-bottom truncate {% if forloop.last %}max-w-[300px]{% else %}max-w-[200px]{% endif %} cursor-pointer hover:text-primary-600"
                                 hx-get="{{ url }}"
                                 hx-target="#mainContent"
                                 hx-select-oob="#sideMenuContainer"
@@ -23,32 +25,54 @@
                                 hx-select="#mainContent"
                             >{{ label }}</a>
                         {% else %}
-                            {{ label }}
+                            <span class="inline-block align-bottom truncate {% if forloop.last %}max-w-[300px]{% else %}max-w-[200px]{% endif %}" title="{{ label }}">{{ label }}</span>
                         {% endif %}
                     </li>
                 {% endfor %}
             </ul>
-            {% if change_fields_url %}
-                <button
-                    class="flex items-center gap-1.5 px-3 py-1 bg-primary-300 text-primary-600 text-sm rounded hover:bg-gray-100 transition-colors"
-                    hx-get="{{ change_fields_url }}"
-                    hx-target="#contentModalBox"
-                    hx-swap="innerHTML"
-                    onclick="openContentModal()"
-                >
-                    <i class="fa-solid fa-sliders"></i>
-                    <span>{% trans 'Fields' %}</span>
-                </button>
-            {% endif %}
+            <div class="flex items-center gap-2">
+                {% if change_fields_url %}
+                    <button
+                        class="flex items-center gap-1.5 px-3 py-1 bg-primary-300 text-primary-600 text-sm rounded hover:bg-gray-100 transition-colors"
+                        hx-get="{{ change_fields_url }}"
+                        hx-target="#contentModalBox"
+                        hx-swap="innerHTML"
+                        onclick="openContentModal()"
+                    >
+                        <i class="fa-solid fa-sliders"></i>
+                        <span>{% trans "Fields" %}</span>
+                    </button>
+                {% endif %}
+                {% if new_button.url %}
+                    <button
+                        type="button"
+                        hx-get="{{ new_button.url }}"
+                        hx-target="{{ new_button.target|default:'#modalBox' }}"
+                        hx-swap="{{ new_button.swap|default:'innerHTML' }}"
+                        onclick="{{ new_button.onclick|default:'openModal()' }}"
+                        class="{{ new_button.class|default:'bg-primary-600 rounded-md hover:bg-primary-800 transition duration-300 text-white text-sm px-4 py-1' }}"
+                        {% if new_button.attrs %}
+                            {% for attr_name, attr_value in new_button.attrs.items %}
+                                {{ attr_name }}="{{ attr_value|safe }}"
+                            {% endfor %}
+                        {% endif %}
+                    >
+                        {{ new_button.title|default:_("New") }}
+                    </button>
+                {% endif %}
+            </div>
         </div>
 
-        <div class="bg-white p-4 mb-4 [box-shadow:0px_0px_20px_0px_rgb(0_0_0_/_5%)] rounded-md">
-            <div class="flex flex-wrap items-center gap-2 justify-between mb-4">
-                <div class="flex items-center gap-2 flex-wrap">
-                    <h2 class="text-lg font-semibold">{{ obj|get_field_value:body.0.1 }}</h2>
+        <div
+            class="bg-white p-4 mb-4 [box-shadow:0px_0px_20px_0px_rgb(0_0_0_/_5%)] rounded-md flex-shrink-0 flex flex-col max-h-[240px]"
+            id="detailHeaderCard"
+        >
+            <div class="flex items-center gap-2 justify-between mb-4">
+                <div class="flex items-center gap-2 min-w-0 flex-1">
+                    <h2 class="text-lg font-semibold block truncate min-w-0 max-w-[450px] overflow-hidden text-ellipsis whitespace-nowrap" title="{{ obj|get_field_value:body.0.1 }}">{{ obj|get_field_value:body.0.1 }}</h2>
                     {% if badges %}
                         {% for badge in badges %}
-                            <div class="inline-flex items-center gap-2 px-3 py-1 rounded-lg font-semibold text-xs {{ badge.class }}">
+                            <div class="inline-flex flex-shrink-0 items-center gap-2 px-3 py-1 rounded-lg font-semibold text-xs {{ badge.class }}">
                                 {% if badge.icon %}
                                     <div class="flex items-center justify-center w-3 h-3 rounded-full {{ badge.icon_bg_class|default:'bg-green-100' }}">
                                         <i
@@ -61,7 +85,7 @@
                         {% endfor %}
                     {% endif %}
                 </div>
-                <div class="flex items-center">
+                <div class="flex items-center flex-shrink-0">
                     <div class="flex gap-1">
                         <button
                             class="disabled:opacity-50 cursor-pointer"
@@ -69,19 +93,29 @@
                                 disabled
                             {% endif %}
                         >
-                            <a
-                                hx-get="{% if has_previous %}{% url app_label|add:':'|add:url_name previous_id %}?{{request.GET.urlencode}}{% endif %}"
-                                hx-target="#mainContent"
-                                hx-swap="outerHTML"
-                                hx-push-url="true"
-                                hx-select="#mainContent"
-                            >
+                            {% if has_previous %}
+                                <a
+                                    hx-get="{% url app_label|add:':'|add:url_name previous_id %}?{{request.GET.urlencode}}"
+                                    hx-target="#mainContent"
+                                    hx-swap="outerHTML"
+                                    hx-push-url="true"
+                                    hx-select="#mainContent"
+                                >
+                                    <i
+                                        class="fa-solid {% if LANGUAGE_BIDI %}fa-chevron-right{% else %}fa-chevron-left{% endif %}"
+                                        aria-hidden="true"
+                                        title="{% trans 'Previous' %}"
+                                        style="width: 24px; height: 24px; display: flex; align-items: center; justify-content: center; border-radius: 9999px; background-color: var(--menu-arrow-bg); color: var(--menu-arrow-fg); font-size: 10px; line-height: 1; -webkit-text-stroke: 0.9px currentColor; paint-order: stroke fill"
+                                    ></i>
+                                </a>
+                            {% else %}
                                 <i
-                                    class="fa-solid fa-chevron-left"
+                                    class="fa-solid {% if LANGUAGE_BIDI %}fa-chevron-right{% else %}fa-chevron-left{% endif %}"
                                     aria-hidden="true"
+                                    title="{% trans 'Previous' %}"
                                     style="width: 24px; height: 24px; display: flex; align-items: center; justify-content: center; border-radius: 9999px; background-color: var(--menu-arrow-bg); color: var(--menu-arrow-fg); font-size: 10px; line-height: 1; -webkit-text-stroke: 0.9px currentColor; paint-order: stroke fill"
                                 ></i>
-                            </a>
+                            {% endif %}
                         </button>
                         <button
                             class="disabled:opacity-50 cursor-pointer"
@@ -89,19 +123,29 @@
                                 disabled
                             {% endif %}
                         >
-                            <a
-                                hx-get="{% if has_next %}{% url app_label|add:':'|add:url_name next_id %}?{{request.GET.urlencode}}{% endif %}"
-                                hx-target="#mainContent"
-                                hx-swap="outerHTML"
-                                hx-push-url="true"
-                                hx-select="#mainContent"
-                            >
+                            {% if has_next %}
+                                <a
+                                    hx-get="{% url app_label|add:':'|add:url_name next_id %}?{{request.GET.urlencode}}"
+                                    hx-target="#mainContent"
+                                    hx-swap="outerHTML"
+                                    hx-push-url="true"
+                                    hx-select="#mainContent"
+                                >
+                                    <i
+                                        class="fa-solid {% if LANGUAGE_BIDI %}fa-chevron-left{% else %}fa-chevron-right{% endif %}"
+                                        aria-hidden="true"
+                                        title="{% trans 'Next' %}"
+                                        style="width: 24px; height: 24px; display: flex; align-items: center; justify-content: center; border-radius: 9999px; background-color: var(--menu-arrow-bg); color: var(--menu-arrow-fg); font-size: 10px; line-height: 1; -webkit-text-stroke: 0.9px currentColor; paint-order: stroke fill"
+                                    ></i>
+                                </a>
+                            {% else %}
                                 <i
-                                    class="fa-solid fa-chevron-right"
+                                    class="fa-solid {% if LANGUAGE_BIDI %}fa-chevron-left{% else %}fa-chevron-right{% endif %}"
                                     aria-hidden="true"
+                                    title="{% trans 'Next' %}"
                                     style="width: 24px; height: 24px; display: flex; align-items: center; justify-content: center; border-radius: 9999px; background-color: var(--menu-arrow-bg); color: var(--menu-arrow-fg); font-size: 10px; line-height: 1; -webkit-text-stroke: 0.9px currentColor; paint-order: stroke fill"
                                 ></i>
-                            </a>
+                            {% endif %}
                         </button>
                     </div>
                     {% if actions %}
@@ -111,15 +155,19 @@
                                 <button
                                     id="dropdownLeftEndButton"
                                     type="button"
-                                    class="flex w-[30px] justify-end"
+                                    class="p-1.5 text-gray-400 hover:text-primary-600"
+                                    aria-label="{% trans 'Menu' %}"
                                 >
-                                    <img
-                                        src="{% static 'assets/icons/dots.svg' %}"
-                                        alt="{% trans 'Menu' %}"
-                                        width="4"
-                                    >
+                                    <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                        <path
+                                            stroke-linecap="round"
+                                            stroke-linejoin="round"
+                                            stroke-width="2"
+                                            d="M12 5v.01M12 12v.01M12 19v.01M12 6a1 1 0 110-2 1 1 0 010 2zm0 7a1 1 0 110-2 1 1 0 010 2zm0 7a1 1 0 110-2 1 1 0 010 2z"
+                                        />
+                                    </svg>
                                 </button>
-                                <div class="dropdown-content absolute z-10 bg-white border-primary-300 rounded-lg [box-shadow:0px_0px_20px_0px_rgb(0_0_0_/_8%)] min-w-[150px] py-2 right-0">
+                                <div class="dropdown-content absolute z-10 bg-white border-primary-300 rounded-lg [box-shadow:0px_0px_20px_0px_rgb(0_0_0_/_8%)] min-w-[150px] py-2">
                                     <ul class="text-sm">
                                         {% for action in allowed_actions %}
                                             <li>
@@ -139,15 +187,19 @@
                     {% endif %}
                 </div>
             </div>
-            <div class="grid grid-cols-1 lg:grid-cols-2 xl:grid-cols-3 gap-3 text-sm">
-                {% for col in  body|slice:"1:" %}
-                    <div>
-                        <p class="flex flex-col sm:flex-row">
-                            <span class="flex w-[150px]">{{ col.0 }}</span>:
-                            <span class="ps-3 font-medium">{% display_field_value obj col.1 request.user %}</span>
-                        </p>
-                    </div>
-                {% endfor %}
+            <div class="min-h-0 overflow-y-auto custom-scroll pe-1">
+                <div class="grid grid-cols-1 lg:grid-cols-2 xl:grid-cols-3 gap-3 text-sm">
+                    {% for col in  body|slice:"1:" %}
+                        <div>
+                            <div class="flex flex-col sm:flex-row">
+                                <span class="flex w-[150px]">{{ col.0 }}</span>:
+                                <span
+                                    class="ps-3 font-medium min-w-0 flex-1"
+                                >{% display_field_value obj col.1 request.user style="header" %}</span>
+                            </div>
+                        </div>
+                    {% endfor %}
+                </div>
             </div>
         </div>
         <button
@@ -165,17 +217,19 @@
         {% if pipeline_field %}
             <div
                 id="pipeline-choices"
-                class="custom-scroll relative overflow-x-auto [box-shadow:0px_0px_20px_0px_rgb(0_0_0_/_5%)] p-4 bg-white rounded-md mb-4"
+                class="custom-scroll relative overflow-x-auto [box-shadow:0px_0px_20px_0px_rgb(0_0_0_/_5%)] p-4 bg-white rounded-md mb-4 flex-shrink-0"
             >
                 {% include 'partials/pipeline_choices.html' %}
             </div>
         {% endif %}
+        {% block detail_before_tabs %}{% endblock detail_before_tabs %}
         {% if tab_url %}
-            <div id="tab-session" class="w-full">
-                <div class="relative [box-shadow:0px_0px_20px_0px_rgb(0_0_0_/_5%)] p-3 bg-white rounded-md">
+            <div id="tab-session" class="w-full min-w-0 flex-shrink-0 flex flex-col" data-viewport-flex>
+                <div class="relative [box-shadow:0px_0px_20px_0px_rgb(0_0_0_/_5%)] p-3 bg-white rounded-md min-h-0 flex flex-col flex-1">
                     <div
-                        hx-get="{{ tab_url }}?{{ request.GET.urlencode}}&object_id={{obj.id}}&pipeline_field={{ pipeline_field }}&detail_url_name={{ url_name }}"
+                        hx-get="{{ tab_url }}?{{ request.GET.urlencode}}&object_id={{obj.id}}&pipeline_field={{ pipeline_field }}&detail_url_name={{ detail_field_visibility_url_name|default:url_name }}"
                         hx-trigger="load"
+                        class="min-h-0 flex flex-col flex-1"
                     >
                     </div>
                 </div>

@@ -1,15 +1,14 @@
-{% load static i18n %}
 <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
     {% for theme in themes %}
         <div class="theme-card relative bg-white rounded-lg border transition-all duration-300 hover:shadow-lg flex flex-col {% if active_theme and active_theme.id == theme.id %}border-primary-600 shadow-md{% else %}border-dark-50 hover:border-primary-300{% endif %}">
             <!-- Active Badge -->
             {% if active_theme and active_theme.id == theme.id %}
-                <div class="absolute -top-2 -right-2 bg-primary-600 text-white rounded-full p-2 shadow-lg z-10 border-2 border-white">
+                <div class="absolute -top-2 -end-2 bg-primary-600 text-white rounded-full p-2 shadow-lg z-10 border-2 border-white">
                     <i class="fas fa-check text-sm"></i>
                 </div>
             {% endif %}
 
-            {% if perms.theme.change_companytheme or perms.theme.add_companytheme %}
+            {% if perms.theme.change_companytheme %}
                 <form
                     hx-post="{% url 'theme:change_theme' %}"
                     hx-target="#theme-cards-container"
@@ -36,7 +35,7 @@
                             <h3 class="font-semibold text-sm text-gray-900 mb-1">
                                 {{ theme.name }}
                                 {% if active_theme and active_theme.id == theme.id %}
-                                    <span class="ml-1 text-primary-600 text-xs">(Active)</span>
+                                    <span class="ms-1 text-primary-600 text-xs">({% trans "Active" %})</span>
                                 {% endif %}
                             </h3>
                             {% if theme.description %}
@@ -65,7 +64,7 @@
                             <h3 class="font-semibold text-sm text-gray-900 mb-1">
                                 {{ theme.name }}
                                 {% if active_theme and active_theme.id == theme.id %}
-                                    <span class="ml-1 text-primary-600 text-xs">(Active)</span>
+                                    <span class="ms-1 text-primary-600 text-xs">({% trans "Active" %})</span>
                                 {% endif %}
                             </h3>
                             {% if theme.description %}
@@ -77,7 +76,7 @@
             {% endif %}
 
             <!-- Set as Default Button -->
-            {% if perms.theme.add_horillacolortheme %}
+            {% if perms.theme.change_companytheme %}
                 <div class="px-4 pb-4 mt-auto">
                     {% if default_theme and default_theme.id == theme.id %}
                         <button
@@ -92,7 +91,7 @@
                             title="{% trans 'Remove as default' %}"
                         >
                             <i class="fas fa-star text-sm"></i>
-                            <span>{% trans 'Default Theme' %}</span>
+                            <span>{% trans "Default Theme" %}</span>
                         </button>
                     {% else %}
                         <button
@@ -107,16 +106,16 @@
                             title="{% trans 'Set as default for login page' %}"
                         >
                             <i class="fas fa-star text-sm"></i>
-                            <span>{% trans 'Set as Default' %}</span>
+                            <span>{% trans "Set as Default" %}</span>
                         </button>
                     {% endif %}
                 </div>
             {% endif %}
         </div>
     {% empty %}
-        <div class="col-span-full text-center py-8 text-gray-500">
-            <i class="fas fa-palette text-4xl mb-2"></i>
-            <p>{% trans 'No themes available' %}</p>
+        <div class="col-span-full flex flex-col items-center justify-center py-16">
+            {% trans "No themes available" as empty_state_message %}
+            {% include "components/empty_state.html" with message=empty_state_message %}
         </div>
     {% endfor %}
 </div>

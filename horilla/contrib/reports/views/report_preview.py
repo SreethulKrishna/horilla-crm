@@ -6,25 +6,33 @@ import json
 
 # Third-party imports (Django)
 from django.contrib import messages
-from django.contrib.auth.mixins import LoginRequiredMixin
-from django.views import View
 from django.views.decorators.http import require_POST
 
-from horilla.core.exceptions import FieldDoesNotExist
-
 # First party imports (Horilla)
-from horilla.http import RefreshResponse
-from horilla.shortcuts import get_object_or_404, render
-from horilla.utils.decorators import method_decorator, permission_required_or_denied
+from horilla.auth.mixins import LoginRequiredMixin
+from horilla.core.exceptions import FieldDoesNotExist, PermissionDenied
+from horilla.shortcuts import render
+from horilla.utils.decorators import (
+    htmx_required,
+    method_decorator,
+    permission_required_or_denied,
+)
 from horilla.utils.translation import gettext_lazy as _
+from horilla.views.generic import View
+from horilla.web import RefreshResponse
 
 # Local imports
-from ..models import Report
-from ..views.report_detail import ReportDetailView
+from ..utils import (
+    NO_VALUE_OPERATORS,
+    get_report_filter_operators,
+    get_virtual_field,
+    resolve_report_field,
+)
 from .toolkit.report_helper import (
     TEMP_REPORT_FIELDS,
     ReportPreviewMixin,
     create_temp_report_with_preview,
+    get_accessible_report_or_404,
     render_report_detail_with_preview,
 )
 
@@ -44,7 +52,7 @@ class ToggleAggregateView(LoginRequiredMixin, View):
     def post(self, request, pk):
         """Toggle aggregate column presence for the report preview session."""
         try:
-            report = get_object_or_404(Report, pk=pk)
+            report = get_accessible_report_or_404(request, pk)
         except Exception as e:
             messages.error(request, str(e))
             return RefreshResponse(request)
@@ -113,7 +121,7 @@ class UpdateAggregateFunctionView(LoginRequiredMixin, View):
     def post(self, request, pk):
         """Update aggregation function for a field in the report preview session."""
         try:
-            report = get_object_or_404(Report, pk=pk)
+            report = get_accessible_report_or_404(request, pk)
         except Exception as e:
             messages.error(request, str(e))
             return RefreshResponse(request)
@@ -151,6 +159,34 @@ class UpdateAggregateFunctionView(LoginRequiredMixin, View):
     permission_required_or_denied(["reports.view_report", "reports.view_own_report"]),
     name="dispatch",
 )
+class UpdateTopLimitView(LoginRequiredMixin, View):
+    """Set how many of the largest groups the report shows (chart, pivot, details)."""
+
+    @method_decorator(require_POST)
+    def dispatch(self, *args, **kwargs):
+        """Restrict to POST and delegate to parent dispatch."""
+        return super().dispatch(*args, **kwargs)
+
+    def post(self, request, pk):
+        """Store the Top N choice in the report preview session."""
+        try:
+            report = get_accessible_report_or_404(request, pk)
+        except Exception as e:
+            messages.error(request, str(e))
+            return RefreshResponse(request)
+        raw = (request.POST.get("chart_limit") or "").strip()
+        limit = int(raw) if raw.isdigit() and 0 < int(raw) <= 500 else None
+        session_key = f"report_preview_{report.pk}"
+        preview_data = request.session.get(session_key, {})
+        preview_data["chart_limit"] = limit
+        request.session[session_key] = preview_data
+        return render_report_detail_with_preview(self, request, report, preview_data)
+
+    def create_temp_report(self, original_report, preview_data):
+        """Create a temporary report object with preview data applied."""
+        return create_temp_report_with_preview(original_report, preview_data)
+
+
 class AddColumnView(ReportPreviewMixin, LoginRequiredMixin, View):
     """View for adding columns to a report."""
 
@@ -162,7 +198,7 @@ class AddColumnView(ReportPreviewMixin, LoginRequiredMixin, View):
     def post(self, request, pk):
         """Add a column to the report preview's selected columns list."""
         try:
-            report = get_object_or_404(Report, pk=pk)
+            report = get_accessible_report_or_404(request, pk)
         except Exception as e:
             messages.error(request, str(e))
             return RefreshResponse(request)
@@ -172,8 +208,11 @@ class AddColumnView(ReportPreviewMixin, LoginRequiredMixin, View):
         # Validate the field name exists on the model
         if field_name:
             model_class = report.model_class
+            virtual_field = get_virtual_field(model_class, field_name)
             try:
-                model_class._meta.get_field(field_name)
+                # Virtual fields shown in the detail table are valid columns.
+                if virtual_field is None or not virtual_field.show_in_detail:
+                    model_class._meta.get_field(field_name)
             except FieldDoesNotExist:
                 messages.error(
                     request,
@@ -219,7 +258,7 @@ class RemoveColumnView(ReportPreviewMixin, LoginRequiredMixin, View):
     def post(self, request, pk):
         """Remove a column from the report preview's selected columns list."""
         try:
-            report = get_object_or_404(Report, pk=pk)
+            report = get_accessible_report_or_404(request, pk)
         except Exception as e:
             messages.error(request, str(e))
             return RefreshResponse(request)
@@ -262,7 +301,7 @@ class AddFilterFieldView(LoginRequiredMixin, View):
     def post(self, request, pk):
         """Handle POST request to add a filter field to the report."""
         try:
-            report = get_object_or_404(Report, pk=pk)
+            report = get_accessible_report_or_404(request, pk)
         except Exception as e:
             messages.error(request, str(e))
             return RefreshResponse(request)
@@ -270,11 +309,12 @@ class AddFilterFieldView(LoginRequiredMixin, View):
         field_name = request.POST.get("field_name")
         session_key = f"report_preview_{report.pk}"
 
-        # Validate the field name exists on the model
+        # Validate the field name exists on the model (direct field or one
+        # level of related-field traversal, e.g. "relation__field")
         if field_name:
             model_class = report.model_class
             try:
-                model_class._meta.get_field(field_name)
+                resolve_report_field(model_class, field_name)
             except FieldDoesNotExist:
                 messages.error(
                     request,
@@ -305,7 +345,9 @@ class AddFilterFieldView(LoginRequiredMixin, View):
         # Add new filter with default logic 'and'
         filters_dict[unique_field_name] = {
             "value": "",
-            "operator": "exact",
+            "operator": get_report_filter_operators(
+                report.model_class, base_field_name
+            )[0][0],
             "logic": "and",
             "original_field": base_field_name,
         }
@@ -320,22 +362,25 @@ class AddFilterFieldView(LoginRequiredMixin, View):
         # Create temp report for context
         temp_report = self.create_temp_report(report, preview_data)
 
-        # Generate available fields (filter out reverse relationships)
-        model_class = report.model_class
-        available_fields = []
-        for field in model_class._meta.get_fields():
-            if not field.many_to_many and not field.one_to_many:
-                if field.name in ("id", "pk"):
-                    continue
-                if not getattr(field, "editable", True):
-                    continue
-                available_fields.append(
-                    {
-                        "name": field.name,
-                        "verbose_name": field.verbose_name,
-                        "field_type": field.__class__.__name__,
-                    }
-                )
+        # Generate available fields, including one level of related-field
+        # traversal (e.g. "relation__field") for the filter/grouping pickers.
+        # The Columns tab keeps using direct-fields-only (get_available_fields).
+        available_grouping_fields = [
+            {
+                "name": info["name"],
+                "verbose_name": info["verbose_name"],
+                "field_type": info["type"],
+            }
+            for info in report.get_available_grouping_fields()
+        ]
+        available_fields = [
+            {
+                "name": info["name"],
+                "verbose_name": info["verbose_name"],
+                "field_type": info["type"],
+            }
+            for info in report.get_available_fields()
+        ]
 
         # Render the entire panel template with updated context
         return render(
@@ -344,6 +389,7 @@ class AddFilterFieldView(LoginRequiredMixin, View):
             {
                 "report": temp_report,
                 "available_fields": available_fields,
+                "available_grouping_fields": available_grouping_fields,
                 "has_unsaved_changes": True,
                 "is_choice_or_fk": is_choice_or_fk,
                 "field_choices": field_choices,
@@ -363,8 +409,8 @@ class AddFilterFieldView(LoginRequiredMixin, View):
     permission_required_or_denied(["reports.view_report", "reports.view_own_report"]),
     name="dispatch",
 )
-class UpdateFilterOperatorView(View):
-    """View for updating the operator (equals, contains, etc.) for a report filter."""
+class ApplyFiltersView(LoginRequiredMixin, View):
+    """Replace the report's filters with the rows of the filter panel (Apply)."""
 
     @method_decorator(require_POST)
     def dispatch(self, *args, **kwargs):
@@ -372,278 +418,136 @@ class UpdateFilterOperatorView(View):
         return super().dispatch(*args, **kwargs)
 
     def post(self, request, pk):
-        """Handle POST request to update filter operator for a report filter."""
-        try:
-            report = get_object_or_404(Report, pk=pk)
-        except Exception as e:
-            messages.error(request, str(e))
-            return RefreshResponse(request)
-        field_name = request.POST.get("field_name")
-        operator = request.POST.get("operator")
+        """Rebuild the filters from the submitted rows, then re-render the report."""
+        report = get_accessible_report_or_404(request, pk)
         session_key = f"report_preview_{report.pk}"
-
-        # Get current preview data or start from original
         preview_data = request.session.get(session_key, {})
-
-        # Get current filters (from preview or original)
         current_filters = preview_data.get("filters", report.filters)
         try:
-            filters_dict = json.loads(current_filters) if current_filters else {}
+            old_filters = json.loads(current_filters) if current_filters else {}
         except (json.JSONDecodeError, TypeError):
-            filters_dict = {}
+            old_filters = {}
 
-        # Update operator and preserve or set default logic
-        if field_name in filters_dict:
-            if isinstance(filters_dict[field_name], dict):
-                filters_dict[field_name]["operator"] = operator
-                filters_dict[field_name].setdefault(
-                    "logic", "and"
-                )  # Preserve or set default logic
-            else:
-                filters_dict[field_name] = {
-                    "value": str(filters_dict[field_name]),
-                    "operator": operator,
-                    "logic": "and",
-                }
-        else:
-            filters_dict[field_name] = {
-                "value": "",
-                "operator": operator,
-                "logic": "and",
-            }
-
-        preview_data["filters"] = json.dumps(filters_dict)
-        request.session[session_key] = preview_data
-
-        try:
-            response = render_report_detail_with_preview(
-                self, request, report, preview_data
-            )
-        except (ValueError, TypeError) as e:
-            # Invalid filter value for field type
-            preview_data.pop("filters", None)
-            if preview_data:
-                request.session[session_key] = preview_data
-            else:
-                request.session.pop(session_key, None)
-            messages.error(request, _("Invalid filter value: {}").format(str(e)))
-            return RefreshResponse(request)
-
-        return response
-
-    def create_temp_report(self, original_report, preview_data):
-        """Create a temporary copy of the report with preview data applied.
-
-        Args:
-            original_report: The original report instance to copy.
-            preview_data: Dictionary containing preview configuration data including chart settings.
-
-        Returns:
-            A copy of the original report with preview data applied.
-        """
-        temp_report = copy.copy(original_report)
-        for field in TEMP_REPORT_FIELDS:
-            if field in preview_data:
-                setattr(temp_report, field, preview_data[field])
-        return temp_report
-
-    def get_available_fields(self, model_class):
-        """Get available fields from the model class for filter/group selection."""
-        available_fields = []
-        for field in model_class._meta.get_fields():
-            if not field.many_to_many and not field.one_to_many:
-                if field.name in ("id", "pk"):
-                    continue
-                if not getattr(field, "editable", True):
-                    continue
-                available_fields.append(
-                    {
-                        "name": field.name,
-                        "verbose_name": field.verbose_name,
-                        "field_type": field.__class__.__name__,
-                    }
+        new_filters = {}
+        if not request.POST.get("clear_all"):
+            for key in request.POST.getlist("filter_key"):
+                old = (
+                    old_filters.get(key)
+                    if isinstance(old_filters.get(key), dict)
+                    else {}
                 )
-        return available_fields
-
-
-@method_decorator(
-    permission_required_or_denied(["reports.view_report", "reports.view_own_report"]),
-    name="dispatch",
-)
-class UpdateFilterValueView(LoginRequiredMixin, View):
-    """View for updating the value of a report filter."""
-
-    @method_decorator(require_POST)
-    def dispatch(self, *args, **kwargs):
-        """Restrict to POST and delegate to parent dispatch."""
-        return super().dispatch(*args, **kwargs)
-
-    def post(self, request, pk):
-        """Handle POST request to update filter value for a report filter."""
-        try:
-            report = get_object_or_404(Report, pk=pk)
-        except Exception as e:
-            messages.error(request, str(e))
-            return RefreshResponse(request)
-
-        field_name = request.POST.get("field_name")
-        value = request.POST.get("value")
-        session_key = f"report_preview_{report.pk}"
-
-        # Get current preview data or start from original
-        preview_data = request.session.get(session_key, {})
-
-        # Get current filters (from preview or original)
-        current_filters = preview_data.get("filters", report.filters)
-        try:
-            filters_dict = json.loads(current_filters) if current_filters else {}
-        except (json.JSONDecodeError, TypeError):
-            filters_dict = {}
-
-        # Update value and preserve or set default logic
-        if field_name in filters_dict:
-            if isinstance(filters_dict[field_name], dict):
-                filters_dict[field_name]["value"] = value
-                filters_dict[field_name].setdefault(
-                    "logic", "and"
-                )  # Preserve or set default logic
-            else:
-                filters_dict[field_name] = {
+                field = request.POST.get(f"field__{key}") or old.get("original_field")
+                if not field:
+                    continue
+                try:
+                    resolve_report_field(report.model_class, field)
+                except Exception:  # unknown field: skip the row
+                    continue
+                operator = request.POST.get(f"operator__{key}") or "exact"
+                if operator == "between":
+                    start = request.POST.get(f"start__{key}", "").strip()
+                    end = request.POST.get(f"end__{key}", "").strip()
+                    value = f"{start},{end}" if (start or end) else ""
+                elif operator in NO_VALUE_OPERATORS:
+                    # No value is needed; a marker keeps the row active
+                    value = "1"
+                else:
+                    values = [
+                        v for v in request.POST.getlist(f"value__{key}") if v != ""
+                    ]
+                    value = ",".join(values)
+                if not value:
+                    continue  # an unfilled row contributes nothing
+                unique_key, index = field, 1
+                while unique_key in new_filters:
+                    unique_key = f"{field}_{index}"
+                    index += 1
+                new_filters[unique_key] = {
                     "value": value,
-                    "operator": "exact",
-                    "logic": "and",
+                    "operator": operator,
+                    "logic": request.POST.get(f"logic__{key}") or "and",
+                    "original_field": field,
                 }
-        else:
-            filters_dict[field_name] = {
-                "value": value,
-                "operator": "exact",
-                "logic": "and",
-            }
 
-        preview_data["filters"] = json.dumps(filters_dict)
+        preview_data["filters"] = json.dumps(new_filters)
         request.session[session_key] = preview_data
-
         try:
-            response = render_report_detail_with_preview(
+            return render_report_detail_with_preview(
                 self, request, report, preview_data
             )
         except (ValueError, TypeError) as e:
-            # Invalid filter value for field type (e.g., text in numeric field)
-            # Revert the filter change from session
-            preview_data.pop("filters", None)
-            if preview_data:
-                request.session[session_key] = preview_data
-            else:
-                request.session.pop(session_key, None)
             messages.error(request, _("Invalid filter value: {}").format(str(e)))
             return RefreshResponse(request)
 
-        return response
-
     def create_temp_report(self, original_report, preview_data):
-        """Create a temporary copy of the report with preview data applied.
-
-        Args:
-            original_report: The original report instance to copy.
-            preview_data: Dictionary containing preview configuration data including chart settings.
-
-        Returns:
-            A copy of the original report with preview data applied.
-        """
-        temp_report = copy.copy(original_report)
-        for field in TEMP_REPORT_FIELDS:
-            if field in preview_data:
-                setattr(temp_report, field, preview_data[field])
-        return temp_report
-
-    def get_available_fields(self, model_class):
-        """Get available fields from the model class for filter/group selection."""
-        available_fields = []
-        for field in model_class._meta.get_fields():
-            if not field.many_to_many and not field.one_to_many:
-                if field.name in ("id", "pk"):
-                    continue
-                if not getattr(field, "editable", True):
-                    continue
-                available_fields.append(
-                    {
-                        "name": field.name,
-                        "verbose_name": field.verbose_name,
-                        "field_type": field.__class__.__name__,
-                    }
-                )
-        return available_fields
+        """Return a copy of the report with the preview data applied."""
+        return create_temp_report_with_preview(original_report, preview_data)
 
 
 @method_decorator(
     permission_required_or_denied(["reports.view_report", "reports.view_own_report"]),
     name="dispatch",
 )
-class UpdateFilterLogicView(LoginRequiredMixin, View):
-    """View for updating the logic operator (AND/OR) between report filters."""
+@method_decorator(htmx_required, name="dispatch")
+class ReportFilterRowView(LoginRequiredMixin, View):
+    """Return one blank filter row ("Add more filter") for the filter panel."""
 
-    @method_decorator(require_POST)
-    def dispatch(self, *args, **kwargs):
-        """Restrict to POST and delegate to parent dispatch."""
-        return super().dispatch(*args, **kwargs)
-
-    def post(self, request, pk):
-        """Handle POST request to update filter logic (AND/OR) between report filters."""
+    def get(self, request, pk):
+        """Render an empty row with the given client-generated key."""
         try:
-            report = get_object_or_404(Report, pk=pk)
-        except Exception as e:
-            messages.error(request, str(e))
-            return RefreshResponse(request)
-        field_name = request.POST.get(
-            "field_name"
-        )  # This is the unique field name (e.g., field_name_1)
-        logic = request.POST.get("logic")
-        session_key = f"report_preview_{report.pk}"
+            report = get_accessible_report_or_404(request, pk)
+        except PermissionDenied:
+            return render(request, "403.html", {"embed": True})
+        row_key = "".join(
+            c for c in request.GET.get("row_key", "n0") if c.isalnum() or c == "_"
+        )
+        return render(
+            request,
+            "partials/report_filter_row.html",
+            {
+                "report": report,
+                "row_key": row_key or "n0",
+                "field": "",
+                "op": "exact",
+                "value": "",
+                "is_first": False,
+                "grouping_fields": report.get_available_grouping_fields(),
+            },
+        )
 
-        # Get current preview data or start from original
-        preview_data = request.session.get(session_key, {})
 
-        # Get current filters (from preview or original)
-        current_filters = preview_data.get("filters", report.filters)
+@method_decorator(
+    permission_required_or_denied(["reports.view_report", "reports.view_own_report"]),
+    name="dispatch",
+)
+@method_decorator(htmx_required, name="dispatch")
+class ReportFilterRowBodyView(LoginRequiredMixin, View):
+    """Return the operator and value cells of a row after its field changes."""
+
+    def get(self, request, pk):
+        """Render operator/value widgets for the field picked in a row."""
         try:
-            filters_dict = json.loads(current_filters) if current_filters else {}
-        except (json.JSONDecodeError, TypeError):
-            filters_dict = {}
-
-        # Update the logic for the specific filter
-        if field_name in filters_dict:
-            filters_dict[field_name]["logic"] = logic
-
-        preview_data["filters"] = json.dumps(filters_dict)
-        request.session[session_key] = preview_data
-
-        temp_report = self.create_temp_report(report, preview_data)
-        detail_view = ReportDetailView()
-        detail_view.request = self.request
-        detail_view.object = temp_report
-        detail_view.kwargs = {"pk": report.pk}
-
-        try:
-            context = detail_view.get_context_data()
-        except (ValueError, TypeError) as e:
-            # Invalid filter value for field type
-            preview_data.pop("filters", None)
-            if preview_data:
-                request.session[session_key] = preview_data
-            else:
-                request.session.pop(session_key, None)
-            messages.error(request, _("Invalid filter value: {}").format(str(e)))
-            return RefreshResponse(request)
-
-        return render(request, "report_detail.html", context)
-
-    def create_temp_report(self, original_report, preview_data):
-        """Create a temporary report object with preview data applied for UpdateFilterLogicView."""
-        temp_report = copy.copy(original_report)
-        for field in TEMP_REPORT_FIELDS:
-            if field in preview_data:
-                setattr(temp_report, field, preview_data[field])
-        return temp_report
+            report = get_accessible_report_or_404(request, pk)
+        except PermissionDenied:
+            return render(request, "403.html", {"embed": True})
+        row_key = "".join(
+            c for c in request.GET.get("row_key", "n0") if c.isalnum() or c == "_"
+        )
+        field = request.GET.get(f"field__{row_key}", "")
+        operators = (
+            get_report_filter_operators(report.model_class, field) if field else []
+        )
+        return render(
+            request,
+            "partials/report_filter_row_body.html",
+            {
+                "report": report,
+                "row_key": row_key,
+                "field": field,
+                "op": operators[0][0] if operators else "exact",
+                "value": "",
+            },
+        )
 
 
 @method_decorator(
@@ -661,7 +565,7 @@ class RemoveFilterView(LoginRequiredMixin, View):
     def post(self, request, pk):
         """Handle POST request to remove a filter from the report."""
         try:
-            report = get_object_or_404(Report, pk=pk)
+            report = get_accessible_report_or_404(request, pk)
         except Exception as e:
             messages.error(request, str(e))
             return RefreshResponse(request)
@@ -733,17 +637,18 @@ class ToggleRowGroupView(ReportPreviewMixin, LoginRequiredMixin, View):
     def post(self, request, pk):
         """Handle POST request to toggle row grouping on/off for a report."""
         try:
-            report = get_object_or_404(Report, pk=pk)
+            report = get_accessible_report_or_404(request, pk)
         except Exception as e:
             messages.error(request, str(e))
             return RefreshResponse(request)
         field_name = request.POST.get("field_name")
 
-        # Validate the field name exists on the model
+        # Validate the field name exists on the model (direct field or one
+        # level of related-field traversal, e.g. "relation__field")
         if field_name:
             model_class = report.model_class
             try:
-                model_class._meta.get_field(field_name)
+                resolve_report_field(model_class, field_name)
             except FieldDoesNotExist:
                 messages.error(
                     request,
@@ -788,7 +693,7 @@ class RemoveRowGroupView(ReportPreviewMixin, LoginRequiredMixin, View):
     def post(self, request, pk):
         """Handle POST request to remove a field from row grouping."""
         try:
-            report = get_object_or_404(Report, pk=pk)
+            report = get_accessible_report_or_404(request, pk)
         except Exception as e:
             messages.error(request, str(e))
             return RefreshResponse(request)
@@ -838,17 +743,18 @@ class ToggleColumnGroupView(ReportPreviewMixin, LoginRequiredMixin, View):
             Rendered report detail template with updated column grouping.
         """
         try:
-            report = get_object_or_404(Report, pk=pk)
+            report = get_accessible_report_or_404(request, pk)
         except Exception as e:
             messages.error(request, str(e))
             return RefreshResponse(request)
         field_name = request.POST.get("field_name")
 
-        # Validate the field name exists on the model
+        # Validate the field name exists on the model (direct field or one
+        # level of related-field traversal, e.g. "relation__field")
         if field_name:
             model_class = report.model_class
             try:
-                model_class._meta.get_field(field_name)
+                resolve_report_field(model_class, field_name)
             except FieldDoesNotExist:
                 messages.error(
                     request,
@@ -892,7 +798,7 @@ class RemoveColumnGroupView(ReportPreviewMixin, LoginRequiredMixin, View):
     def post(self, request, pk):
         """Handle POST request to remove a field from column grouping."""
         try:
-            report = get_object_or_404(Report, pk=pk)
+            report = get_accessible_report_or_404(request, pk)
         except Exception as e:
             messages.error(request, str(e))
             return RefreshResponse(request)
@@ -933,7 +839,7 @@ class RemoveAggregateColumnView(LoginRequiredMixin, View):
     def post(self, request, pk):
         """Handle POST request to remove an aggregate column from the report."""
         try:
-            report = get_object_or_404(Report, pk=pk)
+            report = get_accessible_report_or_404(request, pk)
         except Exception as e:
             messages.error(request, str(e))
             return RefreshResponse(request)

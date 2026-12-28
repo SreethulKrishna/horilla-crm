@@ -1,5 +1,10 @@
-{% load static i18n horilla_tags %}
-
+<style>
+    /* Collapse a condition-row value cell when its operator needs no value
+       (e.g. "Today", "Is empty") instead of leaving a blank gap. */
+    #condition-fields-container div[id$='_cell']:has(> div > input.no-value-input) {
+        display: none;
+    }
+</style>
 <div id="{{ view_id|safe }}-container" class="relative bg-white rounded-lg shadow-sm">
     <form
         id="{{ view_id|safe }}"
@@ -12,52 +17,28 @@
 
         <div class="{% if header %}p-5{% endif %}">
             {% if header %}
-                <div class="flex justify-between items-center mb-2">
-                    <h2 class="text-md font-semibold">{{ form_title|escape }}</h2>
-                    <button
-                        type="button"
-                        onclick="closeModal()"
-                        class="text-gray-500 hover:text-red-500 text-xl cursor-pointer"
-                    >
-                        <img src="{% static 'assets/icons/close.svg' %}" alt="{% trans 'Close' %}">
-                    </button>
-                </div>
-                {% if multi_step_url and not duplicate_mode %}
+                {% modal_header form_title|escape %}
+                {% if form_mode and form_mode|length > 1 and not duplicate_mode %}
                     <div class="pt-0 mb-2">
                         <ul class="flex gap-2 text-sm font-normal text-gray-500">
-                            <li>
-                                <a
-                                    href="{{ multi_step_url }}"
-                                    class="inline-flex items-center px-3 py-1 rounded-sm w-full text-xs bg-primary-200 text-primary-600 cursor-pointer"
-                                    hx-get="{{ multi_step_url }}"
-                                    hx-target="#modalBox"
-                                    hx-swap="innerHTML"
-                                >
-                                    {% trans "Multi-Step Form" %}
-                                </a>
-                            </li>
-                            <li>
-                                <a
-                                    href="{{ form_url }}"
-                                    class="inline-flex items-center px-3 py-1 rounded-sm w-full text-xs text-white bg-primary-600 cursor-pointer"
-                                    hx-get="{{ form_url }}"
-                                    hx-target="#modalBox"
-                                    hx-swap="innerHTML"
-                                >
-                                    {% trans "Single-Step Form" %}
-                                </a>
-                            </li>
+                            {% for mode in form_mode %}
+                                <li>
+                                    <a
+                                        href="{{ mode.hx_get }}"
+                                        class="inline-flex items-center px-3 py-1 rounded-sm w-full text-xs cursor-pointer {% if mode.active %}text-white bg-primary-600{% else %}bg-primary-200 text-primary-600{% endif %}"
+                                        hx-get="{{ mode.hx_get }}"
+                                        hx-target="{{ mode.hx_target }}"
+                                        hx-swap="{{ mode.hx_swap }}"
+                                    >
+                                        {{ mode.title }}
+                                    </a>
+                                </li>
+                            {% endfor %}
                         </ul>
                     </div>
                 {% endif %}
             {% endif %}
-            {% if form.non_field_errors %}
-                <div class="bg-red-50 text-red-500 px-4 py-3 rounded-lg text-sm mb-4">
-                    {% for error in form.non_field_errors %}
-                        {{ error }}<br>
-                    {% endfor %}
-                </div>
-            {% endif %}
+            {% error_box form.non_field_errors size="sm" %}
             <!-- Render all hidden fields -->
             {% for field in form %}
                 {% if field.is_hidden %}
@@ -67,7 +48,7 @@
             <!-- Display errors for hidden fields -->
             {% for field in form %}
                 {% if field.is_hidden and field.errors %}
-                    <div class="flex gap-1 bg-red-50 text-red-500 px-4 py-3 rounded-lg text-sm mb-4">
+                    <div class="bg-red-50 text-red-500 rounded px-4 py-3 text-sm mb-4 flex gap-1">
                         <strong>
                             {% if field.label %}
                                 {{ field.label }}
@@ -81,7 +62,7 @@
                     </div>
                 {% endif %}
             {% endfor %}
-            <div class="{% if modal_height %}h-[500px]{% elif modal_height_class %}{{ modal_height_class }}{% endif %} overflow-hidden overflow-y-auto pe-2 custom-scroll">
+            <div class="{% if modal_height %}max-h-[500px]{% elif modal_height_class %}{{ modal_height_class }}{% endif %} overflow-hidden overflow-y-auto pe-2 custom-scroll">
                 <div class="grid grid-cols-1 md:grid-cols-2 gap-4 mb-3">
                     {% for field in form %}
                         {% with field_perm=field_permissions|get_item:field.name|default:"readwrite" %}
@@ -114,12 +95,12 @@
                                                 <div class="w-full">
                                                     <label
                                                         for="{{ field.id_for_label }}"
-                                                        class="flex items-center gap-3 text-color-600 p-2 placeholder:text-xs font-normal w-full border border-dark-50 rounded-md mt-1 focus-visible:outline-0 placeholder:text-dark-100 text-sm transition duration-300 focus:border-primary-600 cursor-pointer"
+                                                        class="flex items-center gap-3 text-color-600 p-2 placeholder:text-xs font-semibold font-normal w-full border border-dark-50 rounded-md mt-1 focus-visible:outline-0 placeholder:text-dark-100 text-sm transition duration-300 focus:border-primary-600 cursor-pointer"
                                                     >
                                                         <span
                                                             class="inline-flex items-center px-3 py-1 bg-primary-600 text-white text-xs font-medium rounded-md hover:bg-primary-700 transition"
                                                         >
-                                                            {% trans 'Choose File' %}
+                                                            {% trans "Choose File" %}
                                                         </span>
                                                         <span
                                                             id="{{ field.id_for_label }}-name"
@@ -128,7 +109,7 @@
                                                             data-uploaded="{{ field.field.widget.attrs.data_uploaded_filename|default:'' }}"
                                                             data-existing="{{ field.value|default:'' }}"
                                                         >
-                                                            {% trans 'No file chosen' %}
+                                                            {% trans "No file chosen" %}
                                                         </span>
                                                     </label>
 
@@ -146,7 +127,7 @@
                                                             class="mt-2 text-xs text-primary-600 hover:text-parimary-700 font-medium transition-colors"
                                                             style="{% if field.field.widget.attrs.data_uploaded_filename or field.field.widget.attrs.data_existing_filename %}display:block;{% else %}display:none;{% endif %}"
                                                         >
-                                                            {% trans 'Clear' %}
+                                                            {% trans "Clear" %}
                                                         </button>
                                                     </div>
                                                 </div>
@@ -227,19 +208,19 @@
                                                     <div class="flex justify-between mb-1 w-full">
                                                         <label
                                                             for="{{ field.id_for_label }}"
-                                                            class="text-xs text-color-600"
+                                                            class="text-xs font-semibold text-color-600"
                                                         >
                                                             {{ field.label }}
                                                             {% if field.field.required %}<span class="text-red-500"
                                                                 >*</span>{% endif %}
                                                             {% if field.field.widget.attrs.readonly or field.field.widget.attrs.data_readonly or field.field.widget.attrs.disabled %}
-                                                                <span class="ml-2 text-xs text-gray-500 italic"
-                                                                >(Read Only)</span>
+                                                                <span class="ms-2 text-xs text-gray-500 italic"
+                                                                >({% trans "Read Only" %})</span>
                                                             {% endif %}
                                                         </label>
                                                         {% if field.help_text %}
                                                             <span
-                                                                class="ml-1 inline-flex cursor-pointer text-[#a19e9e]"
+                                                                class="ms-1 inline-flex cursor-pointer text-[#a19e9e]"
                                                                 title="{{ field.help_text|striptags }}"
                                                                 aria-label="{{ field.help_text|striptags }}"
                                                             >
@@ -281,8 +262,7 @@
                                                             class="htmx-indicator mt-1 inline-flex gap-1 items-center text-xs text-primary-600"
                                                         >
                                                             {{ field.field.widget.attrs.data_indicator_text|default:_("Loading...") }}
-                                                            <div class="animate-spin rounded-full h-3 w-3 border-t-2 border-b-2 border-primary-600">
-                                                            </div>
+                                                            {% spinner "xs" %}
                                                         </span>
                                                     {% endif %}
                                                     {% if field.field.widget.attrs.readonly or field.field.widget.attrs.data_readonly or field.field.widget.attrs.disabled or field.field.widget.attrs.data_disabled %}
@@ -306,47 +286,10 @@
                                                 </div>
                                             {% endif %}
 
-                                            {% if field.errors %}
-                                                <div class="bg-red-50 text-red-500 px-3 py-2 rounded text-xs mt-1">
-                                                    {% for error in field.errors %}
-                                                        {{ error }}
-                                                    {% endfor %}
-                                                </div>
-                                            {% endif %}
+                                            {% error_box field.errors %}
                                         </div>
                                     {% endif %}
                                 {% endif %}
-                            {% endif %}
-                        {% endwith %}
-                    {% endfor %}
-                </div>
-                <div class="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-1 mb-3 w-full">
-                    {% for field in review_process_toggle_fields %}
-                        {% with field_perm=field_permissions|get_item:field.name|default:"readwrite" %}
-                            {% if field_perm != "hidden" or duplicate_mode and field.field.required or not form.instance.pk and field.field.required %}
-                                <div
-                                    id="{{ field.name }}_container"
-                                    class="flex flex-col text-sm relative min-h-[2.5rem] justify-center"
-                                >
-                                    <label class="flex w-full items-center justify-between gap-3 cursor-pointer">
-                                        <span class="text-xs text-color-600 flex-1 min-w-0 pe-2">
-                                            {{ field.label }}
-                                            {% if field.field.required %}<span class="text-red-500">*</span>{% endif %}
-                                        </span>
-                                        <span class="inline-flex items-center shrink-0">
-                                            {{ field }}
-                                            <div class="relative w-10 h-5 bg-gray-200 rounded-full peer peer-checked:bg-primary-600 after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:after:translate-x-5">
-                                            </div>
-                                        </span>
-                                    </label>
-                                    {% if field.errors %}
-                                        <div class="bg-red-50 text-red-500 px-3 py-2 rounded text-xs mt-1">
-                                            {% for error in field.errors %}
-                                                {{ error }}
-                                            {% endfor %}
-                                        </div>
-                                    {% endif %}
-                                </div>
                             {% endif %}
                         {% endwith %}
                     {% endfor %}
@@ -354,147 +297,202 @@
 
                 {% block extra_form_content %}{% endblock %}
 
-                <!-- Condition Fields Section -->
-                {% if condition_fields %}
-                    <label class="text-xs font-semibold text-color-600 pb-2">{% if condition_fields_tiltle %}
-                            {{ condition_fields_tiltle }}
-                        {% else %}
-                            {% trans 'Conditions' %}
-                        {% endif %}</label>
-                    <div id="condition-fields-container">
-                        <!-- First condition row (always present) -->
-                        <div class="flex items-center gap-2 mb-2 condition-row" data-row-id="0" id="condition-row-0">
-                            <div class="grid grid-cols-{{ condition_fields|length }} gap-2 flex-1">
-                                {% for field_name in condition_fields %}
-                                    <div>
-                                        <div id="id_{{ field_name }}_0_container">
-                                            {% if submitted_condition_data.0 and field_name in submitted_condition_data.0 %}
-                                                {% render_field_with_name form field_name "0" submitted_condition_data.0|get_item_form:field_name %}
-                                            {% else %}
-                                                {% render_field_with_name form field_name "0" %}
-                                            {% endif %}
-                                        </div>
-                                    </div>
-                                {% endfor %}
-                            </div>
-                        </div>
-
-                        <!-- Additional condition rows from submitted data or existing conditions -->
-                        {% if submitted_condition_data %}
-                            {% for row_id, row_data in submitted_condition_data.items %}
-                                {% if row_id != "0" %}
-                                    <div
-                                        class="flex items-center gap-2 mb-2 condition-row"
-                                        data-row-id="{{ row_id }}"
-                                        id="condition-row-{{ row_id }}"
+                {% block condition_section %}
+                    <!-- Condition Fields Section -->
+                    {% if condition_fields %}
+                        <label class="text-xs font-semibold text-color-600 pb-2">{% if condition_fields_tiltle %}
+                                {{ condition_fields_tiltle }}
+                            {% else %}
+                                {% trans "Conditions" %}
+                            {% endif %}</label>
+                        <div id="condition-fields-container">
+                            <!-- First condition row (always present) -->
+                            <div
+                                class="flex items-center gap-2 mb-2 condition-row"
+                                data-row-id="0"
+                                id="condition-row-0"
+                            >
+                                {% if "logical_operator" in condition_fields %}
+                                    <input
+                                        type="hidden"
+                                        name="logical_operator_0"
+                                        value="{{ submitted_condition_data.0.logical_operator|default:'and' }}"
                                     >
-                                        <div class="grid grid-cols-{{ condition_fields|length }} gap-2 flex-1">
-                                            {% for field_name in condition_fields %}
-                                                <div>
-                                                    <div id="id_{{ field_name }}_{{ row_id }}_container">
-                                                        {% render_field_with_name form field_name row_id row_data|get_item_form:field_name %}
+                                {% endif %}
+                                <div class="flex gap-2 flex-1">
+                                    {% for field_name in condition_fields %}
+                                        {% if field_name != "logical_operator" %}
+                                            <div id="id_{{ field_name }}_0_cell" class="flex-1 min-w-0">
+                                                <div id="id_{{ field_name }}_0_container">
+                                                    {% if submitted_condition_data.0 and field_name in submitted_condition_data.0 %}
+                                                        {% render_field_with_name form field_name "0" submitted_condition_data.0|get_item_form:field_name %}
+                                                    {% else %}
+                                                        {% render_field_with_name form field_name "0" %}
+                                                    {% endif %}
+                                                </div>
+                                            </div>
+                                        {% endif %}
+                                    {% endfor %}
+                                </div>
+                            </div>
+
+                            <!-- Additional condition rows from submitted data or existing conditions -->
+                            {% if submitted_condition_data %}
+                                {% for row_id, row_data in submitted_condition_data.items %}
+                                    {% if row_id != "0" %}
+                                        <div
+                                            class="flex items-center gap-2 mb-2 condition-row"
+                                            data-row-id="{{ row_id }}"
+                                            id="condition-row-{{ row_id }}"
+                                        >
+                                            {% if "logical_operator" in condition_fields %}
+                                                <div id="id_logical_operator_{{ row_id }}_cell" class="w-20 shrink-0">
+                                                    <div id="id_logical_operator_{{ row_id }}_container">
+                                                        {% render_field_with_name form "logical_operator" row_id row_data|get_item_form:"logical_operator" %}
                                                     </div>
                                                 </div>
-                                            {% endfor %}
-                                        </div>
-                                        <button
-                                            type="button"
-                                            class="remove-condition-row flex items-center justify-center w-6 h-6"
-                                            hx-delete="/generics/remove-condition-row/{{ row_id }}/"
-                                            hx-target="#condition-row-{{ row_id }}"
-                                            hx-swap="outerHTML"
-                                        >
-                                            <img
-                                                src="{% static 'assets/icons/close-red.svg' %}"
-                                                alt="{% trans 'Remove' %}"
-                                                class="w-3 h-3"
+                                            {% endif %}
+                                            <div class="flex gap-2 flex-1">
+                                                {% for field_name in condition_fields %}
+                                                    {% if field_name != "logical_operator" %}
+                                                        <div
+                                                            id="id_{{ field_name }}_{{ row_id }}_cell"
+                                                            class="flex-1 min-w-0"
+                                                        >
+                                                            <div id="id_{{ field_name }}_{{ row_id }}_container">
+                                                                {% render_field_with_name form field_name row_id row_data|get_item_form:field_name %}
+                                                            </div>
+                                                        </div>
+                                                    {% endif %}
+                                                {% endfor %}
+                                            </div>
+                                            <button
+                                                type="button"
+                                                class="remove-condition-row flex items-center justify-center w-6 h-6"
+                                                hx-delete="/generics/remove-condition-row/{{ row_id }}/"
+                                                hx-target="#condition-row-{{ row_id }}"
+                                                hx-swap="outerHTML"
                                             >
-                                        </button>
-                                    </div>
-                                {% endif %}
-                            {% endfor %}
-                        {% elif existing_conditions %}
-                            {% for condition in existing_conditions %}
-                                {% if not forloop.first %}
-                                    <div
-                                        class="flex items-center gap-2 mb-2 condition-row"
-                                        data-row-id="{{ forloop.counter }}"
-                                        id="condition-row-{{ forloop.counter }}"
-                                    >
-                                        <div class="grid grid-cols-{{ condition_fields|length }} gap-2 flex-1">
-                                            {% for field_name in condition_fields %}
-                                                <div>
-                                                    <div id="id_{{ field_name }}_{{ forloop.parentloop.counter }}_container">
-                                                        {% if field_name == 'field' %}
-                                                            {% with field_val=condition|getter:field_name value_val=condition|getter:value|default:"" operator_val=condition|getter:operator|default:"" %}
-                                                                <select
-                                                                    name="{{ field_name }}_{{ forloop.parentloop.counter }}"
-                                                                    class="js-example-basic-single headselect"
-                                                                    id="id_{{ field_name }}_{{ forloop.parentloop.counter }}"
-                                                                    {% if field_name == 'field' %}
-                                                                        hx-get="{% url 'generics:get_field_value_widget' %}"
-                                                                        hx-target="#id_value_{{ forloop.parentloop.counter }}_container"
-                                                                        hx-swap="innerHTML"
-                                                                        hx-include="[name='{{ field_name }}_{{ forloop.parentloop.counter }}'],[name='operator_{{ forloop.parentloop.counter }}'],[name='value_{{ forloop.parentloop.counter }}']"
-                                                                        hx-vals='{"model_name": "{{ form.model_name }}", "row_id": "{{ forloop.parentloop.counter }}", "condition_model": "{{ condition_model_str|escapejs }}", "value_{{ forloop.parentloop.counter }}": "{{ value_val|escapejs }}", "operator_{{ forloop.parentloop.counter }}": "{{ operator_val|escapejs }}"}'
-                                                                        hx-trigger="change,load"
-                                                                    {% endif %}
-                                                                >
-                                                                    {% for choice in condition_field_choices|get_item_form:field_name %}
-                                                                        <option
-                                                                            value="{{ choice.0 }}"
-                                                                            {% if choice.0 == field_val %}
-                                                                                selected
+                                                <img
+                                                    src="{% static 'assets/icons/close-red.svg' %}"
+                                                    alt="{% trans 'Remove' %}"
+                                                    class="w-3 h-3"
+                                                >
+                                            </button>
+                                        </div>
+                                    {% endif %}
+                                {% endfor %}
+                            {% elif existing_conditions %}
+                                {% for condition in existing_conditions %}
+                                    {% if not forloop.first %}
+                                        <div
+                                            class="flex items-center gap-2 mb-2 condition-row"
+                                            data-row-id="{{ forloop.counter }}"
+                                            id="condition-row-{{ forloop.counter }}"
+                                        >
+                                            {% if "logical_operator" in condition_fields %}
+                                                <div
+                                                    id="id_logical_operator_{{ forloop.counter }}_cell"
+                                                    class="w-20 shrink-0"
+                                                >
+                                                    <div id="id_logical_operator_{{ forloop.counter }}_container">
+                                                        {% render_field_with_name form "logical_operator" forloop.counter condition|getter:"logical_operator" %}
+                                                    </div>
+                                                </div>
+                                            {% endif %}
+                                            <div class="flex gap-2 flex-1">
+                                                {% for field_name in condition_fields %}
+                                                    {% if field_name != "logical_operator" %}
+                                                        <div
+                                                            id="id_{{ field_name }}_{{ forloop.parentloop.counter }}_cell"
+                                                            class="flex-1 min-w-0"
+                                                        >
+                                                            <div id="id_{{ field_name }}_{{ forloop.parentloop.counter }}_container">
+                                                                {% if field_name == 'field' %}
+                                                                    {% with field_val=condition|getter:field_name value_val=condition|getter:value|default:"" operator_val=condition|getter:operator|default:"" %}
+                                                                        <select
+                                                                            name="{{ field_name }}_{{ forloop.parentloop.counter }}"
+                                                                            class="js-example-basic-single headselect"
+                                                                            id="id_{{ field_name }}_{{ forloop.parentloop.counter }}"
+                                                                            {% if field_name == 'field' %}
+                                                                                hx-get="{% url 'generics:get_field_value_widget' %}"
+                                                                                hx-target="#id_value_{{ forloop.parentloop.counter }}_container"
+                                                                                hx-swap="innerHTML"
+                                                                                hx-include="[name='{{ field_name }}_{{ forloop.parentloop.counter }}'],[name='operator_{{ forloop.parentloop.counter }}'],[name='value_{{ forloop.parentloop.counter }}']"
+                                                                                hx-vals='{"model_name": "{{ form.model_name }}", "row_id": "{{ forloop.parentloop.counter }}", "condition_model": "{{ condition_model_str|escapejs }}", "value_{{ forloop.parentloop.counter }}": "{{ value_val|escapejs }}", "operator_{{ forloop.parentloop.counter }}": "{{ operator_val|escapejs }}"}'
+                                                                                hx-trigger="change,load"
                                                                             {% endif %}
                                                                         >
-                                                                            {{ choice.1 }}
-                                                                        </option>
-                                                                    {% endfor %}
-                                                                </select>
-                                                            {% endwith %}
-                                                        {% else %}
-                                                            {% render_field_with_name form field_name forloop.parentloop.counter condition|getter:field_name %}
-                                                        {% endif %}
-                                                    </div>
-                                                </div>
-                                            {% endfor %}
-                                        </div>
-                                        <button
-                                            type="button"
-                                            class="remove-condition-row flex items-center justify-center w-6 h-6"
-                                            hx-delete="/generics/remove-condition-row/{{ forloop.counter }}/"
-                                            hx-target="#condition-row-{{ forloop.counter }}"
-                                            hx-swap="outerHTML"
-                                        >
-                                            <img
-                                                src="{% static 'assets/icons/close-red.svg' %}"
-                                                alt="{% trans 'Remove' %}"
-                                                class="w-3 h-3"
+                                                                            {% for choice in condition_field_choices|get_item_form:field_name %}
+                                                                                <option
+                                                                                    value="{{ choice.0 }}"
+                                                                                    {% if choice.0 == field_val %}
+                                                                                        selected
+                                                                                    {% endif %}
+                                                                                >
+                                                                                    {{ choice.1 }}
+                                                                                </option>
+                                                                            {% endfor %}
+                                                                        </select>
+                                                                    {% endwith %}
+                                                                {% else %}
+                                                                    {% render_field_with_name form field_name forloop.parentloop.counter condition|getter:field_name %}
+                                                                {% endif %}
+                                                            </div>
+                                                        </div>
+                                                    {% endif %}
+                                                {% endfor %}
+                                            </div>
+                                            <button
+                                                type="button"
+                                                class="remove-condition-row flex items-center justify-center w-6 h-6"
+                                                hx-delete="/generics/remove-condition-row/{{ forloop.counter }}/"
+                                                hx-target="#condition-row-{{ forloop.counter }}"
+                                                hx-swap="outerHTML"
                                             >
-                                        </button>
-                                    </div>
-                                {% endif %}
-                            {% endfor %}
-                        {% endif %}
-                    </div>
-
-                    {% if add_condition_url %}
-                        <button
-                            type="button"
-                            class="text-primary-600 hover:text-primary-800 text-xs font-semibold px-2 py-1 bg-primary-300 rounded border border-primary-200 transition-colors"
-                            hx-get="{{ add_condition_url }}&row_id=next"
-                            hx-target="#condition-fields-container"
-                            hx-swap="beforeend"
-                            {% if condition_hx_include %}
-                                hx-include="{{ condition_hx_include }}"
+                                                <img
+                                                    src="{% static 'assets/icons/close-red.svg' %}"
+                                                    alt="{% trans 'Remove' %}"
+                                                    class="w-3 h-3"
+                                                >
+                                            </button>
+                                        </div>
+                                    {% endif %}
+                                {% endfor %}
                             {% endif %}
-                        >
-                            + {% trans "Add More" %}
-                        </button>
+                        </div>
+
+                        {% if add_condition_url %}
+                            <button
+                                type="button"
+                                class="text-primary-600 hover:text-primary-800 text-xs font-semibold px-2 py-1 bg-primary-300 rounded border border-primary-200 transition-colors"
+                                hx-get="{{ add_condition_url }}&row_id=next"
+                                hx-target="#condition-fields-container"
+                                hx-swap="beforeend"
+                                {% if condition_hx_include %}
+                                    hx-include="{{ condition_hx_include }}"
+                                {% endif %}
+                            >
+                                + {% trans "Add More" %}
+                            </button>
+                        {% endif %}
                     {% endif %}
-                {% endif %}
+                {% endblock condition_section %}
 
                 {% block extra_form_content_after_conditions %}{% endblock %}
+
+                <div class="grid grid-cols-1 md:grid-cols-2 gap-4 mt-4 mb-3">
+                    {% for field in review_process_toggle_fields %}
+                        {% with field_perm=field_permissions|get_item:field.name|default:"readwrite" %}
+                            {% if field_perm != "hidden" or duplicate_mode and field.field.required or not form.instance.pk and field.field.required %}
+                                <div id="{{ field.name }}_container" class="flex flex-col">
+                                    {% include "partials/boolean_segmented.html" with field=field %}
+                                    {% error_box field.errors %}
+                                </div>
+                            {% endif %}
+                        {% endwith %}
+                    {% endfor %}
+                </div>
             </div>
         </div>
         {% if view.get_button_html %}
@@ -502,21 +500,9 @@
         {% else %}
             <div class="flex justify-end p-5 pt-0 gap-2">
                 {% if not form.instance.pk and not duplicate_mode  and save_and_new %}
-                    <button
-                        type="submit"
-                        name="save_and_new"
-                        value="save_and_new"
-                        class="text-sm px-4 py-2 border border-primary-600 rounded-md hover:bg-primary-600 hover:text-[white] transition duration-300 text-primary-600"
-                    >
-                        {% trans "Save & New" %}
-                    </button>
+                    {% btn _("Save & New") variant="outline" type="submit" name="save_and_new" value="save_and_new" %}
                 {% endif %}
-                <button
-                    type="submit"
-                    class="text-sm px-4 py-2 bg-primary-600 rounded-md hover:bg-primary-800 transition duration-300 text-[white]"
-                >
-                    {% trans "Save" %}
-                </button>
+                {% btn type="submit" %}
             </div>
         {% endif %}
     </form>

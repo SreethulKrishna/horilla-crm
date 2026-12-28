@@ -7,9 +7,10 @@ from urllib.parse import urlencode
 
 # Third-party imports (Django)
 from django.contrib import messages
-from django.contrib.auth.mixins import LoginRequiredMixin
-from django.views import View
+from django.db import transaction
 
+# First party imports (Horilla)
+from horilla.auth.mixins import LoginRequiredMixin
 from horilla.auth.models import User
 from horilla.contrib.generics.views import (
     HorillaListView,
@@ -17,10 +18,8 @@ from horilla.contrib.generics.views import (
     HorillaSingleFormView,
     HorillaView,
 )
-from horilla.http import HttpResponse
+from horilla.contrib.utils.middlewares import get_active_company
 from horilla.shortcuts import get_object_or_404
-
-# First party imports (Horilla)
 from horilla.urls import reverse_lazy
 from horilla.utils.decorators import (
     htmx_required,
@@ -28,6 +27,8 @@ from horilla.utils.decorators import (
     permission_required_or_denied,
 )
 from horilla.utils.translation import gettext_lazy as _
+from horilla.views.generic import View
+from horilla.web import HttpResponse, ScriptResponse
 
 # Local imports
 from ...forms import AddSuperUsersForm
@@ -72,7 +73,6 @@ class SuperUserNavbar(LoginRequiredMixin, HorillaNavView):
     Navbar fro customer role
     """
 
-    # nav_title = _("Super Users")
     search_url = reverse_lazy("core:super_user_list")
     main_url = reverse_lazy("core:super_user_tab")
     one_view_only = True
@@ -80,7 +80,6 @@ class SuperUserNavbar(LoginRequiredMixin, HorillaNavView):
     filter_option = False
     reload_option = False
     nav_width = False
-    gap_enabled = False
     search_option = False
     border_enabled = False
 
@@ -88,7 +87,7 @@ class SuperUserNavbar(LoginRequiredMixin, HorillaNavView):
     def new_button(self):
         """Button for adding super users"""
         return {
-            "title": _("Add Super Users"),
+            "title": _("Add"),
             "url": reverse_lazy("core:add_super_users"),
             "target": "#modalBox",
             "onclick": "openModal()",
@@ -117,7 +116,22 @@ class SuperUserTab(LoginRequiredMixin, HorillaListView):
     view_id = "super_user_list"
     list_column_visibility = False
     bulk_select_option = False
+    table_width = False
+    table_height_as_class = "h-[calc(100vh-350px)]"
     main_url = reverse_lazy("core:super_user_tab")
+
+    @cached_property
+    def no_record_add_button(self):
+        """
+        Get the configuration for the "Add" button when no record exist.
+        """
+        return {
+            "title": _("Add Super Users"),
+            "url": reverse_lazy("core:add_super_users"),
+            "target": "#modalBox",
+            "onclick": "openModal()",
+            "attrs": 'id="add-super-users"',
+        }
 
     columns = [(_("First Name"), "get_avatar_with_name"), "role"]
 
@@ -125,9 +139,7 @@ class SuperUserTab(LoginRequiredMixin, HorillaListView):
 
     def get_queryset(self):
         queryset = super().get_queryset()
-        company = (
-            getattr(self.request, "active_company", None) or self.request.user.company
-        )
+        company = get_active_company(self.request)
         queryset = queryset.filter(is_superuser=True, company=company)
         return queryset
 
@@ -182,15 +194,39 @@ class ToggleSuperuserView(LoginRequiredMixin, View):
             user = get_object_or_404(User, pk=user_id)
         except Exception:
             messages.error(self.request, _("User Does not Exist"))
-            return HttpResponse("<script>$('#reloadButton').click();</script>")
+            return ScriptResponse(reload=True)
 
-        if user.is_superuser:
-            user.is_superuser = False
-            user.save()
-            messages.success(
-                request,
-                f"Superuser status of {user.get_full_name()} removed successfully",
+        # Re-check on the server: the Remove button may be stale (e.g. another
+        # tab already removed a superuser), so never rely on the rendered UI.
+        with transaction.atomic():
+            superusers = list(
+                User.objects.select_for_update()
+                .filter(is_superuser=True)
+                .values_list("pk", flat=True)
             )
+            if user.pk not in superusers:
+                messages.warning(
+                    request,
+                    _("{name} is no longer a superuser.").format(
+                        name=user.get_full_name()
+                    ),
+                )
+            else:
+                if len(superusers) <= 1:
+                    messages.error(
+                        request,
+                        _(
+                            "At least one superuser is required. "
+                            "Cannot remove the last superuser."
+                        ),
+                    )
+                else:
+                    user.is_superuser = False
+                    user.save(update_fields=["is_superuser"])
+                    messages.success(
+                        request,
+                        f"Superuser status of {user.get_full_name()} removed successfully",
+                    )
 
         return HttpResponse(
             "<script>htmx.trigger($('#super_user_list #reloadButton')[0],'click');</script>"

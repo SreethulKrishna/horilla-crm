@@ -19,6 +19,18 @@ Many Horilla modules (views, models, forms) import URL helpers like:
 
 The `horilla/urls/__init__.py` module is designed to be **safe to import early**, because it only re-exports primitives from `django.urls` and does **not** import the project root URL configuration.
 
+### Convention in app code
+
+Prefer **`horilla.urls`** over direct **`django.urls`** imports in models, views, tasks, menus, and services — even though the symbols are thin re-exports. This keeps imports consistent across contrib apps (booking model helpers, mail tracking pixels, navbar actions, etc.) and avoids accidentally pulling in project URLconf during early startup.
+
+```python
+# ✅ Preferred in Horilla apps
+from horilla.urls import reverse, reverse_lazy, path
+
+# ❌ Avoid in new Horilla code when horilla.urls exports the symbol
+from django.urls import reverse
+```
+
 ---
 
 ## 📦 Module layout
@@ -174,7 +186,8 @@ In `horilla/urls/project.py`, the module defines:
   - `jsi18n/` (JavaScriptCatalog)
   - `summernote/`
   - `api/` (includes `horilla.api_urls`)
-- Static/media serving when `settings.DEBUG` is enabled.
+- Static-file serving when `settings.DEBUG` is enabled. Media is not included; `/media/` is `protected_media`.
+- Extension composition: after the patterns, `bootstrap_extensions()` (from `horilla.extension.bootstrap`) is called at import and again once on the first `request_started` signal (then disconnected). The second call is needed because this module is first imported during `AppConfig.ready()`, before later-loading extension apps (e.g. `field_management`) have registered anything.
 
 ---
 

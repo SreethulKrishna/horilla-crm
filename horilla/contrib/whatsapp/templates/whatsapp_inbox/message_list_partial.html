@@ -1,0 +1,26 @@
+{% load i18n %}
+<div id="whatsapp-message-list" class="custom-scroll flex flex-col gap-1.5 px-3 pb-3 pt-2 overflow-y-auto h-full bg-primary-50">
+    {% for message in messages %}
+        {% include 'whatsapp_inbox/message_item.html' %}
+    {% empty %}
+        {% trans "No messages yet." as wa_no_messages %}
+        <div id="whatsapp-empty-state" class="flex h-full items-center justify-center">
+            {% include "components/empty_state.html" with image="whatsapp/assets/img/no-messages.svg" message=wa_no_messages %}
+        </div>
+    {% endfor %}
+</div>
+<script>
+    (function () {
+        var list = document.getElementById('whatsapp-message-list');
+        if (!list) { return; }
+        // Land on the newest message even if layout isn't ready yet or images
+        // load late (scrollHeight keeps growing after the first paint).
+        function toBottom() { list.scrollTop = list.scrollHeight; }
+        toBottom();
+        requestAnimationFrame(toBottom);
+        setTimeout(toBottom, 150);
+        list.querySelectorAll('img').forEach(function (img) {
+            if (!img.complete) { img.addEventListener('load', toBottom); }
+        });
+    })();
+</script>

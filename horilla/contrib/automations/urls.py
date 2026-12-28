@@ -38,14 +38,14 @@ urlpatterns = [
         name="automation_update_view",
     ),
     path(
+        "automation-detail-view/<int:pk>/",
+        views.HorillaAutomationDetailView.as_view(),
+        name="automation_detail_view",
+    ),
+    path(
         "get-automation-field-choices/",
         views.AutomationFieldChoicesView.as_view(),
         name="get_automation_field_choices",
-    ),
-    path(
-        "get-mail-to-choices/",
-        views.MailToChoicesView.as_view(),
-        name="get_mail_to_choices",
     ),
     path(
         "get-template-fields/",

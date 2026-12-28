@@ -8,15 +8,21 @@ mail configurations, and mail-related functionality.
 # Third-party imports (Django)
 from django import forms
 from django.core.validators import validate_email
-from django.utils.html import strip_tags
 
 # First party imports (Horilla)
 from horilla.contrib.core.models import HorillaContentType
-from horilla.contrib.generics.forms import HorillaModelForm, PasswordInputWithEye
+from horilla.contrib.generics.forms import (
+    HorillaModelForm,
+    HorillaSelect,
+    PasswordInputWithEye,
+)
+from horilla.contrib.generics.forms.rich_text import HorillaSummernoteWidget
 from horilla.core.exceptions import ValidationError
 
 # First-party (Horilla)
 from horilla.db.models import Q
+from horilla.urls import reverse_lazy
+from horilla.utils.html import strip_tags
 from horilla.utils.translation import gettext_lazy as _
 
 # Local imports
@@ -51,9 +57,7 @@ class DynamicMailTestForm(forms.Form):
             try:
                 validate_email(email)
             except ValidationError as exc:
-                raise forms.ValidationError(
-                    _("Please enter a valid email address.")
-                ) from exc
+                raise ValidationError(_("Please enter a valid email address.")) from exc
         return email
 
     def __init__(self, *args, **kwargs):
@@ -67,11 +71,28 @@ class DynamicMailTestForm(forms.Form):
 class HorillaMailTemplateForm(forms.ModelForm):
     """Form for creating and editing Horilla Mail Templates"""
 
+    field_order = [
+        "title",
+        "subject",
+        "content_type",
+        "body",
+        "company",
+    ]
+
     class Meta:
         """Meta class for HorillaMailTemplateForm."""
 
         model = HorillaMailTemplate
-        fields = ["title", "subject", "content_type", "body", "company"]
+        fields = "__all__"
+        widgets = {"body": HorillaSummernoteWidget(preset="full")}
+        exclude = [
+            "is_active",
+            "created_at",
+            "updated_at",
+            "created_by",
+            "updated_by",
+            "additional_info",
+        ]
 
     def clean_title(self):
         """
@@ -85,7 +106,7 @@ class HorillaMailTemplateForm(forms.ModelForm):
         """
         title = self.cleaned_data.get("title")
         if not title or title.strip() == "":
-            raise ValidationError("Template title is required.")
+            raise ValidationError(_("Template title is required."))
         return title.strip()
 
     def clean_body(self):
@@ -100,7 +121,7 @@ class HorillaMailTemplateForm(forms.ModelForm):
         """
         body = self.cleaned_data.get("body")
         if not body or body.strip() == "":
-            raise ValidationError("Template body is required.")
+            raise ValidationError(_("Template body is required."))
         return body
 
 
@@ -115,10 +136,13 @@ class MailTemplateSelectForm(forms.Form):
 
     template = forms.ModelChoiceField(
         queryset=HorillaMailTemplate.objects.none(),
-        label="Select Mail Template",
-        empty_label="Choose a template",
+        label=_("Select Mail Template"),
         required=True,
-        widget=forms.Select(attrs={"class": "js-example-basic-single headselect"}),
+        widget=HorillaSelect(
+            attrs={
+                "data-placeholder": _("Choose a template"),
+            }
+        ),
     )
 
     def __init__(self, *args, model_name=None, **kwargs):
@@ -167,9 +191,48 @@ class SaveAsMailTemplateForm(forms.ModelForm):
         """
         body = self.cleaned_data.get("body")
         if not body or strip_tags(body).strip() == "" or body == "<p><br></p>":
-            raise ValidationError("Body content cannot be empty.")
+            raise ValidationError(_("Body content cannot be empty."))
 
         return body
+
+
+def apply_dynamic_display_name_toggle(form):
+    """
+    Toggle the "display_name" field's required/visible state based on the
+    current value of "use_dynamic_display_name", wiring the checkbox to
+    live-update the field via HTMX.
+    """
+    if (
+        "display_name" not in form.fields
+        or "use_dynamic_display_name" not in form.fields
+    ):
+        return
+
+    form.fields["use_dynamic_display_name"].widget.attrs.update(
+        {
+            "hx-get": reverse_lazy("mail:mail_display_name_field"),
+            "hx-trigger": "change",
+            "hx-include": "closest form",
+            "hx-target": "#display_name_container",
+            "hx-swap": "outerHTML",
+            "hx-sync": "this:replace",
+        }
+    )
+    if form.is_bound:
+        dynamic_display_name = "use_dynamic_display_name" in form.data
+    else:
+        dynamic_display_name = form.initial.get(
+            "use_dynamic_display_name",
+            getattr(form.instance, "use_dynamic_display_name", False),
+        )
+    form.fields["display_name"].required = dynamic_display_name
+    # The generic form template doesn't hide the field on first render, so hide
+    # it up front when the dynamic display name is off (the HTMX toggle handles
+    # later changes).
+    if not dynamic_display_name:
+        form.fields["display_name"].widget.attrs["container_style"] = "display: none;"
+    else:
+        form.fields["display_name"].widget.attrs.pop("container_style", None)
 
 
 class HorillaMailConfigurationForm(HorillaModelForm):
@@ -181,31 +244,46 @@ class HorillaMailConfigurationForm(HorillaModelForm):
     """
 
     password = forms.CharField(
-        widget=PasswordInputWithEye(attrs={"placeholder": _("Enter app password")}),
+        widget=PasswordInputWithEye(attrs={"placeholder": _("Enter App Password")}),
         help_text=_("Enter the app-specific password for your mail account."),
         required=True,
     )
+
+    field_order = [
+        "host",
+        "port",
+        "from_email",
+        "username",
+        "use_dynamic_display_name",
+        "display_name",
+        "password",
+        "use_tls",
+        "use_ssl",
+        "fail_silently",
+        "is_primary",
+        "timeout",
+        "company",
+        "type",
+        "mail_channel",
+    ]
 
     class Meta:
         """Meta class for HorillaMailConfigurationForm."""
 
         model = HorillaMailConfiguration
-        fields = [
-            "host",
-            "port",
-            "from_email",
-            "username",
-            "display_name",
-            "password",
-            "use_tls",
-            "use_ssl",
-            "fail_silently",
-            "is_primary",
-            "use_dynamic_display_name",
-            "timeout",
-            "company",
-            "type",
-            "mail_channel",
+        fields = "__all__"
+        keep_on_form = ("company",)
+        exclude = [
+            "outlook_client_id",
+            "outlook_client_secret",
+            "outlook_tenant_id",
+            "outlook_redirect_uri",
+            "outlook_authorization_url",
+            "outlook_token_url",
+            "outlook_api_endpoint",
+            "token",
+            "oauth_state",
+            "last_refreshed",
         ]
 
     def __init__(self, *args, **kwargs):
@@ -216,7 +294,6 @@ class HorillaMailConfigurationForm(HorillaModelForm):
             "port",
             "from_email",
             "username",
-            "display_name",
             "password",
         ]
 
@@ -224,6 +301,21 @@ class HorillaMailConfigurationForm(HorillaModelForm):
         for field_name in required_fields:
             if field_name in self.fields:
                 self.fields[field_name].required = True
+
+        apply_dynamic_display_name_toggle(self)
+
+    def clean(self):
+        """TLS and SSL are mutually exclusive; the mail backend rejects both."""
+        cleaned_data = super().clean()
+        if cleaned_data.get("use_tls") and cleaned_data.get("use_ssl"):
+            self.add_error(
+                "use_ssl",
+                _(
+                    "Use TLS and Use SSL can't both be Yes. "
+                    "Choose one (TLS for port 587, SSL for port 465)."
+                ),
+            )
+        return cleaned_data
 
 
 class IncomingHorillaMailConfigurationForm(HorillaModelForm):
@@ -235,24 +327,46 @@ class IncomingHorillaMailConfigurationForm(HorillaModelForm):
     """
 
     password = forms.CharField(
-        widget=PasswordInputWithEye(attrs={"placeholder": _("Enter app password")}),
+        widget=PasswordInputWithEye(attrs={"placeholder": _("Enter App Password")}),
         help_text=_("Enter the app-specific password  for your mail account."),
         required=True,
     )
+
+    field_order = [
+        "host",
+        "port",
+        "username",
+        "password",
+        "is_primary",
+        "company",
+        "type",
+        "mail_channel",
+    ]
 
     class Meta:
         """Meta class for IncomingHorillaMailConfigurationForm."""
 
         model = HorillaMailConfiguration
-        fields = [
-            "host",
-            "port",
-            "username",
-            "password",
-            "is_primary",
-            "company",
-            "type",
-            "mail_channel",
+        fields = "__all__"
+        keep_on_form = ("company",)
+        exclude = [
+            "from_email",
+            "display_name",
+            "use_tls",
+            "use_ssl",
+            "fail_silently",
+            "use_dynamic_display_name",
+            "timeout",
+            "outlook_client_id",
+            "outlook_client_secret",
+            "outlook_tenant_id",
+            "outlook_redirect_uri",
+            "outlook_authorization_url",
+            "outlook_token_url",
+            "outlook_api_endpoint",
+            "token",
+            "oauth_state",
+            "last_refreshed",
         ]
 
     def __init__(self, *args, **kwargs):
@@ -270,6 +384,18 @@ class IncomingHorillaMailConfigurationForm(HorillaModelForm):
             if field_name in self.fields:
                 self.fields[field_name].required = True
 
+    def save(self, commit=True):
+        """Pick the transport from the port, since the form has no SSL/TLS option.
+
+        Port 993 is IMAP over SSL; any other port uses plaintext + STARTTLS.
+        """
+        instance = self.instance
+        port = self.cleaned_data.get("port")
+        instance.use_ssl = port == 993
+        instance.use_tls = not instance.use_ssl
+        self.instance = instance
+        return super().save(commit=commit)
+
 
 class OutlookMailConfigurationForm(HorillaModelForm):
     """
@@ -280,7 +406,8 @@ class OutlookMailConfigurationForm(HorillaModelForm):
     """
 
     outlook_client_secret = forms.CharField(
-        widget=PasswordInputWithEye(attrs={"placeholder": _("Enter client secret")}),
+        label=_("Client Secret"),
+        widget=PasswordInputWithEye(attrs={"placeholder": _("Enter Client Secret")}),
         help_text=_(
             "Enter the client secret generated from your Microsoft Azure app registration. "
             "This secret is used to authenticate your Outlook integration securely."
@@ -288,24 +415,41 @@ class OutlookMailConfigurationForm(HorillaModelForm):
         required=True,
     )
 
+    field_order = [
+        "mail_channel",
+        "outlook_client_id",
+        "outlook_client_secret",
+        "outlook_tenant_id",
+        "username",
+        "use_dynamic_display_name",
+        "display_name",
+        "outlook_redirect_uri",
+        "outlook_authorization_url",
+        "outlook_token_url",
+        "outlook_api_endpoint",
+        "is_primary",
+        "company",
+        "type",
+    ]
+
     class Meta:
         """Meta class for OutlookMailConfigurationForm."""
 
         model = HorillaMailConfiguration
-        fields = [
-            "mail_channel",
-            "outlook_client_id",
-            "outlook_client_secret",
-            "outlook_tenant_id",
-            "username",
-            "display_name",
-            "outlook_redirect_uri",
-            "outlook_authorization_url",
-            "outlook_token_url",
-            "outlook_api_endpoint",
-            "is_primary",
-            "company",
-            "type",
+        fields = "__all__"
+        keep_on_form = ("company",)
+        exclude = [
+            "host",
+            "port",
+            "from_email",
+            "password",
+            "use_tls",
+            "use_ssl",
+            "fail_silently",
+            "timeout",
+            "token",
+            "oauth_state",
+            "last_refreshed",
         ]
 
     def __init__(self, *args, **kwargs):
@@ -317,7 +461,6 @@ class OutlookMailConfigurationForm(HorillaModelForm):
             "outlook_client_secret",
             "outlook_tenant_id",
             "username",
-            "display_name",
             "outlook_redirect_uri",
             "outlook_authorization_url",
             "outlook_token_url",
@@ -328,3 +471,5 @@ class OutlookMailConfigurationForm(HorillaModelForm):
         for field_name in outlook_required_fields:
             if field_name in self.fields:
                 self.fields[field_name].required = True
+
+        apply_dynamic_display_name_toggle(self)

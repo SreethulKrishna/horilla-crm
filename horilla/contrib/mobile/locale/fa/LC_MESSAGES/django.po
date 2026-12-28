@@ -1,0 +1,780 @@
+# SOME DESCRIPTIVE TITLE.
+# Copyright (C) YEAR THE PACKAGE'S COPYRIGHT HOLDER
+# This file is distributed under the same license as the PACKAGE package.
+# FIRST AUTHOR <EMAIL@ADDRESS>, YEAR.
+#
+msgid ""
+msgstr ""
+"Project-Id-Version: PACKAGE VERSION\n"
+"Report-Msgid-Bugs-To: \n"
+"POT-Creation-Date: 2026-10-29 08:26+0000\n"
+"PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
+"Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
+"Language-Team: LANGUAGE <LL@li.org>\n"
+"Language: fa\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Plural-Forms: nplurals=2; plural=(n > 1);\n"
+
+#: __version__.py:12
+msgid "Optional installable phone mode under /m/ for quick on-the-go work."
+msgstr ""
+"حالت موبایل اختیاری و قابل نصب در مسیر ‎/m/‎ برای کارهای سریع بیرون از دفتر."
+
+#: __version__.py:17
+msgid ""
+"Mine / Team switch on the Agenda, as on the desktop calendar: the team's "
+"activities by the All Activities list rule, a team members filter, and the "
+"choice kept between visits."
+msgstr ""
+"سوییچ «من / تیم» در تقویم، مانند تقویم نسخه‌ی دسکتاپ: فعالیت‌های تیم با قاعده‌ی "
+"فهرست همه‌ی فعالیت‌ها، فیلتر اعضای تیم، و ماندن انتخاب بین بازدیدها."
+
+#: __version__.py:23
+msgid ""
+"Edit details on the record page: the fields of the desktop Details tab that "
+"the user may change, saved by the desktop Edit Details save, for owners with "
+"change_own and users with change."
+msgstr ""
+"ویرایش جزئیات در صفحه‌ی رکورد: فیلدهای زبانه‌ی جزئیات نسخه‌ی دسکتاپ که کاربر "
+"اجازه‌ی تغییرشان را دارد، با همان ذخیره‌ی «ویرایش جزئیات» دسکتاپ، برای مالکان "
+"دارای change_own و کاربران دارای change."
+
+#: __version__.py:29
+msgid ""
+"New order option in mobile.py: the place of a model among the record types "
+"on the Records tab."
+msgstr ""
+"گزینه‌ی جدید order در mobile.py: جایگاه هر مدل میان انواع رکورد در زبانه‌ی "
+"رکوردها."
+
+#: __version__.py:34
+msgid ""
+"Agenda tab: the user's own activities day by day with a week strip, "
+"unavailability and the desktop calendar's type filter; meetings and events "
+"are added and edited on the phone with the desktop forms, from the Agenda or "
+"a record page."
+msgstr ""
+"زبانه‌ی تقویم: فعالیت‌های خود کاربر روز به روز، با نوار هفته، زمان‌های در دسترس "
+"نبودن و فیلتر نوع تقویم نسخه‌ی کامل؛ جلسه‌ها و رویدادها با همان فرم‌های نسخه‌ی "
+"کامل از تقویم یا صفحه‌ی رکورد در موبایل افزوده و ویرایش می‌شوند."
+
+#: __version__.py:41
+msgid ""
+"Today tab, now the start page: the user's own tasks, meetings and events in "
+"Overdue, Today and Upcoming, with a Next card, Call buttons and mark as done "
+"with undo."
+msgstr ""
+"زبانه‌ی امروز که حالا صفحه‌ی شروع است: وظیفه‌ها، جلسه‌ها و رویدادهای خود کاربر "
+"در سه بخش عقب‌افتاده، امروز و پیش رو، با کارت «بعدی»، دکمه‌ی تماس و علامت‌زدن "
+"به‌عنوان انجام‌شده با امکان بازگردانی."
+
+#: __version__.py:47
+msgid ""
+"Log activity from the record page: log a call and add a task with the "
+"desktop activity forms, and add a short text note. Tapping an activity or "
+"note opens everything saved on it, with an edit button when the user may "
+"change it; rows show the status and the text. New subtitle_fields option for "
+"a line under the record's title."
+msgstr ""
+"ثبت فعالیت از صفحه‌ی رکورد: ثبت تماس و افزودن وظیفه با فرم‌های فعالیت نسخه‌ی "
+"کامل، و افزودن یک یادداشت کوتاه. با لمس هر فعالیت یا یادداشت، همه‌ی اطلاعات "
+"ثبت‌شده‌ی آن نمایش داده می‌شود و اگر کاربر اجازه‌ی تغییر داشته باشد، دکمه‌ی "
+"ویرایش هم دارد؛ ردیف‌ها وضعیت و متن را نشان می‌دهند. گزینه‌ی جدید "
+"subtitle_fields برای یک خط زیر عنوان رکورد."
+
+#: __version__.py:55
+msgid ""
+"Records tab and record page: models opt in with features=[\"mobile\"] and a "
+"mobile.py of display settings; browse, filter and search every opted-in "
+"model; Call and Email, key fields from the desktop detail page, stage "
+"changes through the desktop stage update, open activities and interactions."
+msgstr ""
+"زبانه‌ی رکوردها و صفحه‌ی رکورد: مدل‌ها با features=[\"mobile\"] و یک mobile.py "
+"از تنظیمات نمایش اضافه می‌شوند؛ مرور، فیلتر و جستجو در همه‌ی مدل‌های اضافه‌شده؛ "
+"تماس و ایمیل، فیلدهای کلیدی از صفحه‌ی جزئیات نسخه‌ی کامل، تغییر مرحله از همان "
+"مسیر نسخه‌ی کامل، فعالیت‌های باز و سابقه‌ی تعامل."
+
+#: __version__.py:63
+msgid ""
+"Installable phone shell under /m/: mobile layout, login and logout, a web "
+"app manifest and a service worker that only caches versioned static files."
+msgstr ""
+"پوسته‌ی قابل نصب موبایل در مسیر ‎/m/‎: چیدمان موبایل، ورود و خروج، مانیفست وب‌اپ "
+"و یک سرویس‌ورکر که فقط فایل‌های ثابت نسخه‌دار را ذخیره می‌کند."
+
+#: activities.py:121 details.py:163
+msgid "Note"
+msgstr "یادداشت"
+
+#: agenda.py:54
+msgid "Meetings"
+msgstr "جلسه‌ها"
+
+#: agenda.py:55
+msgid "Events"
+msgstr "رویدادها"
+
+#: agenda.py:56
+msgid "Tasks"
+msgstr "وظیفه‌ها"
+
+#: agenda.py:58
+msgctxt "mobile agenda filter"
+msgid "Unavailability"
+msgstr "زمان‌های در دسترس نبودن"
+
+#: agenda.py:70 log_activity.py:93 templates/mobile/record.html:142
+msgid "New meeting"
+msgstr "جلسه‌ی جدید"
+
+#: agenda.py:72 templates/mobile/record.html:143
+msgid "With colleagues or guests, in person or online"
+msgstr "با همکاران یا مهمانان، حضوری یا آنلاین"
+
+#: agenda.py:74 log_activity.py:109 templates/mobile/record.html:151
+msgid "New event"
+msgstr "رویداد جدید"
+
+#: agenda.py:74 templates/mobile/record.html:152
+msgid "A date to keep in mind"
+msgstr "تاریخی که باید یادتان بماند"
+
+#: agenda.py:77 log_activity.py:74 templates/mobile/record.html:133
+msgid "New task"
+msgstr "وظیفه‌ی جدید"
+
+#: agenda.py:79 templates/mobile/record.html:134
+msgid "Something to do next, with a due date"
+msgstr "کاری برای بعد، با موعد"
+
+#: agenda.py:329
+#, python-format
+msgid "Until %(time)s"
+msgstr "تا %(time)s"
+
+#: agenda.py:331 agenda.py:351 templates/mobile/partials/timeline.html:21
+#: today.py:137
+msgid "All day"
+msgstr "تمام روز"
+
+#: agenda.py:393 templates/mobile/partials/agenda_content.html:41
+#: templates/mobile/partials/today_content.html:5 today.py:43
+msgid "Today"
+msgstr "امروز"
+
+#: agenda.py:452
+msgid "You"
+msgstr "شما"
+
+#: apps.py:18
+msgid "Mobile"
+msgstr "موبایل"
+
+#: dates.py:92
+msgid "Tomorrow"
+msgstr "فردا"
+
+#: details.py:81 log_activity.py:611 log_activity.py:716 status.py:65
+msgid "This item doesn't exist or you can't view it."
+msgstr "این مورد وجود ندارد یا اجازه‌ی دیدن آن را ندارید."
+
+#: edit_record.py:40 records.py:167 templatetags/mobile_tags.py:73
+msgid "Yes"
+msgstr "بله"
+
+#: edit_record.py:40 records.py:167 templatetags/mobile_tags.py:73
+msgid "No"
+msgstr "خیر"
+
+#: edit_record.py:227 log_activity.py:477 records.py:409
+msgid "This record doesn't exist or was deleted."
+msgstr "این رکورد وجود ندارد یا حذف شده است."
+
+#: edit_record.py:231 records.py:413
+msgid "You don't have permission to view this record."
+msgstr "اجازه‌ی مشاهده‌ی این رکورد را ندارید."
+
+#: edit_record.py:234
+msgid "This record is read-only."
+msgstr "این رکورد فقط خواندنی است."
+
+#: edit_record.py:238
+msgid "You don't have permission to edit this record."
+msgstr "اجازه‌ی ویرایش این رکورد را ندارید."
+
+#: edit_record.py:260
+msgid "Changes saved."
+msgstr "تغییرات ذخیره شد."
+
+#: log_activity.py:66 templates/mobile/record.html:124
+msgid "Log a call"
+msgstr "ثبت تماس"
+
+#: log_activity.py:67
+msgid "Edit call"
+msgstr "ویرایش تماس"
+
+#: log_activity.py:75
+msgid "Edit task"
+msgstr "ویرایش وظیفه"
+
+#: log_activity.py:94
+msgid "Edit meeting"
+msgstr "ویرایش جلسه"
+
+#: log_activity.py:110
+msgid "Edit event"
+msgstr "ویرایش رویداد"
+
+#: log_activity.py:134
+msgctxt "list separator"
+msgid ", "
+msgstr "، "
+
+#: log_activity.py:482
+msgid "You don't have permission to add activities to this record."
+msgstr "اجازه‌ی افزودن فعالیت به این رکورد را ندارید."
+
+#: log_activity.py:510 log_activity.py:554
+msgid "This page doesn't exist."
+msgstr "این صفحه وجود ندارد."
+
+#: log_activity.py:557
+msgid "You don't have permission to add activities."
+msgstr "اجازه‌ی افزودن فعالیت را ندارید."
+
+#: log_activity.py:615 log_activity.py:720 status.py:71
+msgid "You don't have permission to edit this item."
+msgstr "اجازه‌ی ویرایش این مورد را ندارید."
+
+#: log_activity.py:684 templates/mobile/record.html:160
+msgid "New note"
+msgstr "یادداشت جدید"
+
+#: log_activity.py:697
+#, python-format
+msgid "%(title)s created successfully."
+msgstr "«%(title)s» با موفقیت ایجاد شد."
+
+#: log_activity.py:741
+msgid "Edit note"
+msgstr "ویرایش یادداشت"
+
+#: log_activity.py:749
+#, python-format
+msgid "%(title)s updated successfully."
+msgstr "«%(title)s» با موفقیت به‌روزرسانی شد."
+
+#: navigation.py:13 templates/mobile/today.html:3
+#: templates/mobile/today.html:10
+msgid "My work"
+msgstr "کارهای من"
+
+#: navigation.py:18 templates/mobile/agenda.html:3
+#: templates/mobile/agenda.html:10
+msgid "Agenda"
+msgstr "تقویم"
+
+#: navigation.py:25 templates/mobile/records.html:3
+#: templates/mobile/records.html:9
+msgid "Records"
+msgstr "رکوردها"
+
+#: status.py:86
+#, python-format
+msgid "“%(title)s” marked as done."
+msgstr "«%(title)s» انجام شد."
+
+#: status.py:91
+msgid "Undo"
+msgstr "بازگردانی"
+
+#: status.py:96
+#, python-format
+msgid "“%(title)s” is open again."
+msgstr "«%(title)s» دوباره باز شد."
+
+#: templates/mobile/detail_page.html:9 templates/mobile/edit_record.html:12
+#: templates/mobile/log_activity.html:11
+msgid "Back to the record"
+msgstr "بازگشت به رکورد"
+
+#: templates/mobile/edit_record.html:4 templates/mobile/edit_record.html:17
+#: templates/mobile/record.html:180
+msgid "Edit details"
+msgstr "ویرایش جزئیات"
+
+#: templates/mobile/edit_record.html:34
+msgid "Your changes weren't saved."
+msgstr "تغییرات ذخیره نشد."
+
+#: templates/mobile/edit_record.html:38
+msgid "Open the record in the full version to finish this change."
+msgstr "برای انجام این تغییر، رکورد را در نسخه‌ی کامل باز کنید."
+
+#: templates/mobile/edit_record.html:42 templates/mobile/record.html:20
+#: templates/mobile/record.html:21
+msgid "Open in full version"
+msgstr "باز کردن در نسخه‌ی کامل"
+
+#: templates/mobile/edit_record.html:52
+msgid "There are no fields you can edit here."
+msgstr "اینجا فیلدی نیست که بتوانید ویرایش کنید."
+
+#: templates/mobile/edit_record.html:57 templates/mobile/log_activity.html:132
+#: templates/mobile/partials/agenda_content.html:178
+#: templates/mobile/partials/agenda_content.html:223
+#: templates/mobile/partials/filter_sheet.html:45
+#: templates/mobile/record.html:167 templates/mobile/record.html:246
+#: templates/mobile/record.html:287 templates/mobile/record.html:296
+msgid "Cancel"
+msgstr "لغو"
+
+#: templates/mobile/edit_record.html:61 templates/mobile/log_activity.html:135
+msgid "Save"
+msgstr "ذخیره"
+
+#: templates/mobile/edit_record.html:67
+msgid "None"
+msgstr "هیچ‌کدام"
+
+#: templates/mobile/edit_record.html:71 templates/mobile/log_activity.html:69
+#: templates/mobile/partials/agenda_content.html:208
+msgid "Search"
+msgstr "جستجو"
+
+#: templates/mobile/edit_record.html:75
+msgid "Nothing found."
+msgstr "چیزی پیدا نشد."
+
+#: templates/mobile/edit_record.html:76
+msgid "The list couldn't be loaded. Try again."
+msgstr "فهرست بارگیری نشد. دوباره امتحان کنید."
+
+#: templates/mobile/edit_record.html:78
+msgid "Show more"
+msgstr "نمایش بیشتر"
+
+#: templates/mobile/edit_record.html:82 templates/mobile/log_activity.html:80
+msgid "Done"
+msgstr "تأیید"
+
+#: templates/mobile/log_activity.html:11 templates/mobile/more.html:11
+msgid "Back"
+msgstr "بازگشت"
+
+#: templates/mobile/log_activity.html:61
+msgid "Nobody yet"
+msgstr "هنوز کسی انتخاب نشده"
+
+#: templates/mobile/log_activity.html:90
+msgid "Guests' emails"
+msgstr "ایمیل مهمانان"
+
+#: templates/mobile/log_activity.html:101
+msgid "Separate several with commas. They get the invitation by email."
+msgstr "چند ایمیل را با ویرگول جدا کنید. دعوت‌نامه برایشان ایمیل می‌شود."
+
+#: templates/mobile/login.html:3
+msgid "Login"
+msgstr "ورود"
+
+#: templates/mobile/login.html:20
+msgid "Username"
+msgstr "نام کاربری"
+
+#: templates/mobile/login.html:32
+msgid "Password"
+msgstr "رمز عبور"
+
+#: templates/mobile/login.html:48 templates/mobile/login.html:51
+msgid "Show password"
+msgstr "نمایش رمز عبور"
+
+#: templates/mobile/login.html:52
+msgid "Hide password"
+msgstr "پنهان کردن رمز عبور"
+
+#: templates/mobile/login.html:62
+msgid "Sign in"
+msgstr "ورود"
+
+#: templates/mobile/login.html:73
+msgid "Set up Horilla on the full version"
+msgstr "راه‌اندازی هوریلا در نسخه‌ی کامل"
+
+#: templates/mobile/login.html:75
+msgid "Forgot password?"
+msgstr "رمز عبور را فراموش کرده‌اید؟"
+
+#: templates/mobile/login.html:83
+msgid "This field is required."
+msgstr "این مقدار لازم است."
+
+#: templates/mobile/more.html:3 templates/mobile/more.html:15
+#: templates/mobile/partials/main_header.html:8
+msgctxt "mobile user account"
+msgid "Account"
+msgstr "حساب کاربری"
+
+#: templates/mobile/more.html:35
+msgid "Language"
+msgstr "زبان"
+
+#: templates/mobile/more.html:61
+msgid "Open full version"
+msgstr "باز کردن نسخه‌ی کامل"
+
+#: templates/mobile/more.html:68
+msgid "Log out"
+msgstr "خروج"
+
+#: templates/mobile/partials/activity_row.html:13
+msgctxt "mobile activity state"
+msgid "Done"
+msgstr "انجام شده"
+
+#: templates/mobile/partials/activity_row.html:13
+msgctxt "mobile activity state"
+msgid "Not done"
+msgstr "انجام نشده"
+
+#: templates/mobile/partials/activity_row.html:25
+msgid "Mark as not done"
+msgstr "علامت‌زدن به‌عنوان انجام‌نشده"
+
+#: templates/mobile/partials/activity_row.html:25
+msgid "Mark as done"
+msgstr "علامت‌زدن به‌عنوان انجام‌شده"
+
+#: templates/mobile/partials/activity_row.html:68
+#: templates/mobile/partials/record_row.html:42
+#, python-format
+msgid "Call %(name)s"
+msgstr "تماس با %(name)s"
+
+#: templates/mobile/partials/agenda_content.html:7
+#: templates/mobile/partials/agenda_content.html:58
+#: templates/mobile/partials/agenda_content.html:187
+msgid "Show"
+msgstr "نمایش"
+
+#: templates/mobile/partials/agenda_content.html:16
+msgid "Mine"
+msgstr "خودم"
+
+#: templates/mobile/partials/agenda_content.html:24
+msgid "Team"
+msgstr "تیم"
+
+#: templates/mobile/partials/agenda_content.html:49
+#: templates/mobile/partials/agenda_content.html:78
+msgid "Go to date"
+msgstr "رفتن به تاریخ"
+
+#: templates/mobile/partials/agenda_content.html:81
+msgid "Go"
+msgstr "برو"
+
+#: templates/mobile/partials/agenda_content.html:86
+msgid "Week"
+msgstr "هفته"
+
+#: templates/mobile/partials/agenda_content.html:94
+msgid "Previous week"
+msgstr "هفته‌ی قبل"
+
+#: templates/mobile/partials/agenda_content.html:129
+msgid "Next week"
+msgstr "هفته‌ی بعد"
+
+#: templates/mobile/partials/agenda_content.html:146
+msgid "Nothing on this day."
+msgstr "برای این روز چیزی ثبت نشده است."
+
+#: templates/mobile/partials/agenda_content.html:155
+msgid "Add"
+msgstr "افزودن"
+
+#: templates/mobile/partials/agenda_content.html:162
+#, python-format
+msgid "Add on %(day)s"
+msgstr "افزودن در %(day)s"
+
+#: templates/mobile/partials/agenda_content.html:189
+msgid "The calendar in the full version shows the same."
+msgstr "تقویم نسخه‌ی کامل هم همین‌ها را نشان می‌دهد."
+
+#: templates/mobile/partials/agenda_content.html:205
+msgid "Team members"
+msgstr "اعضای تیم"
+
+#: templates/mobile/partials/agenda_content.html:206
+msgid "Nobody ticked shows the whole team."
+msgstr "اگر کسی را انتخاب نکنید، همه‌ی تیم نشان داده می‌شود."
+
+#: templates/mobile/partials/agenda_content.html:224
+msgid "Apply"
+msgstr "اعمال"
+
+#: templates/mobile/partials/agenda_item.html:9
+msgid "Unavailable"
+msgstr "در دسترس نیستید"
+
+#: templates/mobile/partials/bottom_nav.html:9
+msgid "Main"
+msgstr "اصلی"
+
+#: templates/mobile/partials/detail_sheet_body.html:19
+#: templates/mobile/record.html:183
+msgid "Edit"
+msgstr "ویرایش"
+
+#: templates/mobile/partials/detail_sheet_body.html:29
+msgid "Close"
+msgstr "بستن"
+
+#: templates/mobile/partials/detail_sheet_body.html:39
+msgid "Open the record"
+msgstr "باز کردن رکورد"
+
+#: templates/mobile/partials/detail_sheet_body.html:50
+msgid "Open the attachment"
+msgstr "باز کردن پیوست"
+
+#: templates/mobile/partials/detail_sheet_body.html:58
+msgid "Added by"
+msgstr "ثبت‌شده توسط"
+
+#: templates/mobile/partials/detail_sheet_body.html:63
+msgid "Added on"
+msgstr "تاریخ ثبت"
+
+#: templates/mobile/partials/edit_field.html:32
+#: templates/mobile/partials/edit_field.html:33
+msgctxt "mobile edit field"
+msgid "Not set"
+msgstr "انتخاب نشده"
+
+#: templates/mobile/partials/edit_field.html:63
+msgid "Country code"
+msgstr "کد کشور"
+
+#: templates/mobile/partials/filter_sheet.html:8
+#, python-format
+msgid "Filter %(name)s"
+msgstr "فیلتر %(name)s"
+
+#: templates/mobile/partials/filter_sheet.html:10
+msgid "Clear"
+msgstr "پاک کردن"
+
+#: templates/mobile/partials/filter_sheet.html:48
+msgid "Show results"
+msgstr "نمایش نتایج"
+
+#: templates/mobile/partials/record_rows.html:11
+msgid "Loading…"
+msgstr "در حال بارگذاری…"
+
+#: templates/mobile/partials/records_results.html:5
+msgid "Search results by type"
+msgstr "نتایج جستجو بر اساس نوع"
+
+#: templates/mobile/partials/records_results.html:11
+#, python-format
+msgid "All (%(count)s)"
+msgstr "همه (%(count)s)"
+
+#: templates/mobile/partials/records_results.html:34
+msgid "Show all"
+msgstr "نمایش همه"
+
+#: templates/mobile/partials/records_results.html:47
+#, python-format
+msgid "Nothing matches “%(query)s”"
+msgstr "نتیجه‌ای برای «%(query)s» پیدا نشد"
+
+#: templates/mobile/partials/records_results.html:48
+msgid "Every record type was searched."
+msgstr "همه‌ی انواع رکورد جستجو شد."
+
+#: templates/mobile/partials/records_results.html:53
+msgid "Record types"
+msgstr "انواع رکورد"
+
+#: templates/mobile/partials/records_results.html:73
+msgid "Filter"
+msgstr "فیلتر"
+
+#: templates/mobile/partials/records_results.html:80
+msgid "Active filters"
+msgstr "فیلترهای فعال"
+
+#: templates/mobile/partials/records_results.html:86
+#, python-format
+msgid "Remove filter %(field)s: %(value)s"
+msgstr "حذف فیلتر %(field)s: %(value)s"
+
+#: templates/mobile/partials/records_results.html:99
+msgid "Recently viewed"
+msgstr "اخیراً مشاهده شده"
+
+#: templates/mobile/partials/records_results.html:116
+#, python-format
+msgid "%(name)s (%(count)s)"
+msgstr "%(name)s (%(count)s)"
+
+#: templates/mobile/partials/records_results.html:125
+msgid "No records match these filters."
+msgstr "هیچ رکوردی با این فیلترها پیدا نشد."
+
+#: templates/mobile/partials/records_results.html:127
+msgid "No records yet."
+msgstr "هنوز رکوردی وجود ندارد."
+
+#: templates/mobile/partials/timeline.html:40
+msgid "See all in the full version"
+msgstr "مشاهده‌ی همه در نسخه‌ی کامل"
+
+#: templates/mobile/partials/today_content.html:37
+#, python-format
+msgid "Nothing planned for the next %(days)s days."
+msgstr "برای %(days)s روز آینده برنامه‌ای ندارید."
+
+#: templates/mobile/partials/today_content.html:39
+msgid "Later dates in the Agenda"
+msgstr "روزهای بعد در تقویم"
+
+#: templates/mobile/partials/today_content.html:49
+msgid "Nothing overdue."
+msgstr "کار عقب‌افتاده‌ای ندارید."
+
+#: templates/mobile/partials/today_content.html:56
+msgid "Next"
+msgstr "بعدی"
+
+#: templates/mobile/partials/today_content.html:77
+#: templates/mobile/record.html:79 templates/mobile/record.html:88
+msgid "Call"
+msgstr "تماس"
+
+#: templates/mobile/partials/today_content.html:90
+msgid "Nothing left for today."
+msgstr "برای امروز کاری باقی نمانده است."
+
+#: templates/mobile/partials/today_content.html:102
+msgid "Done today"
+msgstr "انجام‌شده‌های امروز"
+
+#: templates/mobile/record.html:12 templates/mobile/unavailable.html:9
+msgid "Back to records"
+msgstr "بازگشت به رکوردها"
+
+#: templates/mobile/record.html:43
+#, python-format
+msgid "%(field)s: %(value)s. Change"
+msgstr "%(field)s: %(value)s. تغییر"
+
+#: templates/mobile/record.html:64
+#, python-format
+msgid "Owner: %(owner)s"
+msgstr "مالک: %(owner)s"
+
+#: templates/mobile/record.html:97
+msgid "Email"
+msgstr "ایمیل"
+
+#: templates/mobile/record.html:111 templates/mobile/record.html:117
+msgid "Log activity"
+msgstr "ثبت فعالیت"
+
+#: templates/mobile/record.html:125
+msgid "The outcome of a call you made or took"
+msgstr "نتیجه‌ی تماسی که گرفتید یا جواب دادید"
+
+#: templates/mobile/record.html:161
+msgid "A short text kept with the record"
+msgstr "متنی کوتاه که کنار رکورد می‌ماند"
+
+#: templates/mobile/record.html:176 templates/mobile/record.html:187
+msgid "Information"
+msgstr "اطلاعات"
+
+#: templates/mobile/record.html:200
+msgid "Fewer fields"
+msgstr "بستن"
+
+#: templates/mobile/record.html:201 templates/mobile/record.html:205
+msgid "All fields"
+msgstr "همه‌ی اطلاعات"
+
+#: templates/mobile/record.html:214
+msgid "Open activities"
+msgstr "فعالیت‌های باز"
+
+#: templates/mobile/record.html:215
+msgid "No open activities."
+msgstr "فعالیت بازی وجود ندارد."
+
+#: templates/mobile/record.html:219
+msgid "Interactions"
+msgstr "سابقه‌ی تعامل"
+
+#: templates/mobile/record.html:220
+msgid "No calls, completed activities or notes yet."
+msgstr "هنوز تماس، فعالیت انجام‌شده یا یادداشتی ثبت نشده است."
+
+#: templates/mobile/record.html:231
+msgid "Call which number?"
+msgstr "تماس با کدام شماره؟"
+
+#: templates/mobile/record.html:255
+#, python-format
+msgid "Change %(field)s"
+msgstr "تغییر %(field)s"
+
+#: templates/mobile/record.html:268
+msgid "Full version only"
+msgstr "فقط در نسخه‌ی کامل"
+
+#: templates/mobile/record.html:277
+#, python-format
+msgid "Change %(field)s to “%(stage)s”?"
+msgstr "%(field)s به «%(stage)s» تغییر کند؟"
+
+#: templates/mobile/record.html:278
+#, python-format
+msgid "%(field)s changed to “%(stage)s”."
+msgstr "%(field)s به «%(stage)s» تغییر کرد."
+
+#: templates/mobile/record.html:294
+msgid "Are you sure?"
+msgstr "آیا مطمئن هستید؟"
+
+#: templates/mobile/record.html:297
+msgid "Yes, change"
+msgstr "بله، تغییر بده"
+
+#: templates/mobile/records.html:20
+msgid "Search records"
+msgstr "جستجوی رکوردها"
+
+#: templates/mobile/records.html:34
+msgid "Name, phone or email"
+msgstr "نام، تلفن یا ایمیل"
+
+#: templates/mobile/records.html:52
+msgid "No records are available on the phone yet."
+msgstr "هنوز هیچ رکوردی برای نمایش در موبایل تعریف نشده است."
+
+#: today.py:42
+msgctxt "mobile today tab"
+msgid "Overdue"
+msgstr "عقب‌افتاده"
+
+#: today.py:44
+msgid "Upcoming"
+msgstr "پیش رو"

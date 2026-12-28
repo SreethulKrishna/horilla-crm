@@ -3,17 +3,20 @@
 # First party imports (Horilla)
 # First party imports (Horilla)
 from horilla.contrib.core.models import HorillaContentType
-from horilla.contrib.generics.views.list import HorillaListView
 from horilla.db.models import Exists, OuterRef
+from horilla.extension.mixin import MixinExtension
 from horilla.registry.feature import FEATURE_CONFIG, FEATURE_REGISTRY
 
-# Local party imports
 # Local imports
 from .models import ReviewJob
 
 
-def _exclude_pending_review_records(queryset):
-    """Hide records from module list views while they are under pending review."""
+def exclude_pending_review_records(queryset):
+    """
+    Hide records from module list views while they are under pending review.
+
+    Shared with the home dashboard so its counts match what the lists show.
+    """
     model = getattr(queryset, "model", None)
     if model is None:
         return queryset
@@ -30,21 +33,18 @@ def _exclude_pending_review_records(queryset):
         status=ReviewJob.STATUS_PENDING,
         is_active=True,
     )
-    return queryset.annotate(_has_pending_review=Exists(pending_jobs)).filter(
-        _has_pending_review=False
-    )
+    return queryset.filter(~Exists(pending_jobs))
 
 
-def patch_horilla_list_queryset():
-    """Patch HorillaListView.get_queryset once to enforce review visibility."""
-    if getattr(HorillaListView, "_reviews_patched", False):
-        return
+_exclude_pending_review_records = exclude_pending_review_records
 
-    original_get_queryset = HorillaListView.get_queryset
 
-    def wrapped_get_queryset(view_self, *args, **kwargs):
-        queryset = original_get_queryset(view_self, *args, **kwargs)
+class ReviewListVisibilityExtension(MixinExtension):
+    """Exclude records under pending review from module list views."""
+
+    _inherit_mixin = "horilla.contrib.generics.views.list.HorillaListView"
+
+    def get_queryset(self, original, *args, **kwargs):
+        """Return the list queryset with pending-review records excluded."""
+        queryset = original(*args, **kwargs)
         return _exclude_pending_review_records(queryset)
-
-    HorillaListView.get_queryset = wrapped_get_queryset
-    HorillaListView._reviews_patched = True

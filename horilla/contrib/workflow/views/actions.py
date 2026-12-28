@@ -8,16 +8,13 @@ from functools import cached_property
 
 # Third-party imports (Django)
 from django.contrib import messages
-from django.contrib.auth.mixins import LoginRequiredMixin
-from django.views import View
 
+# First party imports (Horilla)
+from horilla.auth.mixins import LoginRequiredMixin
 from horilla.contrib.generics.views import (
     HorillaSingleDeleteView,
     HorillaSingleFormView,
 )
-
-# First party imports (Horilla)
-from horilla.http import HttpResponse
 from horilla.urls import reverse_lazy
 from horilla.utils.decorators import (
     htmx_required,
@@ -25,6 +22,8 @@ from horilla.utils.decorators import (
     permission_required_or_denied,
 )
 from horilla.utils.translation import gettext_lazy as _
+from horilla.views.generic import View
+from horilla.web import HxTriggerResponse, ScriptResponse
 
 from ..forms import WorkflowRuleForm
 
@@ -49,7 +48,7 @@ class WorkflowActiveToggleView(LoginRequiredMixin, View):
         try:
             rule = WorkflowRule.objects.get(pk=pk)
             if not request.user.has_perm("workflow.change_workflowrule"):
-                return HttpResponse("<script>$('#reloadButton').click();</script>")
+                return ScriptResponse(reload=True)
             rule.is_active = not rule.is_active
             rule.save(update_fields=["is_active"])
             status = _("activated") if rule.is_active else _("deactivated")
@@ -61,7 +60,7 @@ class WorkflowActiveToggleView(LoginRequiredMixin, View):
                 request,
                 _(f"An error occurred while toggling the workflow rule: {str(e)}"),
             )
-        return HttpResponse("<script>$('#reloadButton').click();</script>")
+        return ScriptResponse(reload=True)
 
 
 @method_decorator(htmx_required, name="dispatch")
@@ -121,46 +120,40 @@ class WorkflowDeleteView(LoginRequiredMixin, HorillaSingleDeleteView):
     model = WorkflowRule
 
     def get_post_delete_response(self):
-        return HttpResponse("<script>htmx.trigger('#reloadButton','click');</script>")
+        return HxTriggerResponse()
 
 
 @method_decorator(htmx_required, name="dispatch")
 @method_decorator(
-    permission_required_or_denied("workflow.change_workflowrule", modal=True),
-    name="dispatch",
-)
-class WorkflowConditionDeleteView(LoginRequiredMixin, HorillaSingleDeleteView):
-    """Delete a WorkflowCondition."""
-
-    model = WorkflowCondition
-
-    def get_post_delete_response(self):
-        return HttpResponse("<script>$('#reloadButton').click();</script>")
-
-
-@method_decorator(htmx_required, name="dispatch")
-@method_decorator(
-    permission_required_or_denied("workflow.change_workflowrule", modal=True),
+    permission_required_or_denied("workflow.delete_workflowrule", modal=True),
     name="dispatch",
 )
 class WorkflowActionDeleteView(LoginRequiredMixin, HorillaSingleDeleteView):
     """Delete a WorkflowAction."""
 
     model = WorkflowAction
+    # Permission-exempt model: it has no delete permission of its own, so the generic
+    # per-object check can never pass. The decorator above already requires delete on
+    # the workflow rule.
+    check_delete_permission = False
 
     def get_post_delete_response(self):
-        return HttpResponse("<script>$('#reloadButton').click();</script>")
+        return ScriptResponse(reload=True)
 
 
 @method_decorator(htmx_required, name="dispatch")
 @method_decorator(
-    permission_required_or_denied("workflow.change_workflowrule", modal=True),
+    permission_required_or_denied("workflow.delete_workflowrule", modal=True),
     name="dispatch",
 )
 class WorkflowTimeTriggerDeleteView(LoginRequiredMixin, HorillaSingleDeleteView):
     """Delete a WorkflowTimeTriggerAction."""
 
     model = WorkflowTimeTriggerAction
+    # Permission-exempt model: it has no delete permission of its own, so the generic
+    # per-object check can never pass. The decorator above already requires delete on
+    # the workflow rule.
+    check_delete_permission = False
 
     def get_post_delete_response(self):
-        return HttpResponse("<script>$('#reloadButton').click();</script>")
+        return ScriptResponse(reload=True)

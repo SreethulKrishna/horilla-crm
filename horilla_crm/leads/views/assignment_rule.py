@@ -5,15 +5,11 @@ Views for managing lead assignment rules, which define how leads are automatical
 # Standard library imports
 import logging
 
+# Third-party imports (Django)
 from django.contrib import messages
-from django.contrib.auth.mixins import LoginRequiredMixin
 
-# Third party imports (Django)
-from django.db.models import Q
-from django.utils.functional import cached_property
-from django.views.generic import DetailView, TemplateView, View
-
-# First party / Horilla imports
+# First party imports (Horilla)
+from horilla.auth.mixins import LoginRequiredMixin
 from horilla.contrib.generics.views import (
     HorillaListView,
     HorillaNavView,
@@ -21,9 +17,9 @@ from horilla.contrib.generics.views import (
     HorillaSingleFormView,
     HorillaView,
 )
-from horilla.contrib.mail.models import HorillaMailTemplate
+from horilla.contrib.mail.models import HorillaMailConfiguration, HorillaMailTemplate
 from horilla.contrib.notifications.models import NotificationTemplate
-from horilla.http import HttpNotFound, HttpResponse, RefreshResponse
+from horilla.db.models import Q
 from horilla.urls import reverse, reverse_lazy
 from horilla.utils.decorators import (
     htmx_required,
@@ -31,9 +27,12 @@ from horilla.utils.decorators import (
     permission_required,
     permission_required_or_denied,
 )
+from horilla.utils.functional import cached_property
 from horilla.utils.translation import gettext_lazy as _
+from horilla.views.generic import DetailView, TemplateView, View
+from horilla.web import HttpNotFound, HxTriggerResponse, RefreshResponse, ScriptResponse
 
-# First-party / Horilla apps
+# Local imports
 from horilla_crm.leads.filters import LeadAssignmentFilter
 from horilla_crm.leads.forms import AssignmentRuleConditionForm as ConditionForm
 from horilla_crm.leads.models import (
@@ -50,7 +49,8 @@ class LeadsAssignmentView(LoginRequiredMixin, HorillaView):
     TemplateView for lead assignment rule.
     """
 
-    template_name = "lead_assignment_rule/leads_assignment_view.html"
+    template_name = "settings/settings_list_shell.html"
+    view_id = "lead-assignment-view"
     nav_url = reverse_lazy("leads:lead_assignment_nav_view")
     list_url = reverse_lazy("leads:lead_assignment_list_view")
 
@@ -60,13 +60,13 @@ class LeadsAssignmentView(LoginRequiredMixin, HorillaView):
 class LeadAssignmentNavbar(LoginRequiredMixin, HorillaNavView):
     """Navbar for Lead assignment rules"""
 
+    nav_description = _("Automatically assign new leads to the right owners.")
     search_url = reverse_lazy("leads:lead_assignment_list_view")
     main_url = reverse_lazy("leads:leads_assignment_view")
     filterset_class = LeadAssignmentFilter
     model_name = "LeadAssignmentRule"
     model_app_label = "leads"
     nav_width = False
-    gap_enabled = False
     all_view_types = False
     recently_viewed_option = False
     filter_option = False
@@ -79,7 +79,7 @@ class LeadAssignmentNavbar(LoginRequiredMixin, HorillaNavView):
         """New button configuration"""
         if self.request.user.has_perm("leads.add_leadassignmentrule"):
             return {
-                "url": f"""{ reverse_lazy('leads:lead_assignment_create')}?new=true""",
+                "url": f"""{reverse_lazy("leads:lead_assignment_create")}?new=true""",
                 "attrs": {"id": "lead-assignment-create"},
             }
         return None
@@ -101,15 +101,13 @@ class LeadAssignmentListView(LoginRequiredMixin, HorillaListView):
     main_url = reverse_lazy("leads:leads_assignment_view")
     save_to_list_option = False
     bulk_select_option = False
-    table_width = False
     enable_sorting = False
-    table_height_as_class = "h-[calc(_100vh_-_260px_)]"
 
     def no_record_add_button(self):
         """Button to show when no records exist"""
         if self.request.user.has_perm("leads.add_leadassignmentrule"):
             return {
-                "url": f"""{ reverse_lazy('leads:lead_assignment_create')}?new=true""",
+                "url": f"""{reverse_lazy("leads:lead_assignment_create")}?new=true""",
                 "attrs": 'id="lead-assignment-create"',
             }
         return None
@@ -117,7 +115,7 @@ class LeadAssignmentListView(LoginRequiredMixin, HorillaListView):
     columns = [
         "name",
         "description",
-        "is_active_col",
+        ("is_active", "is_active_col"),
     ]
 
     actions = [
@@ -155,7 +153,7 @@ class LeadAssignmentListView(LoginRequiredMixin, HorillaListView):
         attrs = {}
         if self.request.user.has_perm("leads.view_leadassignmentrule"):
             attrs = {
-                "hx-get": f"{{get_detail_url}}",
+                "hx-get": "{get_detail_url}",
                 "hx-target": "#lead-assignment-view",
                 "hx-swap": "outerHTML",
                 "hx-push-url": "true",
@@ -190,22 +188,19 @@ class LeadAssignmentActivateView(LoginRequiredMixin, View):
                     rule.is_active = True
                     messages.success(request, f"{rule.name} activated successfully.")
                 rule.save()
-            return HttpResponse("<script>$('#reloadButton').click();</script>")
+            return ScriptResponse(reload=True)
         except Exception as e:
             messages.error(request, str(e))
-            return HttpResponse("<script>$('#reloadButton').click();</script>")
+            return ScriptResponse(reload=True)
 
 
 @method_decorator(htmx_required, name="dispatch")
-@method_decorator(
-    permission_required_or_denied("leads.add_leadassignmentrule"), name="dispatch"
-)
 class LeadAssignmentForm(LoginRequiredMixin, HorillaSingleFormView):
     """
     create and update from view for assignment rules."""
 
     model = LeadAssignmentRule
-    fields = ["name", "description", "is_active"]
+    fields = ["name", "description", "allow_owner_reassignment", "is_active"]
     full_width_fields = ["name", "description"]
     modal_height = False
 
@@ -217,14 +212,24 @@ class LeadAssignmentForm(LoginRequiredMixin, HorillaSingleFormView):
             return reverse_lazy("leads:lead_assignment_update", kwargs={"pk": pk})
         return reverse_lazy("leads:lead_assignment_create")
 
+    def form_valid(self, form):
+        """
+        A new rule starts inactive; the toggle in the list activates it, which
+        deactivates the rule that is active now. ``is_active`` is not a form
+        field (generic forms exclude it), so the model default would apply.
+        """
+        if not form.instance.pk:
+            form.instance.is_active = False
+        return super().form_valid(form)
+
     def get(self, request, *args, **kwargs):
         pk = kwargs.get("pk")
         if pk:
             try:
                 self.model.objects.get(pk=pk)
             except self.model.DoesNotExist:
-                messages.error(request, "The requested data does not exist.")
-                return HttpResponse("<script>$('reloadButton').click();</script>")
+                messages.error(request, _("The requested data does not exist."))
+                return ScriptResponse(reload=True)
 
         return super().get(request, *args, **kwargs)
 
@@ -240,7 +245,7 @@ class LeadAssignmentDelete(LoginRequiredMixin, HorillaSingleDeleteView):
     model = LeadAssignmentRule
 
     def get_post_delete_response(self):
-        return HttpResponse("<script>htmx.trigger('#reloadButton','click');</script>")
+        return HxTriggerResponse()
 
 
 @method_decorator(
@@ -289,7 +294,6 @@ class AssignmentRuleDetailNavbar(LoginRequiredMixin, HorillaNavView):
     search_url = reverse_lazy("leads:lead_assignment_list_view")
     main_url = reverse_lazy("leads:leads_assignment_view")
     nav_width = False
-    gap_enabled = False
     all_view_types = False
     recently_viewed_option = False
     filter_option = False
@@ -309,14 +313,22 @@ class AssignmentRuleDetailNavbar(LoginRequiredMixin, HorillaNavView):
     @cached_property
     def new_button(self):
         """Add Condition button."""
-        if not self.request.user.has_perm("leads.add_leadassignmentcondition"):
+        user = self.request.user
+        if not user.has_perm("leads.change_leadassignmentrule"):
             return None
         pk = self.request.GET.get("pk")
         if not pk:
             return None
+        try:
+            rule_pk = int(pk)
+        except (TypeError, ValueError):
+            return None
+        if rule_pk < 0:
+            # The URL patterns only accept digits, so a negative id can't be reversed.
+            return None
         return {
             "url": reverse(
-                "leads:assignment_condition_create", kwargs={"rule_pk": int(pk)}
+                "leads:assignment_condition_create", kwargs={"rule_pk": rule_pk}
             ),
             "title": _("Add Condition"),
             "attrs": {"id": "assignment-condition-add"},
@@ -330,8 +342,15 @@ class AssignmentRuleDetailNavbar(LoginRequiredMixin, HorillaNavView):
         pk = self.request.GET.get("pk")
         if not pk:
             return None
+        try:
+            rule_pk = int(pk)
+        except (TypeError, ValueError):
+            return None
+        if rule_pk < 0:
+            # The URL patterns only accept digits, so a negative id can't be reversed.
+            return None
         return {
-            "url": reverse("leads:lead_assignment_update", kwargs={"pk": int(pk)}),
+            "url": reverse("leads:lead_assignment_update", kwargs={"pk": rule_pk}),
             "title": _("Edit Rule"),
             "attrs": {"id": "assignment-rule-edit"},
         }
@@ -350,29 +369,24 @@ class AssignmentRuleDetailNavbar(LoginRequiredMixin, HorillaNavView):
 
 
 @method_decorator(htmx_required, name="dispatch")
-@method_decorator(
-    permission_required_or_denied("leads.add_leadassignmentcondition"), name="dispatch"
-)
 class AssignmentConditionFormView(LoginRequiredMixin, HorillaSingleFormView):
     """Create / update a LeadAssignmentCondition from the assignment rule detail view."""
 
     model = LeadAssignmentCondition
     form_class = ConditionForm
-    fields = [
-        "rule",
-        "assign_to_type",
-        "assign_to_users",
-        "assign_to_roles",
-        "notify_method",
-        "mail_template",
-        "notification_template",
-    ]
     condition_fields = ["field", "operator", "value", "logical_operator"]
     condition_model = LeadAssignmentMatchCriteria
     condition_related_name = "criteria"
     hidden_fields = ["rule"]
     modal_height = False
     save_and_new = False
+
+    def has_permission(self):
+        """Conditions belong to the rule: changing the rule is enough to manage them."""
+        return (
+            self.request.user.has_perm("leads.change_leadassignmentrule")
+            or super().has_permission()
+        )
 
     def get_form_kwargs(self):
         """
@@ -414,7 +428,7 @@ class AssignmentConditionFormView(LoginRequiredMixin, HorillaSingleFormView):
         """
         After saving the condition, trigger a click on the #reloadButton to refresh the assignment rule detail view and show the updated list of conditions.
         """
-        return HttpResponse("<script>htmx.trigger('#reloadButton','click');</script>")
+        return HxTriggerResponse()
 
 
 @method_decorator(htmx_required, name="dispatch")
@@ -461,6 +475,25 @@ class ToggleNotifyMethodFieldView(LoginRequiredMixin, TemplateView):
         notify_method = self.request.POST.get("notify_method") or self.request.GET.get(
             "notify_method", ""
         )
+
+        # Email needs an outgoing mail server. Without one, ask the user to set
+        # it up (same popup as the cadence email follow-up) and do not keep
+        # Email selected: "Both" falls back to the in-app notification.
+        show_popup = (
+            notify_method
+            in (
+                "email",
+                "both",
+            )
+            and not HorillaMailConfiguration.objects.filter(
+                mail_channel="outgoing", is_active=True
+            ).exists()
+        )
+        if show_popup:
+            notify_method = "notification" if notify_method == "both" else ""
+            context["show_mail_config_popup"] = True
+            context["reset_notify_method"] = notify_method
+            context["configure_url"] = reverse("mail:mail_server_view")
         context["notify_method"] = notify_method
 
         lead_template_qs = Q(content_type__isnull=True) | Q(
@@ -480,13 +513,16 @@ class ToggleNotifyMethodFieldView(LoginRequiredMixin, TemplateView):
 
 @method_decorator(htmx_required, name="dispatch")
 @method_decorator(
-    permission_required_or_denied("leads.delete_leadassignmentcondition", modal=True),
+    permission_required_or_denied("leads.change_leadassignmentrule", modal=True),
     name="dispatch",
 )
 class AssignmentConditionDeleteView(LoginRequiredMixin, HorillaSingleDeleteView):
-    """Delete a LeadAssignmentCondition."""
+    """Delete a LeadAssignmentCondition (allowed to whoever may change its rule)."""
 
     model = LeadAssignmentCondition
+    # The permission is decided by the decorator above (the rule's change
+    # permission).
+    check_delete_permission = False
 
     def get_post_delete_response(self):
-        return HttpResponse("<script>htmx.trigger('#reloadButton','click');</script>")
+        return HxTriggerResponse()

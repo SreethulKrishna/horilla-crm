@@ -1,0 +1,33 @@
+<div class="p-5 max-w-full">
+    {# ── Header ── #}
+    {% if total %}
+        {% modal_header title badge=total %}
+    {% else %}
+        {% modal_header title %}
+    {% endif %}
+
+    {# ── Search ── #}
+    {% if total and not compact %}
+        <div class="relative mb-3">
+            <input
+                type="text"
+                name="q"
+                autocomplete="off"
+                placeholder="{% trans 'Search' %}"
+                hx-get="{{ request.path }}"
+                hx-trigger="keyup changed delay:300ms"
+                hx-target="#assigneesList"
+                hx-swap="innerHTML"
+                class="text-color-600 horilla-search-input--toolbar py-1.5 w-full border border-dark-50 rounded-md focus-visible:outline-0 placeholder:text-[#d3d3d3] placeholder:text-xs text-sm transition duration-300 focus:border-primary-600"
+            >
+            <button type="button" class="horilla-search-btn-end" tabindex="-1">
+                <img src="{% static 'assets/icons/search.svg' %}" alt="" width="16">
+            </button>
+        </div>
+    {% endif %}
+
+    {# ── Chip grid ── #}
+    <div id="assigneesList" class="max-h-80 overflow-y-auto custom-scroll pe-1">
+        {% include "activity_assignees_list.html" %}
+    </div>
+</div>

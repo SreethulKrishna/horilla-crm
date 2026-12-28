@@ -22,6 +22,11 @@ urlpatterns = [
         views.GetCalendarEventsView.as_view(),
         name="get_calendar_events",
     ),
+    path(
+        "activity-assignees/<int:pk>/",
+        views.ActivityAssigneesView.as_view(),
+        name="activity_assignees",
+    ),
     path("mark-completed/", views.MarkCompletedView.as_view(), name="mark_completed"),
     path(
         "mark-unavailability/",
@@ -58,6 +63,26 @@ urlpatterns = [
         "google-integration/settings/",
         gcal_views.GoogleIntegrationSettingsView.as_view(),
         name="google_integration_settings",
+    ),
+    path(
+        "google-integration/allowed-users/",
+        gcal_views.GoogleAllowedUsersListView.as_view(),
+        name="google_allowed_users_list",
+    ),
+    path(
+        "google-integration/allowed-roles/",
+        gcal_views.GoogleAllowedRolesListView.as_view(),
+        name="google_allowed_roles_list",
+    ),
+    path(
+        "google-integration/access-roles/",
+        gcal_views.GoogleAccessRolesView.as_view(),
+        name="google_access_roles",
+    ),
+    path(
+        "google-integration/access-users/",
+        gcal_views.GoogleAccessUsersView.as_view(),
+        name="google_access_users",
     ),
     # Google Calendar integration
     path(

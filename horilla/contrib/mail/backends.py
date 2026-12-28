@@ -15,12 +15,12 @@ from django.contrib import messages
 from django.core.cache import cache
 from django.core.mail import EmailMessage, EmailMultiAlternatives
 from django.core.mail.backends.smtp import EmailBackend
-from django.utils import timezone
 from requests_oauthlib import OAuth2Session
 
 from horilla.contrib.utils.middlewares import _thread_local
 
 # First party imports (Horilla)
+from horilla.utils import timezone
 from horilla.utils.translation import gettext_lazy as _
 
 # Local imports
@@ -87,8 +87,22 @@ class HorillaDefaultMailBackend(EmailBackend):
                 ssl_certfile=ssl_certfile,
                 **kwargs,
             )
+        elif self.configuration and self.configuration.type == "outlook":
+            super().__init__(
+                host=host or getattr(settings, "EMAIL_HOST", None),
+                port=port or getattr(settings, "EMAIL_PORT", None),
+                username=username or getattr(settings, "EMAIL_HOST_USER", None),
+                password=password or getattr(settings, "EMAIL_HOST_PASSWORD", None),
+                use_tls=use_tls or getattr(settings, "EMAIL_USE_TLS", None),
+                fail_silently=self.dynamic_fail_silently,
+                use_ssl=use_ssl or getattr(settings, "EMAIL_USE_SSL", None),
+                timeout=timeout or getattr(settings, "EMAIL_TIMEOUT", None),
+                ssl_keyfile=ssl_keyfile,
+                ssl_certfile=ssl_certfile,
+                **kwargs,
+            )
         else:
-            # For Outlook or fallback, still initialize with default values
+            # Fallback when no configuration is available
             super().__init__(
                 host=host or getattr(settings, "EMAIL_HOST", None),
                 port=port or getattr(settings, "EMAIL_PORT", None),
@@ -131,13 +145,18 @@ class HorillaDefaultMailBackend(EmailBackend):
                 return None
 
         if not configuration and company:
-            configuration = HorillaMailConfiguration.objects.filter(
-                company=company
-            ).first()
+            configuration = (
+                HorillaMailConfiguration.objects.filter(
+                    company=company, mail_channel="outgoing", is_primary=True
+                ).first()
+                or HorillaMailConfiguration.objects.filter(
+                    company=company, mail_channel="outgoing"
+                ).first()
+            )
 
         if not configuration:
             configuration = HorillaMailConfiguration.objects.filter(
-                is_primary=True
+                mail_channel="outgoing", is_primary=True
             ).first()
 
         if configuration:
@@ -146,7 +165,7 @@ class HorillaDefaultMailBackend(EmailBackend):
             user_id = ""
             if request:
                 if (
-                    configuration.use_dynamic_display_name
+                    not configuration.use_dynamic_display_name
                     and request.user.is_authenticated
                 ):
                     user_full_name = sanitize_display_name(request.user.get_full_name())
@@ -249,10 +268,14 @@ class HorillaDefaultMailBackend(EmailBackend):
                 self.configuration.save(update_fields=["token", "last_refreshed"])
 
                 return token_data.get("access_token")
-            raise Exception(f"Token refresh failed: {response.text}")
+            raise requests.HTTPError(
+                f"Token refresh failed: {response.text}", response=response
+            )
 
-        except Exception as e:
-            raise Exception(f"Failed to refresh token: {str(e)}")
+        except requests.HTTPError:
+            raise
+        except requests.RequestException as e:
+            raise requests.RequestException(f"Failed to refresh token: {e}") from e
 
     def _prepare_outlook_message_data(self, message):
         """Convert EmailMessage to Outlook Graph API format"""
@@ -271,7 +294,10 @@ class HorillaDefaultMailBackend(EmailBackend):
                 {"emailAddress": {"address": email}} for email in message.reply_to
             ]
 
-        message_body = {"contentType": "text", "content": message.body or ""}
+        content_type = (
+            "html" if getattr(message, "content_subtype", "plain") == "html" else "text"
+        )
+        message_body = {"contentType": content_type, "content": message.body or ""}
 
         if isinstance(message, EmailMultiAlternatives):
             for alternative in getattr(message, "alternatives", []):
@@ -299,7 +325,7 @@ class HorillaDefaultMailBackend(EmailBackend):
             if (
                 request
                 and request.user.is_authenticated
-                and self.configuration.use_dynamic_display_name
+                and not self.configuration.use_dynamic_display_name
             ):
                 display_name = sanitize_display_name(request.user.get_full_name())
                 from_email = request.user.email
@@ -390,7 +416,7 @@ class HorillaDefaultMailBackend(EmailBackend):
             access_token = self._get_outlook_access_token()
 
             if not access_token:
-                raise Exception("Failed to get Outlook access token")
+                raise RuntimeError("Failed to get Outlook access token")
 
             message_data = self._prepare_outlook_message_data(message)
 
@@ -414,6 +440,12 @@ class HorillaDefaultMailBackend(EmailBackend):
             }
 
             response = oauth.post(graph_endpoint, json=message_data, headers=headers)
+            if not response.ok:
+                logger.error(
+                    "Outlook sendMail failed (%s): %s",
+                    response.status_code,
+                    response.text,
+                )
             response.raise_for_status()
             return True
 

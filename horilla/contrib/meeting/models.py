@@ -7,27 +7,19 @@ from horilla.contrib.core.models import HorillaCoreModel, Role
 
 # First party imports (Horilla)
 from horilla.db import models
+from horilla.registry.permission_registry import permission_exempt_model
+from horilla.utils.choices import (
+    ACCESS_ALL,
+    ACCESS_CHOICES,
+    ACCESS_ROLES,
+    ACCESS_USERS,
+    MEETING_PROVIDER_CHOICES,
+)
 from horilla.utils.translation import gettext_lazy as _
 
 PROVIDER_ZOOM = "zoom"
 PROVIDER_GOOGLE_MEET = "google_meet"
 PROVIDER_MS_TEAMS = "ms_teams"
-
-MEETING_PROVIDER_CHOICES = [
-    (PROVIDER_ZOOM, _("Zoom")),
-    (PROVIDER_GOOGLE_MEET, _("Google Meet")),
-    (PROVIDER_MS_TEAMS, _("Microsoft Teams")),
-]
-
-ACCESS_ALL = "all"
-ACCESS_ROLES = "roles"
-ACCESS_USERS = "users"
-
-ACCESS_CHOICES = [
-    (ACCESS_ALL, _("All Users")),
-    (ACCESS_ROLES, _("Specific Roles")),
-    (ACCESS_USERS, _("Specific Users")),
-]
 
 
 class MeetingIntegrationSetting(HorillaCoreModel):
@@ -36,6 +28,8 @@ class MeetingIntegrationSetting(HorillaCoreModel):
     One row per company — controls whether any meeting provider is available
     and who can use it.
     """
+
+    CACHE_NAMESPACE = "meeting.integration"
 
     is_enabled = models.BooleanField(
         default=False,
@@ -86,6 +80,40 @@ class MeetingIntegrationSetting(HorillaCoreModel):
         return False
 
     @classmethod
+    def _get_cached_setting(cls, request, company):
+        """
+        Resolve the setting row for ``company``.
+
+        Uses request-local cache then Django ``cache.get_or_set`` (per
+        company) so menu conditions avoid a DB hit on every page render.
+        """
+        from horilla.contrib.utils.company_settings_cache import (
+            get_or_set_company_setting,
+        )
+
+        if not company:
+            return None
+
+        company_id = company.pk
+        cache_attr = "_meeting_integration_setting_cache"
+        if request is not None:
+            cached = getattr(request, cache_attr, None)
+            if cached is None:
+                cached = {}
+                setattr(request, cache_attr, cached)
+            if company_id in cached:
+                return cached[company_id]
+
+        setting = get_or_set_company_setting(
+            cls.CACHE_NAMESPACE,
+            company_id,
+            lambda: cls.all_objects.filter(company_id=company_id).first(),
+        )
+        if request is not None:
+            cached[company_id] = setting
+        return setting
+
+    @classmethod
     def meeting_enabled(cls, request=None):
         """Used as a menu condition — returns True when the integration is on for this company."""
         from horilla.contrib.utils.middlewares import _thread_local
@@ -94,12 +122,10 @@ class MeetingIntegrationSetting(HorillaCoreModel):
             request = getattr(_thread_local, "request", None)
         if request is None:
             return False
-        company = getattr(request, "active_company", None) or getattr(
-            request.user, "company", None
-        )
+        company = getattr(request.user, "company", None)
         if not company:
             return False
-        setting = cls.objects.filter(company=company).first()
+        setting = cls._get_cached_setting(request, company)
         return bool(setting and setting.is_enabled)
 
     @classmethod
@@ -114,26 +140,52 @@ class MeetingIntegrationSetting(HorillaCoreModel):
         user = getattr(request, "user", None)
         if not user or not user.is_authenticated:
             return False
-        company = getattr(request, "active_company", None) or getattr(
-            user, "company", None
-        )
+        company = getattr(user, "company", None)
         if not company:
             return False
-        return cls.user_can_access(user, company)
+        return cls.user_can_access(user, company, request=request)
 
     @classmethod
     def get_for_company(cls, company):
         """Return integration settings for ``company``, creating the row if missing."""
-        setting, _ = cls.objects.get_or_create(company=company)
+        from horilla.contrib.utils.company_settings_cache import (
+            invalidate_company_setting,
+        )
+
+        if not company:
+            return None
+        setting, created = cls.all_objects.get_or_create(company=company)
+        if created:
+            invalidate_company_setting(cls.CACHE_NAMESPACE, company.pk)
         return setting
 
     @classmethod
-    def user_can_access(cls, user, company):
+    def user_can_access(cls, user, company, request=None):
         """Return True if meeting integration is enabled and ``user`` is allowed for ``company``."""
-        setting = cls.objects.filter(company=company).first()
+        setting = cls._get_cached_setting(request, company)
         return bool(setting and setting.user_has_access(user))
 
+    def save(self, *args, **kwargs):
+        """Persist and drop the per-company Django cache entry."""
+        from horilla.contrib.utils.company_settings_cache import (
+            invalidate_company_setting,
+        )
 
+        super().save(*args, **kwargs)
+        invalidate_company_setting(self.CACHE_NAMESPACE, self.company_id)
+
+    def delete(self, *args, **kwargs):
+        """Delete and drop the per-company Django cache entry."""
+        from horilla.contrib.utils.company_settings_cache import (
+            invalidate_company_setting,
+        )
+
+        company_id = self.company_id
+        super().delete(*args, **kwargs)
+        invalidate_company_setting(self.CACHE_NAMESPACE, company_id)
+
+
+@permission_exempt_model
 class UserMeetingConfig(HorillaCoreModel):
     """
     Per-user personal meeting room / link for a given provider.
@@ -169,6 +221,7 @@ class UserMeetingConfig(HorillaCoreModel):
         return f"{self.user} – {self.get_provider_display()}"
 
 
+@permission_exempt_model
 class ZoomOAuthConfig(HorillaCoreModel):
     """Per-user Zoom OAuth credentials and token."""
 
@@ -210,6 +263,7 @@ class ZoomOAuthConfig(HorillaCoreModel):
         return f"Zoom – {self.user}"
 
 
+@permission_exempt_model
 class MicrosoftTeamsOAuthConfig(HorillaCoreModel):
     """Per-user Microsoft Teams OAuth credentials and token."""
 

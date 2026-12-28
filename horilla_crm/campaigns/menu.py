@@ -3,9 +3,8 @@ This module registers Floating, Settings, My Settings, and Main Section menus
 for the Horilla CRM Campaigns app
 """
 
+# First party imports (Horilla)
 from horilla.menu import MAIN_CONTENT_HX_ATTRS, floating_menu, sub_section_menu
-
-# First-party / Horilla imports
 from horilla.urls import reverse_lazy
 from horilla.utils.translation import gettext_lazy as _
 
@@ -20,13 +19,13 @@ class CampaignFloating:
     """
 
     title = Campaign()._meta.verbose_name
-    url = reverse_lazy("campaigns:campaign_create")
+    url = reverse_lazy("campaigns:campaign_single_create")
     icon = "/assets/icons/campaign.svg"
     items = {
         "hx-target": "#modalBox",
         "hx-swap": "innerHTML",
         "onclick": "openModal()",
-        "perm": ["campaigns.add_campaign"],
+        "perm": ["campaigns.add_campaign", "campaigns.add_own_campaign"],
     }
 
 
@@ -39,7 +38,7 @@ class CampaignSubSection:
     # Identity / placement
     section = "sales"
     app_label = "campaigns"
-    position = 2
+    position = 3
 
     # Display
     verbose_name = _("Campaigns")

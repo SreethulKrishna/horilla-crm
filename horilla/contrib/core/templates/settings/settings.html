@@ -1,76 +1,60 @@
 {% extends "index.html" %}
-{% load static i18n horilla_tags %}
 {% block content %}
     <div class="modelcontent settings-page">
+        <div class="relative h-full" id="sideMenuContainer"></div>
         <div id="mainContent" class="p-4">
             {% if settings_menu %}
-                <h3 class="text-md font-semibold">{% trans 'Settings' %}</h3>
+                <h3 class="text-md font-semibold">{% trans "Settings" %}</h3>
+                <p class="text-xs text-gray-500">{% trans "Manage your company, users, and system configuration." %}</p>
                 <div class="grid grid-cols-12 gap-3 pt-3">
                     <div class="col-span-12 xl:col-span-2">
                         <div
                             id="settings-sidebar"
                             class="bg-white rounded-xl [box-shadow:0px_0px_20px_0px_rgb(0_0_0_/_5%)]"
                         >
-                            {% for menu in settings_menu %}
-                                <div class="border-t border-primary-100">
-                                    <button
-                                        type="button"
-                                        class="flex justify-between items-center w-full px-4 py-3 text-left text-gray-800 font-medium transition"
-                                        onclick="toggleAccordion(this)"
+                            <div class="p-4 pb-3">
+                                <div class="relative" id="settings-search-wrapper">
+                                    <input
+                                        type="text"
+                                        id="settings-search-input"
+                                        name="q"
+                                        placeholder="{% trans 'Search Settings...' %}"
+                                        class="w-full h-9 horilla-search-input rounded-lg border border-dark-50 bg-slate-50 text-[13px] text-slate-800 placeholder:text-slate-400 outline-none focus:bg-white focus:ring-2 focus:ring-primary-100 transition"
+                                        autocomplete="off"
+                                        hx-get="{% url 'core:settings_search' %}"
+                                        hx-target="#settings-search-results"
+                                        hx-swap="outerHTML"
+                                        hx-trigger="keyup changed delay:400ms, focus[this.value.length > 0]"
                                     >
-                                        <div class="flex gap-3 w-full font-medium text-sm">
-                                            {% themed_icon menu.icon "shrink-0" %}
-                                            {{ menu.title }}
-                                        </div>
-                                        <svg
-                                            class="ms-5 w-4 h-4 transform transition-transform {% is_open_collapse menu.items %}"
-                                            xmlns="http://www.w3.org/2000/svg"
-                                            fill="none"
-                                            viewBox="0 0 24 24"
-                                            stroke="currentColor"
-                                        >
-                                            <path
-                                                stroke-linecap="round"
-                                                stroke-linejoin="round"
-                                                stroke-width="2"
-                                                d="M19 9l-7 7-7-7"
-                                            />
-                                        </svg>
-                                    </button>
+                                    <i class="fas fa-search horilla-search-icon-start text-dark-400"></i>
                                     <div
-                                        class="accordion-content text-sm text-dark-500 {% is_open menu.items %}"
-                                        id="base-content"
+                                        id="settings-search-loading"
+                                        class="settings-search-loading absolute start-0 end-0 top-[calc(100%+6px)] z-[100] w-[340px] bg-white rounded-xl border border-dark-50 [box-shadow:0px_8px_24px_0px_rgb(0_0_0_/_12%)] py-6 hidden"
                                     >
-                                        <ul class="px-4 border-t border-primary-100 pt-3">
-                                            {% for item in menu.items %}
-                                                {% has_perm item.perm as can_view_item %}
-                                                {% if can_view_item %}
-                                                    <li class="py-1">
-                                                        <a
-                                                            role="button"
-                                                            hx-get="{{ item.url }}"
-                                                            {% for key, value in item.items %}
-                                                                {% if key not in "label,url" %}
-                                                                    {{ key }}="{{ value }}"
-                                                                {% endif %}
-                                                            {% endfor %}
-                                                            class="text-[.85rem] hover:text-primary-600 transition duration-300 flex py-.5 {% is_active item.url %}"
-                                                        >{{ item.label }}</a>
-                                                    </li>
-                                                {% endif %}
-                                            {% endfor %}
-                                        </ul>
+                                        {% spinner centered=True %}
+                                    </div>
+                                    <div
+                                        id="settings-search-results"
+                                        class="absolute start-0 end-0 top-[calc(100%+4px)] z-[100] hidden"
+                                    >
                                     </div>
                                 </div>
-                            {% endfor %}
+                            </div>
+                            {% include "settings/_settings_menu_list.html" %}
                         </div>
                     </div>
 
                     <!-- Company Information Card -->
                     {% has_perm "core.view_company" as can_view_company %}
-                    <div class="col-span-12 xl:col-span-10">
+                    <div class="col-span-12 xl:col-span-10 relative">
                         <div
-                            class="bg-white rounded-xl [box-shadow:0px_0px_20px_0px_rgb(0_0_0_/_5%)] p-5 h-[calc(_100vh_-_160px_)]"
+                            id="settings-loading-indicator"
+                            class="htmx-indicator opacity-0 pointer-events-none [&.htmx-request]:opacity-100 [&.htmx-request]:pointer-events-auto bg-white absolute top-0 start-0 end-0 h-[calc(_100vh_-_140px_)] z-10 flex items-center justify-center rounded-xl"
+                        >
+                            {% spinner %}
+                        </div>
+                        <div
+                            class="bg-white rounded-xl [box-shadow:0px_0px_20px_0px_rgb(0_0_0_/_5%)] p-5 h-[calc(_100vh_-_140px_)] overflow-y-hidden"
                             id="settings-content"
                         >
                             {% block settings %}
@@ -82,7 +66,7 @@
                                         hx-select="#company-information"
                                         hx-trigger="load"
                                         hx-push-url="true"
-                                        hx-select-oob="#settings-sidebar"
+                                        hx-select-oob="#settings-menu-list"
                                     {% else %}
                                         data-auto-load="true"
                                     {% endif %}
@@ -99,6 +83,38 @@
     </div>
 
     <script>
+        (function () {
+            const MIN_VISIBLE_MS = 300;
+            let shownAt = 0;
+
+            document.body.addEventListener("htmx:beforeRequest", function (event) {
+                const input = event.target;
+                if (!input || input.id !== "settings-search-input") {
+                    return;
+                }
+                if (!input.value.trim()) {
+                    return;
+                }
+                shownAt = Date.now();
+                document.getElementById("settings-search-results")?.classList.add("hidden");
+                document.getElementById("settings-search-loading")?.classList.remove("hidden");
+            });
+
+            document.body.addEventListener("htmx:afterRequest", function (event) {
+                if (event.target && event.target.id === "settings-search-input") {
+                    const loading = document.getElementById("settings-search-loading");
+                    if (!loading) {
+                        return;
+                    }
+                    const elapsed = Date.now() - shownAt;
+                    const remaining = Math.max(0, MIN_VISIBLE_MS - elapsed);
+                    setTimeout(function () {
+                        loading.classList.add("hidden");
+                    }, remaining);
+                }
+            });
+        })();
+
         document.addEventListener("DOMContentLoaded", function() {
             const autoLoader = document.getElementById("default-loader");
 
@@ -107,6 +123,36 @@
                 if (firstLink) {
                     firstLink.click();
                 }
+            }
+        });
+
+        function closeSettingsSearchResults() {
+            const results = document.getElementById("settings-search-results");
+            if (results) {
+                results.classList.add("hidden");
+            }
+            const loading = document.getElementById("settings-search-loading");
+            if (loading) {
+                loading.classList.add("hidden");
+            }
+        }
+
+        document.addEventListener("click", function (event) {
+            const wrapper = document.getElementById("settings-search-wrapper");
+            if (wrapper && !wrapper.contains(event.target)) {
+                closeSettingsSearchResults();
+            }
+        });
+
+        document.addEventListener("keydown", function (event) {
+            if (event.key === "Escape") {
+                closeSettingsSearchResults();
+            }
+        });
+
+        document.body.addEventListener("keyup", function (event) {
+            if (event.target && event.target.id === "settings-search-input" && !event.target.value.trim()) {
+                closeSettingsSearchResults();
             }
         });
     </script>

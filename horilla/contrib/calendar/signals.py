@@ -12,8 +12,10 @@ import threading
 import time
 
 # Third-party imports (Django)
-from django.db.models.signals import post_delete, post_save
 from django.dispatch import receiver
+
+# First party imports (Horilla)
+from horilla.db.models.signals import post_delete, post_save
 
 # ---------------------------------------------------------------------------
 # Single-worker Google push queue
@@ -54,6 +56,12 @@ _google_push_worker_thread.start()
 
 def _run_in_thread(fn, *args, **kwargs):
     """Enqueue fn(*args) onto the single Google push worker (non-blocking)."""
+    # Skip during the test run: the worker holds a second SQLite connection and
+    # races the test transaction ("database table is locked: activity_activity").
+    import sys
+
+    if "test" in sys.argv:
+        return
     _google_push_queue.put((fn, args, kwargs))
 
 

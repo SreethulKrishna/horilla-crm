@@ -1,0 +1,431 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light">
+    <head>
+        <meta charset="utf-8">
+        <meta name="viewport" content="width=device-width, initial-scale=1">
+        <title>Import Data | Horilla CRM</title>
+        <meta
+            name="description"
+            content="Functional guide to Horilla CRM data import: the import wizard, template download, file upload, field and value mapping, action configuration, summary and import history."
+        >
+        <link rel="stylesheet" href="../assets/style.css">
+    </head>
+    <body>
+        <div class="page">
+            <header class="doc-header">
+                <nav class="breadcrumbs" aria-label="Breadcrumb">
+                    <a href="../index.html">Horilla CRM Functional Docs</a>
+                    <span aria-hidden="true">/</span>
+                    <span>Settings</span>
+                    <span aria-hidden="true">/</span>
+                    <span aria-current="page">Import Data</span>
+                </nav>
+                <p class="eyebrow">Settings</p>
+                <h1>Import Data</h1>
+                <p class="lead">
+                    Bring external data into the CRM through a step-by-step wizard with field mapping, value mapping and
+                    downloadable templates.
+                </p>
+            </header>
+
+            <main>
+                <section id="introduction">
+                    <h2>Introduction</h2>
+                    <p>
+                        The Import Data module moves external data into the CRM from spreadsheets and other sources. It
+                        supports the <strong>Leads</strong>, <strong>Accounts</strong>, <strong>Contacts</strong> and
+                        <strong>Opportunities</strong> modules and offers a structured import wizard, field mapping,
+                        value mapping for choice fields and a downloadable template generator, with the aim of accurate,
+                        duplicate-free data migration.
+                    </p>
+                </section>
+
+                <section id="key-features">
+                    <h2>Key Features and Functionalities</h2>
+
+                    <h3 id="import-wizard">1.1 Import wizard overview</h3>
+                    <p><strong>Purpose:</strong> guide users step by step through an efficient import.</p>
+                    <p><strong>Access:</strong> <strong>Settings &rarr; Data Management &rarr; Import Data</strong>.</p>
+                    <p>The Import Data interface has two tabs:</p>
+                    <ul>
+                        <li><strong>Import Data:</strong> starts a new import.</li>
+                        <li><strong>Import History:</strong> shows past imports and their logs.</li>
+                    </ul>
+                    <figure>
+                        <img
+                            src="../assets/shots/import-wizard.png"
+                            alt="Import Data page with the Import Data and Import History tabs"
+                            loading="lazy"
+                        >
+                        <figcaption>Import wizard overview.</figcaption>
+                    </figure>
+
+                    <h3 id="download-template">1.2 Download import template</h3>
+                    <p>
+                        <strong>Purpose:</strong> provide a pre-formatted file with the correct column headers for the
+                        chosen module.
+                    </p>
+                    <ol class="steps">
+                        <li>Click <strong>Download Template</strong> on the Import Data page.</li>
+                        <li>Select the <strong>Module</strong> — Lead, Account, Contact, Opportunity and so on.</li>
+                        <li>
+                            Choose which fields to include. Required fields are pre-selected and cannot be deselected.
+                        </li>
+                        <li>Select the file format: <strong>CSV</strong> or <strong>XLSX</strong>.</li>
+                        <li>Click <strong>Download</strong> to get the template.</li>
+                    </ol>
+                    <figure>
+                        <img
+                            src="../assets/shots/import-template.png"
+                            alt="Download import template dialog with module and field selection"
+                            loading="lazy"
+                        >
+                        <figcaption>Downloading an import template.</figcaption>
+                    </figure>
+
+                    <h3 id="upload-file">1.3 Upload file</h3>
+                    <p>
+                        <strong>Purpose:</strong> start the import by choosing a module and uploading the source file.
+                    </p>
+                    <ol class="steps">
+                        <li>Choose the <strong>Module</strong>.</li>
+                        <li>Enter an <strong>Import Name</strong>, for example "Q4 2025 Lead Import".</li>
+                        <li>
+                            Upload the data file. CSV and XLSX files are supported, in any letter case of the extension.
+                            Older <code>.xls</code> files are not offered. A file can be up to 10 MB and 10,000 rows.
+                            CSV files saved by Excel, with a byte order mark or Windows-1252 encoding, are read
+                            correctly.
+                        </li>
+                        <li>Click <strong>Next</strong> once the file has been validated.</li>
+                    </ol>
+                    <figure>
+                        <img
+                            src="../assets/shots/import-upload.png"
+                            alt="Upload file step with module, import name and file picker"
+                            loading="lazy"
+                        >
+                        <figcaption>Uploading the source file.</figcaption>
+                    </figure>
+
+                    <h3 id="map-fields">1.4 Map fields</h3>
+                    <p>
+                        <strong>Purpose:</strong> match the columns in the file to CRM fields. The step shows a list of
+                        fields; click a field to open its card on the side. The card asks “Which column in your file has
+                        the …?”, shows an <strong>Example from File</strong> and has a
+                        <strong>Fallback Value</strong>, used when the file has nothing for the field (the cell is
+                        empty, a value has no match, or no column is selected).
+                    </p>
+                    <div class="table-wrap">
+                        <table>
+                            <thead>
+                                <tr>
+                                    <th>Column</th>
+                                    <th>Contents</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                <tr>
+                                    <td>Field</td>
+                                    <td>Name of the CRM field.</td>
+                                </tr>
+                                <tr>
+                                    <td>Mapped File Column</td>
+                                    <td>Matching column in the uploaded file.</td>
+                                </tr>
+                                <tr>
+                                    <td>Status</td>
+                                    <td>
+                                        Mapping progress for the field: <strong>Auto Mapped</strong>,
+                                        <strong>Mapped</strong>, <strong>Not Mapped</strong>,
+                                        <strong>Using Fallback</strong>, <strong>Mapped + Fallback</strong> or
+                                        <strong>Check values</strong>.
+                                    </td>
+                                </tr>
+                            </tbody>
+                        </table>
+                    </div>
+                    <ul>
+                        <li>
+                            The <strong>Field</strong> and <strong>Excel Column</strong> headings have help icons that
+                            explain them.
+                        </li>
+                        <li>Fields marked with <code>*</code> are required.</li>
+                        <li>Fields whose names match are mapped automatically.</li>
+                        <li>Fields shown as <strong>Not Mapped</strong> need manual mapping or a fallback value.</li>
+                        <li>
+                            Text fields are accepted as they are, even when a column looks like numbers, dates or
+                            emails. Number, date, email, URL, yes/no, relation and required fields are still checked.
+                        </li>
+                        <li>
+                            If a number in the file cannot be read, the fallback value is used. The row fails only when
+                            no fallback is set or the fallback is not a number.
+                        </li>
+                    </ul>
+                    <h4 id="value-reading">How values are read</h4>
+                    <p>
+                        Values are read the way the create form reads them, so the same text gives the same result.
+                    </p>
+                    <ul>
+                        <li>
+                            A date, time or date-time is read in your date, time and date-time format, then the
+                            company's, then ISO. A value that carries its own time zone offset keeps it.
+                        </li>
+                        <li>
+                            Numbers accept <code>1,234.50</code>, <code>1.234,50</code> and <code>12,34,567.89</code>.
+                            <code>5.0</code> reads as 5.
+                        </li>
+                        <li>
+                            An empty Excel cell stays empty, instead of becoming the word &ldquo;nan&rdquo;.
+                        </li>
+                        <li>
+                            Text in any script, such as Malayalam, Arabic or Chinese, is matched as written.
+                        </li>
+                        <li>
+                            Fields with choices work for any field type, and a blank cell never clears a value a record
+                            already has.
+                        </li>
+                    </ul>
+                    <h4 id="match-by">Match by (relation fields)</h4>
+                    <p>
+                        A relation column, such as the owner of a lead or the account of a contact, has a
+                        <strong>Match by</strong> choice on the mapping step.
+                    </p>
+                    <ul>
+                        <li><strong>Name</strong> (the default) matches the record's name.</li>
+                        <li>
+                            <strong>ID</strong> matches the record's ID, so a file of IDs needs no value-by-value
+                            mapping.
+                        </li>
+                        <li>
+                            Some models offer more, such as a user by username or email, a contact or lead by email, or
+                            an account by name. A model that lists nothing offers only Name and ID.
+                        </li>
+                        <li>Changing the choice maps the column's values again.</li>
+                        <li>
+                            A value that matches no record is an error, also when the field can be empty. An empty cell
+                            is still allowed. A name shared by two records is an error that asks you to match by ID or
+                            another unique value.
+                        </li>
+                    </ul>
+                    <h4 id="value-mapping">Value mapping for choice and relation fields</h4>
+                    <ul>
+                        <li>
+                            Appears for fields with fixed choices, such as Lead Source or Industry, and for foreign key
+                            fields.
+                        </li>
+                        <li>The unique values found in the file are listed, each to be mapped to a CRM option.</li>
+                        <li>Values whose names match are mapped automatically.</li>
+                        <li>
+                            Values left unmapped can be assigned manually or allowed to fall back to the fallback value.
+                        </li>
+                    </ul>
+                    <p>
+                        Click <strong>Next</strong> once all required fields are mapped. If the check finds errors,
+                        <strong>Skip Errors &amp; Continue</strong> appears next to <strong>Next</strong>: rows with
+                        those errors are skipped when the import runs and are listed in the error file.
+                    </p>
+                    <figure>
+                        <img
+                            src="../assets/shots/import-map.png"
+                            alt="Field mapping screen matching file headers to CRM fields"
+                            loading="lazy"
+                        >
+                        <figcaption>Mapping fields.</figcaption>
+                    </figure>
+
+                    <h3 id="action-configuration">1.5 Action configuration</h3>
+                    <p><strong>Purpose:</strong> decide how new and existing records are handled.</p>
+                    <div class="table-wrap">
+                        <table>
+                            <thead>
+                                <tr>
+                                    <th>Import option</th>
+                                    <th>Behaviour</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                <tr>
+                                    <td>Create new records</td>
+                                    <td>Adds every row as a new record.</td>
+                                </tr>
+                                <tr>
+                                    <td>Update existing records</td>
+                                    <td>Updates records that already exist.</td>
+                                </tr>
+                                <tr>
+                                    <td>Create and update</td>
+                                    <td>Updates records that match, and creates new ones for the rest.</td>
+                                </tr>
+                            </tbody>
+                        </table>
+                    </div>
+                    <p>
+                        When updating, <strong>How should existing records be found?</strong> is required. Pick the
+                        fields that identify a record, such as Email; a row updates an existing record when these fields
+                        have the same values. Rows with no match are skipped when only updating. Click
+                        <strong>Next</strong> to continue.
+                    </p>
+                    <ul>
+                        <li>
+                            Updating needs the <strong>change</strong> permission as well as add. If the import is
+                            refused, the review page shows why.
+                        </li>
+                        <li>
+                            An update finds records only in the active company and never moves a record to another
+                            company. Text is matched without regard to case.
+                        </li>
+                        <li>A row that repeats another row of the file is reported when you only create records.</li>
+                        <li>
+                            <strong>Time zone of the dates and times in your file</strong> appears on this step only
+                            when a date-time field is mapped. Choose <strong>UTC</strong> (the default, since files from
+                            other systems are usually UTC), <strong>My time zone</strong>, or any other. The times are
+                            stored as UTC. Dates without a time are not shifted. The active company's time zone is used
+                            for company-level defaults.
+                        </li>
+                    </ul>
+                    <p>
+                        Each record is saved like the create form saves it, so workflow rules, history and custom save
+                        logic run, and values are checked for length, email, URL and choices. A bad row shows a clear
+                        message. The company's field requirement settings are enforced, and only fields the mapping step
+                        offers can be set.
+                    </p>
+                    <figure>
+                        <img
+                            src="../assets/shots/import-action.png"
+                            alt="Action configuration step with import options and record match field"
+                            loading="lazy"
+                        >
+                        <figcaption>Action configuration.</figcaption>
+                    </figure>
+
+                    <h3 id="import-summary">1.6 Import summary</h3>
+                    <p><strong>Purpose:</strong> review the settings before the import runs.</p>
+                    <ul>
+                        <li>
+                            The chosen <strong>Module</strong>, the uploaded <strong>File Name</strong> and the selected
+                            <strong>Import Action</strong>.
+                        </li>
+                        <li>The number of fields mapped. Use <strong>Edit</strong> to go back and change a step.</li>
+                    </ul>
+                    <p>Click <strong>Import</strong> to start.</p>
+                    <figure>
+                        <img
+                            src="../assets/shots/import-summary.png"
+                            alt="Import summary showing module, file and mapping counts"
+                            loading="lazy"
+                        >
+                        <figcaption>Import summary.</figcaption>
+                    </figure>
+
+                    <h3 id="import-completion">1.7 Import completion</h3>
+                    <p><strong>Purpose:</strong> report the results once the import has run.</p>
+                    <ul>
+                        <li>
+                            A heading that says <strong>Import completed successfully</strong>,
+                            <strong>Import completed with some errors</strong> or
+                            <strong>No records were imported</strong>.
+                        </li>
+                        <li>
+                            Counts of <strong>Records Created</strong>, <strong>Records Updated</strong> and <strong
+                            >Errors</strong>, with <strong>Rows imported</strong> out of the total.
+                        </li>
+                        <li>
+                            <strong>Errors encountered</strong>: the first few errors, each cut short. The full text is
+                            in the error report, which you can download with <strong>Download Error Report</strong>.
+                        </li>
+                        <li><strong>Import details</strong>: file, module, import action, who imported and when.</li>
+                    </ul>
+                    <p>
+                        One bad row no longer fails the whole import: if the bulk save fails, rows are saved one by one
+                        and only the failing rows are skipped and listed as “Database error”. A file with no data rows
+                        is rejected at upload, and an import that reads zero rows is recorded as failed.
+                    </p>
+                    <p>
+                        Under <strong>What next?</strong> you can click <strong>Import More Data</strong> to start
+                        another import, open the module to review the imported records, or click
+                        <strong>View Import History</strong> for the logs.
+                    </p>
+                    <figure>
+                        <img
+                            src="../assets/shots/import-complete.png"
+                            alt="Import completion screen with statistics and processing summary"
+                            loading="lazy"
+                        >
+                        <figcaption>Import completion.</figcaption>
+                    </figure>
+
+                    <h3 id="import-history">1.8 Import history</h3>
+                    <p><strong>Purpose:</strong> track import activity for review, auditing and error recovery.</p>
+                    <p><strong>Access:</strong> the <strong>Import History</strong> tab on the Import Data page.</p>
+                    <div class="table-wrap">
+                        <table>
+                            <thead>
+                                <tr>
+                                    <th>Detail</th>
+                                    <th>Contents</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                <tr>
+                                    <td>Import Name</td>
+                                    <td>Name given when the import was run.</td>
+                                </tr>
+                                <tr>
+                                    <td>Module</td>
+                                    <td>CRM module the data was imported into.</td>
+                                </tr>
+                                <tr>
+                                    <td>Original Filename</td>
+                                    <td>Name of the uploaded file.</td>
+                                </tr>
+                                <tr>
+                                    <td>Status</td>
+                                    <td>Completed or Failed.</td>
+                                </tr>
+                                <tr>
+                                    <td>Success Rate</td>
+                                    <td>Percentage of rows imported successfully.</td>
+                                </tr>
+                                <tr>
+                                    <td>Duration</td>
+                                    <td>How long the import took.</td>
+                                </tr>
+                                <tr>
+                                    <td>Created At</td>
+                                    <td>Date and time of the import.</td>
+                                </tr>
+                                <tr>
+                                    <td>Created By</td>
+                                    <td>User who ran the import.</td>
+                                </tr>
+                                <tr>
+                                    <td>Imported File</td>
+                                    <td>Download of the original file.</td>
+                                </tr>
+                                <tr>
+                                    <td>Error File</td>
+                                    <td>
+                                        Download containing only the failed rows with their error details, so they can
+                                        be corrected and re-imported.
+                                    </td>
+                                </tr>
+                            </tbody>
+                        </table>
+                    </div>
+                    <figure>
+                        <img
+                            src="../assets/shots/import-history.png"
+                            alt="Import history listing past imports with status and success rate"
+                            loading="lazy"
+                        >
+                        <figcaption>Import history.</figcaption>
+                    </figure>
+                </section>
+            </main>
+
+            <footer class="doc-footer">
+                <span>Horilla CRM – Functional Documentation</span>
+            </footer>
+        </div>
+    </body>
+</html>

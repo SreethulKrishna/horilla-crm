@@ -40,7 +40,7 @@ Key defaults:
 | `permission_required` | `None` | Optional explicit permission(s); otherwise auto add/change permissions. |
 | `check_object_permission` | `True` | Object-level own-permission checks via mixin helpers. |
 | `skip_permission_check` | `False` | Bypass all permission checks when needed. |
-| `single_step_url_name` | `None` | URL config for alternate single-form mode. |
+| `form_mode` | `[]` | Mode switcher entries (see [form_mixin.md](toolkit/form_mixin.md)); empty → Default Form fallback. |
 | `detail_url_name` | `None` | On create success, optional HX redirect target to detail page. |
 | `save_and_new` | `True` | Show/create "save and new" workflow on final step. |
 
@@ -54,7 +54,7 @@ Key defaults:
 - object resolution with safe HTMX reload response,
 - `get_filtered_dynamic_create_fields()` (permission-aware FK/M2M dynamic create),
 - `get_field_permissions()` (field-level visibility/editability map),
-- alternate form URL helper (`get_alternate_form_url`) for single <-> multi switching.
+- `resolve_form_mode()` / `resolve_url_name()` for the form mode switcher.
 
 So `HorillaMultiStepFormView` focuses on **wizard state and save flow**, while common auth/object logic stays centralized.
 
@@ -136,7 +136,11 @@ Final save explicitly handles file fields:
 
 ### Step detection
 
-`get_initial_step()` reads `POST["step"]` with validation and bounds `[1, total_steps]`.
+`get_initial_step()` reads `POST["step"]` with validation and bounds `[1, total_steps]`. A step that is not a number is treated as step 1 everywhere: `get_form_kwargs` reads the posted step once (`posted_step`), `get()` does the same for `?step=` on an edit form, and `form_valid_with_duplicate_check` does too.
+
+### Concrete form + extensions
+
+When `form_class` is set (e.g. `UserFormClass`), `get_form_class()` calls `resolve_form_class()` so `_inherit_form` extensions compose before the wizard runs (e.g. `UserFormClassExtended`).
 
 ### Dynamic form fallback
 
@@ -189,7 +193,7 @@ Adds wizard + UI metadata:
   - `stored_form_data`
   - `stored_files_data`
   - `file_field_states` (existing/new/cleared flags + filename)
-- `single_step_url`
+- `form_mode` (resolved mode switcher list from `resolve_form_mode()`)
 - `view_id`
 - `field_permissions`
 - resolved `form_url` (create or edit endpoint)
@@ -252,20 +256,20 @@ Denied access returns `permission_denied_template` (default `403.html`, modal co
 
 ---
 
-## URLs and alternate form modes
+## URLs and form modes
 
 ### `get_create_url()`
 
 Resolves create URL from `form_url_name` (string or dict `{create, edit}`), else request path.
 
-### `get_single_step_url()`
+### `form_mode` / `resolve_form_mode()`
 
-Uses `single_step_url_name` through mixin helper to generate alternate single-form endpoint.
+Declare alternate UIs (single-step counterpart, Custom Layout from Form Layouts,
+etc.) on `form_mode`. Context key `form_mode` is the resolved list. See
+[form_mixin.md](toolkit/form_mixin.md).
 
-This allows a UI toggle between:
-
-- multi-step wizard (`HorillaMultiStepFormView`)
-- single-step form (`HorillaSingleFormView`)
+This replaces the old `single_step_url_name` / `get_single_step_url()` /
+`get_alternate_form_url` helpers.
 
 ---
 
@@ -280,9 +284,13 @@ This allows a UI toggle between:
 - `fullwidth_fields = ["requirements"]`
 - `dynamic_create_fields = ["lead_status"]`
 - custom `dynamic_create_field_mapping` for lead status defaults
-- `single_step_url_name` mapping
+- `form_mode` with Single-Step / Multi-Step entries (`active` marks the wizard)
 - `detail_url_name = "leads:leads_detail"`
 - step titles for all 4 steps
+- `@method_decorator(transaction.atomic, name="form_valid")` so assignment-rule
+  `on_commit` callbacks run after `save_m2m()` (custom fields readable on create);
+  `LeadsSingleFormView` uses the same decorator — see
+  [assignment_rule.md](../../../../horilla_crm/leads/assignment_rule.md#create-vs-edit-custom-fields-and-post_save-timing)
 
 ### 2) Other apps reusing the same base
 
@@ -304,7 +312,7 @@ This confirms the class is the shared wizard foundation across CRM/core domains.
 ### Example 1: Basic multi-step create/update view
 
 ```python
-from django.contrib.auth.mixins import LoginRequiredMixin
+from horilla.auth.mixins import LoginRequiredMixin
 from django.utils.decorators import method_decorator
 from horilla.utils.decorators import htmx_required, permission_required_or_denied
 from horilla.urls import reverse_lazy
@@ -328,10 +336,24 @@ class TicketFormView(LoginRequiredMixin, HorillaMultiStepFormView):
         "3": "Confirmation",
     }
     form_url_name = {"create": "myapp:ticket_create", "edit": "myapp:ticket_edit"}
-    single_step_url_name = {
-        "create": "myapp:ticket_create_single",
-        "edit": "myapp:ticket_edit_single",
-    }
+    form_mode = [
+        {
+            "title": _("Multi-Step Form"),
+            "url_name": {
+                "create": "myapp:ticket_create",
+                "edit": "myapp:ticket_edit",
+            },
+            "active": True,
+        },
+        {
+            "title": _("Single-Step Form"),
+            "url_name": {
+                "create": "myapp:ticket_create_single",
+                "edit": "myapp:ticket_edit_single",
+            },
+            "active": False,
+        },
+    ]
     detail_url_name = "myapp:ticket_detail"
     fullwidth_fields = ["description"]
     dynamic_create_fields = ["stage"]

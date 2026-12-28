@@ -4,33 +4,31 @@ Jobs detail tab views for the approvals app.
 
 # Third-party imports (Django)
 from django.contrib import messages
-from django.contrib.auth.mixins import LoginRequiredMixin
-from django.contrib.auth.views import redirect_to_login
-from django.views import View
-from django.views.generic import TemplateView
-
-from horilla.contrib.activity.models import Activity
 
 # First party imports (Horilla)
+from horilla.auth.mixins import LoginRequiredMixin, login_redirect
+from horilla.contrib.activity.models import Activity
 from horilla.contrib.generics.views import HorillaListView, HorillaTabView
 from horilla.core.exceptions import ValidationError
 from horilla.db.models import Case, CharField, Value, When
-
-# First party imports (Horilla)
-from horilla.http import HttpResponse
 from horilla.shortcuts import get_object_or_404
 from horilla.urls import reverse_lazy
 from horilla.utils.decorators import htmx_required, method_decorator
 from horilla.utils.translation import gettext_lazy as _
+from horilla.views.generic import TemplateView, View
+from horilla.web import HttpNotFound, ScriptResponse
 
 # Local imports
 from ..models import ApprovalDecision, ApprovalInstance
 from ..utils import (
+    can_change_approval_instance,
+    can_view_approval_instance,
     get_cycle_started_at,
     get_rejected_policy,
     get_waiting_policy,
     is_user_pending_approver,
     safe_content_object,
+    user_has_approval_model_perm,
 )
 from ..views.jobs_detail import ApprovalJobReviewView
 
@@ -38,6 +36,15 @@ from ..views.jobs_detail import ApprovalJobReviewView
 @method_decorator(htmx_required, name="dispatch")
 class ApprovalJobFieldUpdateView(LoginRequiredMixin, View):
     """Inline field update from approval detail page."""
+
+    @staticmethod
+    def _reload_response(pk):
+        """Reload the job detail tab in place, showing any queued messages."""
+        url = reverse_lazy("approvals:approval_job_review_view", kwargs={"pk": pk})
+        return ScriptResponse(
+            msgs=True,
+            extra=f"htmx.ajax('GET', '{url}',{{target:'#mainContent',swap:'outerHTML'}});",
+        )
 
     def post(self, request, pk):
         """Save an inline field edit on the approval job detail page."""
@@ -47,56 +54,73 @@ class ApprovalJobFieldUpdateView(LoginRequiredMixin, View):
             status__in=("pending", "rejected", "approved"),
         )
         if job.status == "pending":
-            if not is_user_pending_approver(job, request.user):
-                return HttpResponse("<script>window.alert('Not allowed');</script>")
+            if not (
+                is_user_pending_approver(job, request.user)
+                or user_has_approval_model_perm(request.user, change=True)
+            ):
+                messages.error(
+                    request, _("You are not the approver for this pending job.")
+                )
+                return self._reload_response(pk)
         elif job.status == "rejected":
             if not (
-                request.user.is_superuser
-                or (job.requested_by_id and job.requested_by_id == request.user.id)
+                (job.requested_by_id and job.requested_by_id == request.user.id)
+                or can_change_approval_instance(request.user, job)
             ):
-                return HttpResponse("<script>window.alert('Not allowed');</script>")
+                messages.error(
+                    request,
+                    _("You do not have permission to edit this rejected record."),
+                )
+                return self._reload_response(pk)
         elif job.status == "approved":
             if not (
-                request.user.is_superuser
-                or (job.requested_by_id and job.requested_by_id == request.user.id)
+                (job.requested_by_id and job.requested_by_id == request.user.id)
+                or can_change_approval_instance(request.user, job)
             ):
-                return HttpResponse("<script>window.alert('Not allowed');</script>")
+                messages.error(
+                    request,
+                    _("You do not have permission to edit this approved record."),
+                )
+                return self._reload_response(pk)
         else:
-            return HttpResponse("<script>window.alert('Not allowed');</script>")
+            messages.error(
+                request, _("This record's approval status does not allow edits.")
+            )
+            return self._reload_response(pk)
         record = safe_content_object(job)
         if record is None:
-            return HttpResponse("<script>window.alert('Record not found');</script>")
+            messages.error(request, _("Record not found."))
+            return self._reload_response(pk)
 
         field_name = (request.POST.get("field_name") or "").strip()
         if not field_name:
-            return HttpResponse("<script>window.alert('Invalid field');</script>")
+            messages.error(request, _("Invalid field."))
+            return self._reload_response(pk)
 
         if job.status == "pending":
             editable_fields = ApprovalJobReviewView._editable_fields_for_job(job)
             if editable_fields is not None and field_name not in editable_fields:
-                return HttpResponse(
-                    "<script>window.alert('Field is not editable');</script>"
-                )
+                messages.error(request, _("Field is not editable."))
+                return self._reload_response(pk)
         elif job.status == "rejected":
             rejected_policy = get_rejected_policy(job)
             rejected_scope = rejected_policy.get("scope", "all_fields")
             rejected_fields = set(rejected_policy.get("fields", []) or [])
             if rejected_scope == "no_fields":
-                return HttpResponse(
-                    "<script>window.alert('Field is not editable');</script>"
-                )
+                messages.error(request, _("Field is not editable."))
+                return self._reload_response(pk)
             if (
                 rejected_scope == "specific_fields"
                 and field_name not in rejected_fields
             ):
-                return HttpResponse(
-                    "<script>window.alert('Field is not editable');</script>"
-                )
+                messages.error(request, _("Field is not editable."))
+                return self._reload_response(pk)
 
         try:
             field = record._meta.get_field(field_name)
         except Exception:
-            return HttpResponse("<script>window.alert('Unknown field');</script>")
+            messages.error(request, _("Unknown field."))
+            return self._reload_response(pk)
 
         raw_value = request.POST.get("value")
         if getattr(field, "many_to_one", False):
@@ -118,33 +142,30 @@ class ApprovalJobFieldUpdateView(LoginRequiredMixin, View):
             record.full_clean()
             record.save()
         except ValidationError:
-            return HttpResponse("<script>window.alert('Invalid value');</script>")
+            messages.error(request, _("Invalid value."))
+            return self._reload_response(pk)
         except Exception:
-            return HttpResponse(
-                "<script>window.alert('Failed to update field');</script>"
-            )
+            messages.error(request, _("Failed to update field."))
+            return self._reload_response(pk)
 
         messages.success(request, _("Field updated successfully."))
-        return HttpResponse(
-            f"<script>htmx.ajax('GET', '{reverse_lazy('approvals:approval_job_review_view', kwargs={'pk': pk})}',"
-            "{target:'#mainContent',swap:'outerHTML'});$('#reloadMessagesButton').click();</script>"
-        )
+        return self._reload_response(pk)
 
 
 @method_decorator(htmx_required, name="dispatch")
-class ApprovalJobDetailTabView(LoginRequiredMixin, HorillaTabView):
+class ApprovalJobDetailTabView(HorillaTabView):
     """Tab container view for the approval job detail page."""
 
     view_id = "approval-job-detail-tab-view"
-    tab_class = "h-[calc(_100vh_-_300px_)] overflow-hidden"
 
     def dispatch(self, request, *args, **kwargs):
         """Ensure the user is authenticated before rendering tabs."""
         if not request.user.is_authenticated:
-            return redirect_to_login(request.get_full_path())
+            return login_redirect(request)
         return TemplateView.dispatch(self, request, *args, **kwargs)
 
     def setup(self, request, *args, **kwargs):
+        """Configure approval job detail tabs."""
         super().setup(request, *args, **kwargs)
         self.tabs = [
             {
@@ -178,13 +199,22 @@ class ApprovalJobDetailDetailsTabView(LoginRequiredMixin, TemplateView):
         context = super().get_context_data(**kwargs)
         pk = self.request.GET.get("pk")
         job = get_object_or_404(ApprovalInstance, pk=pk)
+        user = self.request.user
+        if not (
+            can_view_approval_instance(user, job)
+            or (job.requested_by_id and job.requested_by_id == user.id)
+        ):
+            raise HttpNotFound(_("You do not have access to this approval job."))
         record = safe_content_object(job)
         policy = get_waiting_policy(job)
         editable_fields = ApprovalJobReviewView._editable_fields_for_job(job)
         body = ApprovalJobReviewView._detail_tab_body(record)
         field_permissions = {}
-        editable_now = job.status == "pending"
-        for _, field_name in body:
+        editable_now = job.status == "pending" and (
+            is_user_pending_approver(job, user)
+            or user_has_approval_model_perm(user, change=True)
+        )
+        for _label, field_name in body:
             if not editable_now:
                 field_permissions[field_name] = "readonly"
             elif editable_fields is None:
@@ -193,6 +223,7 @@ class ApprovalJobDetailDetailsTabView(LoginRequiredMixin, TemplateView):
                 field_permissions[field_name] = "readwrite"
             else:
                 field_permissions[field_name] = "readonly"
+        has_editable_field = "readwrite" in field_permissions.values()
         context.update(
             {
                 "job": job,
@@ -203,7 +234,7 @@ class ApprovalJobDetailDetailsTabView(LoginRequiredMixin, TemplateView):
                 "model_name": record._meta.model_name if record else "",
                 "edit_field": True,
                 "non_editable_fields": [],
-                "can_update": editable_now,
+                "can_update": has_editable_field,
                 "pipeline_field": None,
                 "editable_scope": policy.get("scope", "no_fields"),
                 "editable_fields": policy.get("fields", []) or [],
@@ -229,26 +260,21 @@ class ApprovalJobDetailTimelineTabView(LoginRequiredMixin, HorillaListView):
     bulk_delete_enabled = False
     filterset_class = None
     enable_sorting = False
-    table_width = False
-    table_height_as_class = "h-[calc(_100vh_-_520px_)]"
     columns = [
-        (_("Step"), "step"),
+        "step",
         (_("Cycle"), "cycle_label"),
-        (_("Decision"), "get_decision_display"),
-        (_("Decided By"), "decided_by"),
-        (_("Comment"), "comment"),
-        (_("Decided At"), "decided_at"),
+        "get_decision_display",
+        "decided_by",
+        "comment",
+        "decided_at",
     ]
 
     def get_queryset(self):
         pk = self.request.GET.get("pk")
         job = get_object_or_404(ApprovalInstance, pk=pk)
         user = self.request.user
-        allowed = (
-            user.is_superuser
-            or is_user_pending_approver(job, user)
-            or (job.requested_by_id and job.requested_by_id == user.id)
-            or ApprovalDecision.objects.filter(instance=job, decided_by=user).exists()
+        allowed = can_view_approval_instance(user, job) or (
+            job.requested_by_id and job.requested_by_id == user.id
         )
         if not allowed:
             return ApprovalDecision.objects.none()
@@ -290,16 +316,14 @@ class ApprovalJobDetailTasksTabView(LoginRequiredMixin, HorillaListView):
     bulk_delete_enabled = False
     filterset_class = None
     enable_sorting = False
-    table_width = False
-    table_height_as_class = "h-[calc(_100vh_-_520px_)]"
     search_url = reverse_lazy("approvals:approval_job_detail_tasks_tab_view")
     main_url = reverse_lazy("approvals:approval_job_detail_tasks_tab_view")
     view_id = "approval-job-tasks-list"
     columns = [
-        (_("Subject"), "subject"),
-        (_("Status"), "get_status_update_html"),
-        (_("Priority"), "get_task_priority_display"),
-        (_("Due Date"), "due_datetime"),
+        "subject",
+        ("status", "get_status_update_html"),
+        "get_task_priority_display",
+        "due_datetime",
     ]
     col_attrs = [
         {
@@ -319,7 +343,13 @@ class ApprovalJobDetailTasksTabView(LoginRequiredMixin, HorillaListView):
         if not hasattr(self, "_tasks_cache"):
             pk = self.request.GET.get("pk")
             job = get_object_or_404(ApprovalInstance, pk=pk)
-            tasks = list(ApprovalJobReviewView._related_tasks(job))
+            user = self.request.user
+            if can_view_approval_instance(user, job) or (
+                job.requested_by_id and job.requested_by_id == user.id
+            ):
+                tasks = list(ApprovalJobReviewView._related_tasks(job))
+            else:
+                tasks = []
 
             class _ListQuerysetProxy(list):
                 """Thin list proxy that satisfies HorillaListView's queryset API."""

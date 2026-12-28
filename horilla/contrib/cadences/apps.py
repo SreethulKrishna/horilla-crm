@@ -27,5 +27,7 @@ class CadencesConfig(AppLauncher):
         "registration",
         "signals",
         "menu",
-        "inject",
+        "view_extensions",
     ]
+
+    celery_schedule_module = "celery_schedules"

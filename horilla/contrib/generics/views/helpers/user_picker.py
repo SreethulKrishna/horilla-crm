@@ -11,17 +11,70 @@ import importlib
 import logging
 
 # Third-party imports (Django)
-from django.contrib.auth.mixins import LoginRequiredMixin
 from django.core.paginator import Paginator
-from django.views import View
+from django.db.models import BooleanField, Case, Q, Value, When
+
+from horilla.apps import apps
 
 # First party imports (Horilla)
-from horilla.apps import apps
-from horilla.http import HttpResponse
+from horilla.auth.mixins import LoginRequiredMixin
+from horilla.contrib.utils.middlewares import get_active_company
 from horilla.shortcuts import render
 from horilla.utils.choices import FIELD_TYPE_MAP
+from horilla.utils.decorators import htmx_required, method_decorator
+from horilla.views.generic import View
+from horilla.web import HttpResponse, JsonResponse
 
 logger = logging.getLogger(__name__)
+
+# Fields that must never be exposed or filterable through the generic user
+# picker, regardless of which model it is wired up to (credentials, auth
+# tokens and login metadata are not meant to be searchable/listable here).
+PICKER_EXCLUDED_FIELDS = {
+    "profile",
+    "password",
+    "last_login",
+    "date_joined",
+    "username",
+    "is_staff",
+    "groups",
+    "user_permissions",
+}
+
+
+def _load_form_class(form_class_path):
+    """Import an allow-listed form class from a dotted path, or return None."""
+    from .select2 import _is_allowed_import_module_path
+
+    form_class_path = (form_class_path or "").strip()
+    if not form_class_path or "." not in form_class_path:
+        return None
+    module_path, class_name = form_class_path.rsplit(".", 1)
+    if not _is_allowed_import_module_path(module_path):
+        return None
+    try:
+        return getattr(importlib.import_module(module_path), class_name, None)
+    except Exception:
+        return None
+
+
+def _picker_access(request, model):
+    """
+    Return (allowed, can_view, form_class) for the requested picker model.
+
+    Allowed only for a superuser, a user with view / view_own on the model, or a
+    user using a form (add/change rights on the form's model) for the field.
+    """
+    from .select2 import _can_use_form_for_model, _can_view_model
+
+    user = request.user
+    can_view = bool(user.is_superuser or _can_view_model(user, model))
+    form_class = _load_form_class(request.GET.get("form_class"))
+    field_name = request.GET.get("field_name", "").strip()
+    via_form = bool(
+        form_class and field_name and _can_use_form_for_model(user, form_class)
+    )
+    return (can_view or via_form), can_view, form_class
 
 
 def _get_model_fields(model):
@@ -29,12 +82,14 @@ def _get_model_fields(model):
     from horilla.contrib.generics.filters import HorillaFilterSet
 
     fields = []
-    for field in model._meta.fields:
+    for field in list(model._meta.fields) + list(model._meta.many_to_many):
+        if field.name in PICKER_EXCLUDED_FIELDS:
+            continue
         field_class = field.__class__.__name__
         if field.choices:
             ftype = "choice"
             choices = [{"value": v, "label": l} for v, l in field.choices]
-        elif field_class == "ForeignKey":
+        elif field_class in ("ForeignKey", "ManyToManyField"):
             ftype = "foreignkey"
             choices = []
         elif field_class == "DateTimeField":
@@ -57,7 +112,7 @@ def _get_model_fields(model):
         fields.append(
             {
                 "name": field.name,
-                "verbose_name": str(field.verbose_name).title(),
+                "verbose_name": str(field.verbose_name),
                 "type": ftype,
                 "choices": choices,
                 "operators": operators,
@@ -74,75 +129,131 @@ def _get_model_fields(model):
     return fields
 
 
-def _apply_filters(queryset, request):
-    """Apply field/operator/value triples from GET params to queryset."""
-    from django.db.models import Q
+def _build_row_q(model, fname, op, index, values, starts, ends):
+    """Build a Q object for one filter row, or None if the row can't be built."""
+    from horilla.contrib.generics.filters import STRING_LIKE_FIELDS
 
-    from horilla.contrib.generics.filters import OPERATOR_CHOICES, STRING_LIKE_FIELDS
+    if op == "ne":
+        v = values[index] if index < len(values) else None
+        if v is None:
+            return None
+        if _is_choice_or_fk(model, fname):
+            value_list = [x for x in v.split(",") if x]
+            return ~Q(**{f"{fname}__in": value_list}) if value_list else None
+        return ~Q(**{fname: v})
+    if op == "between":
+        s = starts[index] if index < len(starts) else None
+        e = ends[index] if index < len(ends) else None
+        if s and e:
+            return Q(**{f"{fname}__gte": s, f"{fname}__lte": e})
+        if s:
+            return Q(**{f"{fname}__gte": s})
+        if e:
+            return Q(**{f"{fname}__lte": e})
+        return None
+    if op == "isnull":
+        try:
+            fobj = model._meta.get_field(fname)
+        except Exception:
+            fobj = None
+        if fobj is not None and isinstance(fobj, STRING_LIKE_FIELDS):
+            return Q(**{f"{fname}__isnull": True}) | Q(**{f"{fname}__exact": ""})
+        return Q(**{f"{fname}__isnull": True})
+    if op == "isnotnull":
+        try:
+            fobj = model._meta.get_field(fname)
+        except Exception:
+            fobj = None
+        if fobj is not None and isinstance(fobj, STRING_LIKE_FIELDS):
+            return ~Q(**{f"{fname}__isnull": True}) & ~Q(**{f"{fname}__exact": ""})
+        return Q(**{f"{fname}__isnull": False})
+    return None
+
+
+def _is_choice_or_fk(model, fname):
+    """True when the field is a choices field, a ForeignKey or a many-to-many."""
+    try:
+        fobj = model._meta.get_field(fname)
+    except Exception:
+        return False
+    return bool(fobj.choices) or fobj.__class__.__name__ in (
+        "ForeignKey",
+        "ManyToManyField",
+    )
+
+
+def _apply_filters(queryset, request):
+    """Apply field/operator/value/logic rows from GET params to queryset (AND/OR combined)."""
+    from horilla.contrib.generics.filters import (
+        OPERATOR_CHOICES,
+        RELATIVE_DATE_OPERATORS,
+        HorillaFilterSet,
+    )
 
     valid_operators = {op for ops in OPERATOR_CHOICES.values() for op, _ in ops}
+    valid_logics = {"AND", "OR"}
 
     fields = request.GET.getlist("field")
     operators = request.GET.getlist("operator")
     values = request.GET.getlist("value")
     starts = request.GET.getlist("start_value")
     ends = request.GET.getlist("end_value")
+    logics = request.GET.getlist("logic")
 
     model = queryset.model
+    combined_q = None
 
     for i, (fname, op) in enumerate(zip(fields, operators)):
         if not fname or op not in valid_operators:
             continue
+        if fname in PICKER_EXCLUDED_FIELDS:
+            continue
         try:
-            if op == "ne":
+            if op in RELATIVE_DATE_OPERATORS:
+                queryset = HorillaFilterSet()._apply_relative_date_filter(
+                    queryset, fname, op
+                )
+                continue
+            if op not in ("ne", "between", "isnull", "isnotnull"):
                 v = values[i] if i < len(values) else None
-                if v is not None:
-                    queryset = queryset.exclude(**{fname: v})
-            elif op == "between":
-                s = starts[i] if i < len(starts) else None
-                e = ends[i] if i < len(ends) else None
-                if s and e:
-                    queryset = queryset.filter(
-                        **{f"{fname}__gte": s, f"{fname}__lte": e}
-                    )
-                elif s:
-                    queryset = queryset.filter(**{f"{fname}__gte": s})
-                elif e:
-                    queryset = queryset.filter(**{f"{fname}__lte": e})
-            elif op == "isnull":
-                try:
-                    fobj = model._meta.get_field(fname)
-                    if isinstance(fobj, STRING_LIKE_FIELDS):
-                        queryset = queryset.filter(
-                            Q(**{f"{fname}__isnull": True})
-                            | Q(**{f"{fname}__exact": ""})
-                        )
+                if v is not None and op == "exact" and _is_choice_or_fk(model, fname):
+                    # Multi-select values arrive comma-joined in a single "value"
+                    value_list = [x for x in v.split(",") if x]
+                    if not value_list:
+                        row_q = None
+                    elif len(value_list) > 1:
+                        row_q = Q(**{f"{fname}__in": value_list})
                     else:
-                        queryset = queryset.filter(**{f"{fname}__isnull": True})
-                except Exception:
-                    queryset = queryset.filter(**{f"{fname}__isnull": True})
-            elif op == "isnotnull":
-                try:
-                    fobj = model._meta.get_field(fname)
-                    if isinstance(fobj, STRING_LIKE_FIELDS):
-                        queryset = queryset.filter(
-                            ~Q(**{f"{fname}__isnull": True})
-                            & ~Q(**{f"{fname}__exact": ""})
-                        )
-                    else:
-                        queryset = queryset.filter(**{f"{fname}__isnull": False})
-                except Exception:
-                    queryset = queryset.filter(**{f"{fname}__isnull": False})
+                        row_q = Q(**{f"{fname}__exact": value_list[0]})
+                else:
+                    row_q = Q(**{f"{fname}__{op}": v}) if v is not None else None
             else:
-                v = values[i] if i < len(values) else None
-                if v is not None:
-                    queryset = queryset.filter(**{f"{fname}__{op}": v})
+                row_q = _build_row_q(model, fname, op, i, values, starts, ends)
         except Exception:
-            pass
+            continue
+
+        if row_q is None:
+            continue
+
+        logic = logics[i] if i < len(logics) else "AND"
+        if logic not in valid_logics:
+            logic = "AND"
+
+        if combined_q is None:
+            combined_q = row_q
+        elif logic == "OR":
+            combined_q = combined_q | row_q
+        else:
+            combined_q = combined_q & row_q
+
+    if combined_q is not None:
+        # distinct(): many-to-many joins can repeat the same row
+        queryset = queryset.filter(combined_q).distinct()
 
     return queryset
 
 
+@method_decorator(htmx_required, name="dispatch")
 class UserPickerModalView(LoginRequiredMixin, View):
     """Returns full modal content for the user picker, loaded into horillaModalBox via hx-get."""
 
@@ -154,19 +265,25 @@ class UserPickerModalView(LoginRequiredMixin, View):
         field_label = request.GET.get("field_label", "Select")
         form_class = request.GET.get("form_class", "")
         field_name = request.GET.get("field_name", "")
+        object_id = request.GET.get("object_id", "")
 
         try:
-            apps.get_model(app_label=app_label, model_name=model_name)
+            model = apps.get_model(app_label=app_label, model_name=model_name)
         except LookupError:
             return HttpResponse("Model not found", status=404)
+
+        allowed, _, _ = _picker_access(request, model)
+        if not allowed:
+            return HttpResponse("Forbidden", status=403)
 
         extra_qs = ""
         if form_class and field_name:
             from urllib.parse import urlencode
 
-            extra_qs = "?" + urlencode(
-                {"form_class": form_class, "field_name": field_name}
-            )
+            qs_params = {"form_class": form_class, "field_name": field_name}
+            if object_id:
+                qs_params["object_id"] = object_id
+            extra_qs = "?" + urlencode(qs_params)
 
         context = {
             "field_id": field_id,
@@ -179,44 +296,80 @@ class UserPickerModalView(LoginRequiredMixin, View):
         return render(request, "partials/user_picker_modal.html", context)
 
 
+@method_decorator(htmx_required, name="dispatch")
 class UserPickerListView(LoginRequiredMixin, View):
     """
     HTMX endpoint: returns a paginated HTML list of model items for the user picker modal.
     Accepts: search, field[], operator[], value[], start_value[], end_value[], page.
     """
 
-    def _resolve_queryset(self, request, model):
-        """Try to get a filtered queryset from the form field's queryset, fall back to all()."""
-        from .select2 import _is_allowed_import_module_path
+    def _resolve_queryset(self, request, model, can_view, form_class):
+        """
+        Return the queryset to list, or None when it cannot be served safely.
 
-        form_class_path = request.GET.get("form_class", "").strip()
+        Prefers the form field's queryset; otherwise falls back to the model's
+        records, which requires view permission. Always scoped to the user's
+        active company.
+        """
         field_name = request.GET.get("field_name", "").strip()
-        if form_class_path and field_name:
+        object_id = request.GET.get("object_id", "").strip()
+        active_company = get_active_company(request)
+        qs = None
+
+        if form_class and field_name:
             try:
-                module_path, class_name = form_class_path.rsplit(".", 1)
-                if _is_allowed_import_module_path(module_path):
-                    module = importlib.import_module(module_path)
-                    form_class = getattr(module, class_name)
-                    form = form_class(request=request)
-                    if field_name in form.fields:
-                        qs = getattr(form.fields[field_name], "queryset", None)
-                        if qs is not None:
-                            return qs
+                form_kwargs = {"request": request}
+                if (
+                    object_id
+                    and hasattr(form_class, "_meta")
+                    and hasattr(form_class._meta, "model")
+                ):
+                    parent_model = form_class._meta.model
+                    try:
+                        instance_qs = parent_model.all_objects.all()
+                        try:
+                            parent_model._meta.get_field("company")
+                            instance_qs = instance_qs.filter(company=active_company)
+                        except Exception:
+                            pass
+                        form_kwargs["instance"] = instance_qs.get(pk=object_id)
+                    except (parent_model.DoesNotExist, ValueError):
+                        pass
+                form = form_class(**form_kwargs)
+                if field_name in form.fields:
+                    qs = getattr(form.fields[field_name], "queryset", None)
             except Exception as e:
                 logger.debug("[UserPicker] Could not resolve queryset from form: %s", e)
-        return model.objects.all()
 
-    def get(self, request, **kwargs):
-        """Return a paginated HTML list slice for the picker, with search and filters applied."""
-        app_label = kwargs.get("app_label")
-        model_name = kwargs.get("model_name")
+        if qs is not None:
+            qs_model = qs.model
+            if not (issubclass(qs_model, model) or issubclass(model, qs_model)):
+                return None
+        else:
+            if not can_view:
+                return None
+            qs = model.objects.all()
+            if not request.user.is_superuser and not request.user.has_perm(
+                f"{model._meta.app_label}.view_{model._meta.model_name}"
+            ):
+                # view_own only: restrict to own / subordinates' records.
+                from .queryset_utils import filter_viewable_queryset
 
-        try:
-            model = apps.get_model(app_label=app_label, model_name=model_name)
-        except LookupError:
-            return HttpResponse("Model not found", status=404)
+                qs = filter_viewable_queryset(request.user, model, qs)
 
-        queryset = self._resolve_queryset(request, model)
+        if active_company:
+            try:
+                model._meta.get_field("company")
+                qs = qs.filter(company=active_company)
+            except Exception:
+                pass
+        return qs
+
+    def _filtered_queryset(self, request, model, can_view, form_class):
+        """Resolve the base queryset and apply search + filters from the request."""
+        queryset = self._resolve_queryset(request, model, can_view, form_class)
+        if queryset is None:
+            return None
 
         # Apply search
         search = request.GET.get("search", "").strip()
@@ -228,6 +381,45 @@ class UserPickerListView(LoginRequiredMixin, View):
 
         # Apply filters
         queryset = _apply_filters(queryset, request)
+        return queryset
+
+    def get(self, request, **kwargs):
+        """Return a paginated HTML list slice for the picker, with search and filters applied."""
+        app_label = kwargs.get("app_label")
+        model_name = kwargs.get("model_name")
+
+        try:
+            model = apps.get_model(app_label=app_label, model_name=model_name)
+        except LookupError:
+            return HttpResponse("Model not found", status=404)
+
+        allowed, can_view, form_class = _picker_access(request, model)
+        if not allowed:
+            return HttpResponse("Forbidden", status=403)
+
+        queryset = self._filtered_queryset(request, model, can_view, form_class)
+        if queryset is None:
+            return HttpResponse("Forbidden", status=403)
+
+        # Return every id/text matching the current search + filters (no pagination),
+        # used by "select all" so it can select beyond the currently loaded page.
+        if request.GET.get("all_ids") == "true":
+            items = [{"id": obj.pk, "text": str(obj)} for obj in queryset]
+            return JsonResponse({"items": items})
+
+        # Show the already-selected items first when the modal opens
+        selected_ids = [
+            x for x in request.GET.get("selected", "").split(",") if x.strip()
+        ]
+        if selected_ids:
+            ordering = list(queryset.query.order_by) or list(model._meta.ordering)
+            queryset = queryset.annotate(
+                _up_selected=Case(
+                    When(pk__in=selected_ids, then=Value(0)),
+                    default=Value(1),
+                    output_field=BooleanField(),
+                )
+            ).order_by("_up_selected", *(ordering or ["pk"]))
 
         # Pagination
         per_page = 20
@@ -250,6 +442,7 @@ class UserPickerListView(LoginRequiredMixin, View):
         return render(request, "partials/user_picker_list.html", context)
 
 
+@method_decorator(htmx_required, name="dispatch")
 class UserPickerFilterView(LoginRequiredMixin, View):
     """
     HTMX endpoint for the user picker modal filter panel.
@@ -266,6 +459,11 @@ class UserPickerFilterView(LoginRequiredMixin, View):
         except LookupError:
             return HttpResponse("Model not found", status=404)
 
+        from .select2 import _can_view_model
+
+        if not (request.user.is_superuser or _can_view_model(request.user, model)):
+            return HttpResponse("Forbidden", status=403)
+
         filter_url = request.path
         filter_fields = _get_model_fields(model)
 
@@ -279,6 +477,7 @@ class UserPickerFilterView(LoginRequiredMixin, View):
                         "field": None,
                         "operator": None,
                         "value": None,
+                        "logic": "AND",
                         "operators": [],
                         "type": None,
                         "choices": [],
@@ -286,6 +485,7 @@ class UserPickerFilterView(LoginRequiredMixin, View):
                 ],
                 "filter_fields": filter_fields,
                 "up_filter_url": filter_url,
+                "is_appended_row": True,
             }
             return render(request, "partials/user_picker_filter_row.html", context)
 
@@ -330,6 +530,7 @@ class UserPickerFilterView(LoginRequiredMixin, View):
                     "field": None,
                     "operator": None,
                     "value": None,
+                    "logic": "AND",
                     "operators": [],
                     "type": None,
                     "choices": [],

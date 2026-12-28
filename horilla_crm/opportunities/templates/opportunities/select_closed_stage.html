@@ -1,17 +1,11 @@
-{% load static i18n %}
-
 <div class="p-5 relative bg-white rounded-lg shadow-sm w-fit min-w-full">
-    <div class="flex justify-between items-center mb-4">
-        <h2 class="text-md font-semibold">{% trans "Select Closed Stage" %}</h2>
-        <button type="button" onclick="closeModal()" class="text-gray-500 hover:text-red-500 text-xl cursor-pointer">
-            <img src="{% static 'assets/icons/close.svg' %}" alt="{% trans 'Close' %}">
-        </button>
-    </div>
+    {% modal_header _("Select Closed Stage") %}
 
     <form
         hx-post="{% url 'opportunities:select_closed_stage' opportunity.pk %}"
-        hx-target="#modalBox"
-        hx-swap="innerHTML"
+        hx-target="body"
+        hx-swap="beforeend"
+        hx-on::before-request="if (!this.querySelector('input[name=stage_id]:checked')) { event.preventDefault(); this.querySelector('#stage-error').classList.remove('hidden'); }"
     >
         {% csrf_token %}
 
@@ -26,6 +20,10 @@
                 </div>
             {% endif %}
 
+            <p id="stage-error" class="hidden text-sm text-red-600 mb-3">
+                {% trans "Please select Closed Won or Closed Lost." %}
+            </p>
+
             <div class="space-y-3">
                 {% if closed_won_stage %}
                     <div class="p-4 border border-dark-50 rounded-lg hover:border-primary-600 transition duration-300">
@@ -36,10 +34,9 @@
                                     type="radio"
                                     name="stage_id"
                                     value="{{ closed_won_stage.id }}"
-                                    {% if current_stage_id == closed_won_stage.id %}
+                                    {% if current_stage_id != closed_lost_stage.id %}
                                         checked
                                     {% endif %}
-                                    required
                                 >
                                 <span class="custom-radio"></span>
                                 <div class="flex-1">
@@ -47,12 +44,8 @@
                                         {{ closed_won_stage.name }}
                                     </div>
                                 </div>
-                                <div class="ml-4 flex items-center gap-2">
-                                    <span
-                                        class="inline-flex items-center px-3 py-1 rounded-full text-xs font-medium bg-green-100 text-green-800"
-                                    >
-                                        {% trans "Won" %}
-                                    </span>
+                                <div class="ms-4 flex items-center gap-2">
+                                    {% status_badge _("Won") variant="success" %}
                                 </div>
                             </label>
                         </div>
@@ -71,7 +64,6 @@
                                     {% if current_stage_id == closed_lost_stage.id %}
                                         checked
                                     {% endif %}
-                                    required
                                 >
                                 <span class="custom-radio"></span>
                                 <div class="flex-1">
@@ -79,12 +71,8 @@
                                         {{ closed_lost_stage.name }}
                                     </div>
                                 </div>
-                                <div class="ml-4 flex items-center gap-2">
-                                    <span
-                                        class="inline-flex items-center px-3 py-1 rounded-full text-xs font-medium bg-red-100 text-red-800"
-                                    >
-                                        {% trans "Lost" %}
-                                    </span>
+                                <div class="ms-4 flex items-center gap-2">
+                                    {% status_badge _("Lost") variant="danger" %}
                                 </div>
                             </label>
                         </div>
@@ -107,7 +95,7 @@
                     type="submit"
                     class="px-4 py-2 text-sm font-medium text-white bg-primary-600 rounded-md hover:bg-primary-700 transition duration-300"
                 >
-                    {% trans "Update Stage" %}
+                    {% trans "Close Opportunity" %}
                 </button>
             {% endif %}
         </div>
@@ -122,6 +110,7 @@
         radioButtons.forEach(function(radio) {
             // Update visual state on change
             radio.addEventListener('change', function() {
+                document.getElementById('stage-error')?.classList.add('hidden');
                 updateSelectedState();
             });
 
@@ -144,7 +133,7 @@
                     container.classList.remove('border-gray-200');
 
                     // Ensure checkmark icon is visible
-                    let rightDiv = container.querySelector('.ml-4');
+                    let rightDiv = container.querySelector('.ms-4');
                     if (rightDiv && !rightDiv.querySelector('.fa-circle-check')) {
                         const checkIcon = document.createElement('i');
                         checkIcon.className = 'fa-solid fa-circle-check text-primary-600 text-xl';
@@ -157,8 +146,8 @@
                         const existingBadge = titleDiv.querySelector('span.bg-primary-600');
                         if (!existingBadge) {
                             const badge = document.createElement('span');
-                            badge.className = 'inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-primary-600 text-white ml-2';
-                            badge.innerHTML = '<i class="fa-solid fa-check-circle mr-1"></i> Selected';
+                            badge.className = 'inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-primary-600 text-white ms-2';
+                            badge.innerHTML = '<i class="fa-solid fa-check-circle me-1"></i> Selected';
                             titleDiv.appendChild(badge);
                         }
                     }
@@ -167,7 +156,7 @@
                     container.classList.add('border-gray-200');
 
                     // Remove checkmark icon if not selected
-                    const checkIcon = container.querySelector('.ml-4 .fa-circle-check');
+                    const checkIcon = container.querySelector('.ms-4 .fa-circle-check');
                     if (checkIcon) checkIcon.remove();
 
                     // Remove selected badge if not selected

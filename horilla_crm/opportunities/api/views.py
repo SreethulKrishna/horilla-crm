@@ -5,13 +5,21 @@ This module mirrors core API patterns including search, filtering,
 bulk update, bulk delete, permissions, and documentation.
 """
 
+# Third-party imports (other)
 from drf_yasg import openapi
 from rest_framework import permissions, viewsets
 from rest_framework.decorators import action
 from rest_framework.response import Response
 
-from horilla.contrib.core.api.mixins import BulkOperationsMixin, SearchFilterMixin
-from horilla.contrib.core.api.permissions import IsCompanyMember
+# First party imports (Horilla)
+from horilla.api.mixins import (
+    BulkOperationsMixin,
+    SearchFilterMixin,
+    scope_queryset_to_permission,
+)
+from horilla.api.permissions import HorillaModelPermissions, IsCompanyMember
+
+# Local imports
 from horilla_crm.opportunities.api.serializers import (
     DefaultOpportunityMemberSerializer,
     OpportunitySerializer,
@@ -22,6 +30,7 @@ from horilla_crm.opportunities.api.serializers import (
 from horilla_crm.opportunities.models import (
     DefaultOpportunityMember,
     Opportunity,
+    OpportunitySettings,
     OpportunityStage,
     OpportunityTeam,
     OpportunityTeamMember,
@@ -43,9 +52,14 @@ class OpportunityStageViewSet(
 
     queryset = OpportunityStage.objects.all()
     serializer_class = OpportunityStageSerializer
-    permission_classes = [permissions.IsAuthenticated, IsCompanyMember]
+    permission_classes = [
+        permissions.IsAuthenticated,
+        IsCompanyMember,
+        HorillaModelPermissions,
+    ]
+    scope_list_to_view_permission = True
     search_fields = ["name"]
-    filterset_fields = ["stage_type", "is_final", "company"]
+    filterset_fields = ["stage_type", "company"]
 
 
 class OpportunityViewSet(SearchFilterMixin, BulkOperationsMixin, viewsets.ModelViewSet):
@@ -53,7 +67,12 @@ class OpportunityViewSet(SearchFilterMixin, BulkOperationsMixin, viewsets.ModelV
 
     queryset = Opportunity.objects.all()
     serializer_class = OpportunitySerializer
-    permission_classes = [permissions.IsAuthenticated, IsCompanyMember]
+    permission_classes = [
+        permissions.IsAuthenticated,
+        IsCompanyMember,
+        HorillaModelPermissions,
+    ]
+    scope_list_to_view_permission = True
     search_fields = ["name", "tracking_number", "order_number"]
     filterset_fields = [
         "stage",
@@ -68,7 +87,11 @@ class OpportunityViewSet(SearchFilterMixin, BulkOperationsMixin, viewsets.ModelV
     def team_members(self, request, pk=None):
         """Get team members for an opportunity"""
         opportunity = self.get_object()
-        team_members = OpportunityTeamMember.objects.filter(opportunity=opportunity)
+        team_members = scope_queryset_to_permission(
+            OpportunityTeamMember.objects.filter(opportunity=opportunity),
+            request.user,
+            "view",
+        )
         serializer = OpportunityTeamMemberSerializer(team_members, many=True)
         return Response(serializer.data)
 
@@ -80,7 +103,14 @@ class OpportunityTeamViewSet(
 
     queryset = OpportunityTeam.objects.all()
     serializer_class = OpportunityTeamSerializer
-    permission_classes = [permissions.IsAuthenticated, IsCompanyMember]
+    permission_classes = [
+        permissions.IsAuthenticated,
+        IsCompanyMember,
+        HorillaModelPermissions,
+    ]
+    # Supporting model with no permissions of its own: see horilla.api.permissions.
+    permission_model = OpportunitySettings
+    scope_list_to_view_permission = True
     search_fields = ["team_name"]
     filterset_fields = ["owner", "company"]
 
@@ -88,7 +118,9 @@ class OpportunityTeamViewSet(
     def team_members(self, request, pk=None):
         """Get default team members for a team"""
         team = self.get_object()
-        members = DefaultOpportunityMember.objects.filter(team=team)
+        members = scope_queryset_to_permission(
+            DefaultOpportunityMember.objects.filter(team=team), request.user, "view"
+        )
         serializer = DefaultOpportunityMemberSerializer(members, many=True)
         return Response(serializer.data)
 
@@ -100,7 +132,14 @@ class OpportunityTeamMemberViewSet(
 
     queryset = OpportunityTeamMember.objects.all()
     serializer_class = OpportunityTeamMemberSerializer
-    permission_classes = [permissions.IsAuthenticated, IsCompanyMember]
+    permission_classes = [
+        permissions.IsAuthenticated,
+        IsCompanyMember,
+        HorillaModelPermissions,
+    ]
+    # Supporting model with no permissions of its own: see horilla.api.permissions.
+    permission_parent_field = "opportunity"
+    scope_list_to_view_permission = True
     search_fields = ["user__first_name", "user__last_name", "team_role"]
     filterset_fields = [
         "opportunity",
@@ -118,7 +157,14 @@ class DefaultOpportunityMemberViewSet(
 
     queryset = DefaultOpportunityMember.objects.all()
     serializer_class = DefaultOpportunityMemberSerializer
-    permission_classes = [permissions.IsAuthenticated, IsCompanyMember]
+    permission_classes = [
+        permissions.IsAuthenticated,
+        IsCompanyMember,
+        HorillaModelPermissions,
+    ]
+    # Supporting model with no permissions of its own: see horilla.api.permissions.
+    permission_model = OpportunitySettings
+    scope_list_to_view_permission = True
     search_fields = ["user__first_name", "user__last_name", "team_role"]
     filterset_fields = [
         "team",

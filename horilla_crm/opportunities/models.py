@@ -4,11 +4,9 @@ Opportunities module models.
 
 # Third-party imports (Django)
 from django.core.validators import EmailValidator, MaxValueValidator, MinValueValidator
-from django.db import transaction
-from django.db.models.signals import post_delete, pre_save
 from django.dispatch import receiver
 
-# First-party / Horilla imports
+# First party imports (Horilla)
 from horilla import settings
 from horilla.contrib.core.models import (
     Company,
@@ -16,19 +14,59 @@ from horilla.contrib.core.models import (
     HorillaCoreModel,
     TeamRole,
 )
+from horilla.contrib.reports.models import HistoricalSnapshot, HistoricalTrendModel
 from horilla.contrib.utils.methods import render_template
-from horilla.contrib.utils.middlewares import _thread_local
+from horilla.contrib.utils.middlewares import _thread_local, get_active_company
 from horilla.core.exceptions import ValidationError
-from horilla.db import models
+from horilla.db import models, transaction
+from horilla.db.models.signals import post_delete, pre_save
 from horilla.registry.permission_registry import permission_exempt_model
 from horilla.urls import reverse_lazy
 from horilla.utils.translation import gettext_lazy as _
 
-# First-party / Horilla apps
+# Local imports
 from horilla_crm.accounts.models import Account
 from horilla_crm.campaigns.models import Campaign
 from horilla_crm.contacts.models import Contact
 from horilla_crm.scoring_rules.utils import compute_score
+
+DEFAULT_OPPORTUNITY_INIT_STAGES = (
+    {"name": _("Prospecting"), "order": 1, "probability": 10, "stage_type": "open"},
+    {"name": _("Qualification"), "order": 2, "probability": 20, "stage_type": "open"},
+    {"name": _("Needs Analysis"), "order": 3, "probability": 30, "stage_type": "open"},
+    {
+        "name": _("Value Proposition"),
+        "order": 4,
+        "probability": 50,
+        "stage_type": "open",
+    },
+    {
+        "name": _("Id. Decision Makers"),
+        "order": 5,
+        "probability": 60,
+        "stage_type": "open",
+    },
+    {
+        "name": _("Perception Analysis"),
+        "order": 6,
+        "probability": 70,
+        "stage_type": "open",
+    },
+    {
+        "name": _("Proposal/Price Quote"),
+        "order": 7,
+        "probability": 80,
+        "stage_type": "open",
+    },
+    {
+        "name": _("Negotiation/Review"),
+        "order": 8,
+        "probability": 90,
+        "stage_type": "open",
+    },
+    {"name": _("Closed Won"), "order": 9, "probability": 100, "stage_type": "won"},
+    {"name": _("Closed Lost"), "order": 10, "probability": 0, "stage_type": "lost"},
+)
 
 
 class OpportunityStage(HorillaCoreModel):
@@ -48,13 +86,13 @@ class OpportunityStage(HorillaCoreModel):
         max_digits=5,
         decimal_places=2,
         verbose_name=_("Probability"),
-        help_text="Default probability percentage for this stage",
+        help_text=_("Default probability percentage for this stage"),
     )
-    is_final = models.BooleanField(default=False, verbose_name=_("Is Final Stage"))
     stage_type = models.CharField(
         max_length=10,
         choices=STAGE_TYPE_CHOICES,
         default="open",
+        db_index=True,
         verbose_name=_("Stage Type"),
         help_text=_("Type of stage - Open, Closed Won, or Closed Lost"),
     )
@@ -73,8 +111,20 @@ class OpportunityStage(HorillaCoreModel):
 
     def clean(self):
         """Validate that opportunity stage order is non-negative."""
-        if self.order < 0:
+        if self.order is not None and self.order < 0:
             raise ValidationError(_("Order must be a non-negative integer."))
+
+    @property
+    def is_final(self):
+        """True for the Closed Won stage (always the last stage)."""
+        return self.stage_type == "won"
+
+    @is_final.setter
+    def is_final(self, value):
+        if value:
+            self.stage_type = "won"
+        elif self.stage_type == "won":
+            self.stage_type = "open"
 
     @property
     def is_won(self):
@@ -96,47 +146,55 @@ class OpportunityStage(HorillaCoreModel):
             previous_final = None
             if self.is_final:
                 previous_final = (
-                    OpportunityStage.objects.filter(is_final=True, company=self.company)
+                    OpportunityStage.objects.filter(
+                        stage_type="won", company=self.company
+                    )
                     .exclude(pk=self.pk)
                     .first()
                 )
                 if previous_final:
                     OpportunityStage.objects.filter(pk=previous_final.pk).update(
-                        is_final=False
+                        stage_type="open"
                     )
 
             if self.pk is None:
                 # For new stages, use provided order or next available order
-                desired_order = self.order
                 if not self.order:
                     self.order = self.get_next_order_for_company(self.company)
-                    desired_order = self.order
-                else:
-                    # Check if the provided order already exists for this company
-                    if OpportunityStage.objects.filter(
-                        company=self.company, order=self.order
-                    ).exists():
-                        # If order conflicts, use a temporary high value to avoid constraint violation
-                        # The _reorder_all_statuses method will handle proper ordering
-                        # Find a safe temporary value that won't conflict
-                        max_order = OpportunityStage.objects.filter(
-                            company=self.company
-                        ).aggregate(max_order=models.Max("order"))["max_order"]
-                        # Use a value that's guaranteed to be unique (higher than max + large offset)
-                        # and higher than reordering temp values (10000+)
-                        self.order = max((max_order or 0) + 50000, 100000)
-                    else:
-                        desired_order = self.order
-                self._desired_position = desired_order if not self.is_final else None
+                desired_order = self.order
+                self._take_free_order()
+                self._desired_position = (
+                    desired_order if self.stage_type == "open" else None
+                )
             else:
                 original = OpportunityStage.objects.get(pk=self.pk)
-                is_final_changed = self.is_final != original.is_final
+                type_changed = self.stage_type != original.stage_type
 
-                if is_final_changed or self.order != original.order:
-                    self._desired_position = self.order if not self.is_final else None
+                if type_changed or self.order != original.order:
+                    desired_order = self.order
+                    if self.order != original.order:
+                        self._take_free_order()
+                    self._desired_position = (
+                        desired_order if self.stage_type == "open" else None
+                    )
 
             super().save(*args, **kwargs)
             self._reorder_all_statuses(previous_final=previous_final)
+
+    def _take_free_order(self):
+        """
+        (company, order) is unique. If this stage's order is already used by
+        another stage, park it on a free high value; _reorder_all_statuses
+        then puts every stage in its proper place.
+        """
+        taken = OpportunityStage.objects.filter(
+            company=self.company, order=self.order
+        ).exclude(pk=self.pk)
+        if taken.exists():
+            max_order = OpportunityStage.objects.filter(company=self.company).aggregate(
+                max_order=models.Max("order")
+            )["max_order"]
+            self.order = max((max_order or 0) + 50000, 100000)
 
     def _reorder_all_statuses(self, previous_final=None):
         """
@@ -150,7 +208,8 @@ class OpportunityStage(HorillaCoreModel):
         )
 
         final_statuses = [s for s in company_statuses if s.is_final]
-        non_final_statuses = [s for s in company_statuses if not s.is_final]
+        lost_statuses = [s for s in company_statuses if s.stage_type == "lost"]
+        non_final_statuses = [s for s in company_statuses if s.stage_type == "open"]
 
         if len(final_statuses) > 1:
             if self.is_final and self in final_statuses:
@@ -160,7 +219,7 @@ class OpportunityStage(HorillaCoreModel):
             for status in [
                 s for s in company_statuses if s.is_final and s not in final_statuses
             ]:
-                OpportunityStage.objects.filter(pk=status.pk).update(is_final=False)
+                OpportunityStage.objects.filter(pk=status.pk).update(stage_type="open")
 
         if hasattr(self, "_desired_position") and self._desired_position is not None:
             desired_order = self._desired_position
@@ -178,9 +237,11 @@ class OpportunityStage(HorillaCoreModel):
 
         if previous_final and previous_final in non_final_statuses:
             non_final_statuses.remove(previous_final)
-            reordered_statuses = non_final_statuses + [previous_final] + final_statuses
+            reordered_statuses = (
+                non_final_statuses + [previous_final] + final_statuses + lost_statuses
+            )
         else:
-            reordered_statuses = non_final_statuses + final_statuses
+            reordered_statuses = non_final_statuses + final_statuses + lost_statuses
 
         temp_order_start = 10000
         for idx, status in enumerate(reordered_statuses):
@@ -220,7 +281,7 @@ class OpportunityStage(HorillaCoreModel):
                 ):
                     last_stage = remaining_statuses[-1]
                     OpportunityStage.objects.filter(pk=last_stage.pk).update(
-                        is_final=True
+                        stage_type="won"
                     )
             except Company.DoesNotExist:
                 return
@@ -230,7 +291,7 @@ class OpportunityStage(HorillaCoreModel):
         """
         Get the next available order number for a company, just before final stage
         """
-        max_order = cls.objects.filter(company=company, is_final=False).aggregate(
+        max_order = cls.objects.filter(company=company, stage_type="open").aggregate(
             max_order=models.Max("order")
         )["max_order"]
         return (max_order or 0) + 1
@@ -274,10 +335,10 @@ class Opportunity(HorillaCoreModel):
     """Django model based on  Opportunity object"""
 
     TYPE_CHOICES = [
-        ("existing_customer_upgrade", "Existing Customer - Upgrade"),
-        ("existing_customer_replacement", "Existing Customer - Replacement"),
-        ("existing_customer_downgrade", "Existing Customer - Downgrade"),
-        ("new_customer", "New Customer"),
+        ("existing_customer_upgrade", _("Existing Customer - Upgrade")),
+        ("existing_customer_replacement", _("Existing Customer - Replacement")),
+        ("existing_customer_downgrade", _("Existing Customer - Downgrade")),
+        ("new_customer", _("New Customer")),
     ]
 
     LEAD_SOURCES = [
@@ -293,22 +354,20 @@ class Opportunity(HorillaCoreModel):
     ]
 
     FORECAST_CATEGORY_CHOICES = [
-        ("omitted", "Omitted"),
-        ("pipeline", "Pipeline"),
-        ("best_case", "Best Case"),
-        ("commit", "Commit"),
-        ("closed", "Closed"),
+        ("omitted", _("Omitted")),
+        ("pipeline", _("Pipeline")),
+        ("best_case", _("Best Case")),
+        ("commit", _("Commit")),
+        ("closed", _("Closed")),
     ]
 
     DELIVERY_STATUS_CHOICES = [
-        ("yet_to_fulfill", "Yet to Fulfill"),
-        ("partially_delivered", "Partially Delivered"),
-        ("completely_delivered", "Completely Delivered"),
+        ("yet_to_fulfill", _("Yet to Fulfill")),
+        ("partially_delivered", _("Partially Delivered")),
+        ("completely_delivered", _("Completely Delivered")),
     ]
 
-    name = models.CharField(
-        max_length=120, verbose_name=_("Opportunity Name"), help_text="Opportunity Name"
-    )
+    name = models.CharField(max_length=120, verbose_name=_("Opportunity Name"))
     email = models.EmailField(
         validators=[EmailValidator()], verbose_name=_("Email"), null=True, blank=True
     )
@@ -329,9 +388,11 @@ class Opportunity(HorillaCoreModel):
         null=True,
         blank=True,
         verbose_name=_("Quantity"),
-        help_text="Total Opportunity Quantity",
+        help_text=_("Total Opportunity Quantity"),
     )
-    close_date = models.DateField(null=True, blank=True, verbose_name=_("Close Date"))
+    close_date = models.DateField(
+        null=True, blank=True, db_index=True, verbose_name=_("Close Date")
+    )
     stage = models.ForeignKey(
         OpportunityStage,
         on_delete=models.PROTECT,
@@ -343,7 +404,7 @@ class Opportunity(HorillaCoreModel):
         null=True,
         blank=True,
         verbose_name=_("Probability"),
-        help_text="Probability percentage (0-100)",
+        help_text=_("Probability percentage (0-100)"),
         validators=[MinValueValidator(0), MaxValueValidator(100)],
     )
     description = models.TextField(
@@ -367,7 +428,7 @@ class Opportunity(HorillaCoreModel):
         settings.AUTH_USER_MODEL,
         on_delete=models.PROTECT,
         verbose_name=_("Owner"),
-        help_text="Opportunity Owner",
+        help_text=_("Opportunity Owner"),
     )
     opportunity_type = models.CharField(
         max_length=50, choices=TYPE_CHOICES, blank=True, verbose_name=_("Type")
@@ -379,6 +440,7 @@ class Opportunity(HorillaCoreModel):
         max_length=50,
         choices=FORECAST_CATEGORY_CHOICES,
         blank=True,
+        db_index=True,
         verbose_name=_("Forecast Category"),
     )
     delivery_installation_status = models.CharField(
@@ -399,7 +461,6 @@ class Opportunity(HorillaCoreModel):
     account = models.ForeignKey(
         Account,
         on_delete=models.PROTECT,
-        default="",
         null=True,
         blank=True,
         verbose_name=_("Account"),
@@ -408,6 +469,50 @@ class Opportunity(HorillaCoreModel):
 
     OWNER_FIELDS = ["owner"]
     CURRENCY_FIELDS = ["amount", "expected_revenue"]
+
+    # Icons shown beside values on kanban and card views
+    FIELD_ICONS = {
+        "account": "fa-building",
+        "amount": "fa-money-bill-wave",
+        "owner": "fa-user-tie",
+        "close_date": "fa-calendar-check",
+        "expected_revenue": "fa-chart-line",
+        "stage": "fa-flag",
+        "opportunity_type": "fa-tag",
+        "primary_campaign_source": "fa-bullhorn",
+        "name": "fa-handshake",
+        "email": "fa-envelope",
+        "quantity": "fa-boxes-stacked",
+        "probability": "fa-percent",
+        "description": "fa-align-left",
+        "next_step": "fa-forward",
+        "opportunity_score": "fa-star",
+        "lead_source": "fa-bullseye",
+        "forecast_category": "fa-chart-pie",
+        "delivery_installation_status": "fa-truck",
+        "main_competitors": "fa-people-arrows",
+        "order_number": "fa-hashtag",
+        "tracking_number": "fa-barcode",
+    }
+    # Offered in the "Send to" picker of mail and phone channels (Automations,
+    # Workflow, Cadences) as "Primary Contact - <field>".
+    RECIPIENT_RELATIONS = {
+        "primary_contact": ("contacts.Contact", _("Primary Contact")),
+    }
+    # Reverse relations whose rows must not be merged into the History tab.
+    FULL_HISTORY_EXCLUDE = ["converted_from_leads"]
+
+    def get_history_sources(self):
+        """Converted leads whose activities, notes and emails also show here."""
+        return list(self.converted_from_leads.all())
+
+    # opportunity_access levels that grant each action, via OpportunityTeamMember:
+    # Read Only views; Read/Write also adds and edits; Owner also deletes.
+    TEAM_ACCESS_LEVELS_FOR_ACTION = {
+        "view": ["read", "edit", "owner"],
+        "change": ["edit", "owner"],
+        "delete": ["owner"],
+    }
 
     class Meta:
         """Meta options for Opportunity model."""
@@ -419,7 +524,109 @@ class Opportunity(HorillaCoreModel):
     def __str__(self):
         return f"{self.name}"
 
+    @property
+    def primary_contact(self):
+        """
+        The contact of the opportunity's active primary contact role, or
+        ``None``. With several primary roles, the one added first. Read
+        without the active-company filter, as Workflow and Cadences also send
+        from Celery, where no company is active.
+        """
+        if not self.pk:
+            return None
+        role = (
+            OpportunityContactRole.all_objects.filter(
+                opportunity_id=self.pk,
+                is_primary=True,
+                is_active=True,
+                contact__is_active=True,
+            )
+            .select_related("contact")
+            .order_by("pk")
+            .first()
+        )
+        return role.contact if role else None
+
+    @classmethod
+    def granted_access_filter(cls, user, action):
+        """
+        Q object matching Opportunities where ``user`` is an OpportunityTeamMember
+        whose opportunity_access grants ``action`` ("view", "change", "delete").
+        """
+        levels = cls.TEAM_ACCESS_LEVELS_FOR_ACTION.get(action)
+        if not levels:
+            return models.Q(pk__in=[])
+        return models.Q(
+            opportunity_team_members__user=user,
+            opportunity_team_members__opportunity_access__in=levels,
+        )
+
+    def has_granted_access(self, user, action):
+        """
+        True if ``user`` is an OpportunityTeamMember of this opportunity whose
+        opportunity_access grants ``action`` ("view", "change", "delete").
+        """
+        levels = self.TEAM_ACCESS_LEVELS_FOR_ACTION.get(action)
+        if not levels:
+            return False
+        return self.opportunity_team_members.filter(
+            user=user, opportunity_access__in=levels
+        ).exists()
+
+    def _is_owner(self, user):
+        """True if ``user`` is the record owner or a subordinate of the owner's role."""
+        from horilla.contrib.core.utils import get_allowed_user_ids
+
+        return self.owner_id in get_allowed_user_ids(user)
+
+    def _is_owner_with_perm(self, user, action):
+        """
+        Owner (or owner's superior) access for ``action``, but only when the
+        user's role actually grants the matching ``<action>_own_opportunity``
+        permission. Without this check a user holding only ``view_own`` would
+        pass ``owner_method`` checks for edit/delete too.
+        """
+        return self._is_owner(user) and user.has_perm(
+            f"opportunities.{action}_own_opportunity"
+        )
+
+    def _has_team_grant_with_perm(self, user, action):
+        """
+        A team role grants ``action`` through its access level alone (Read Only
+        views, Read/Write also edits, Owner also deletes); the user's role does not
+        need the matching ``*_own_opportunity`` permission.
+        """
+        return self.has_granted_access(user, action)
+
+    def is_view_granted(self, user):
+        """owner_method hook for actions requiring view-level access."""
+        return self._is_owner_with_perm(user, "view") or self._has_team_grant_with_perm(
+            user, "view"
+        )
+
+    def is_change_granted(self, user):
+        """owner_method hook for actions requiring change-level access."""
+        return self._is_owner_with_perm(
+            user, "change"
+        ) or self._has_team_grant_with_perm(user, "change")
+
+    def is_delete_granted(self, user):
+        """owner_method hook for actions requiring delete-level access."""
+        return self._is_owner_with_perm(
+            user, "delete"
+        ) or self._has_team_grant_with_perm(user, "delete")
+
+    def is_add_granted(self, user):
+        """owner_method hook for actions that create from this record (e.g. Duplicate)."""
+        return self._is_owner_with_perm(user, "add")
+
     DYNAMIC_METHODS = ["get_change_owner_url", "get_edit_url", "get_detail_url"]
+
+    def get_link_leads_url(self):
+        """
+        This method to get the url that links converted leads to this opportunity
+        """
+        return reverse_lazy("leads:link_leads_to_opportunity", kwargs={"pk": self.pk})
 
     def get_change_owner_url(self):
         """
@@ -433,7 +640,9 @@ class Opportunity(HorillaCoreModel):
         """
         This method to get edit url
         """
-        return reverse_lazy("opportunities:opportunity_edit", kwargs={"pk": self.pk})
+        return reverse_lazy(
+            "opportunities:opportunity_single_edit", kwargs={"pk": self.pk}
+        )
 
     def get_duplicate_url(self):
         """
@@ -479,7 +688,6 @@ class Opportunity(HorillaCoreModel):
             if probability < 10:
                 self.forecast_category = "pipeline"
             elif 10 <= probability <= 40:
-
                 self.forecast_category = "pipeline"
             elif 41 <= probability <= 70:
                 self.forecast_category = "best_case"
@@ -493,6 +701,9 @@ class Opportunity(HorillaCoreModel):
             self.probability = self.stage.probability
         if self.amount is not None and self.probability is not None:
             self.expected_revenue = self.amount * (self.probability / 100)
+        else:
+            # No amount (or probability) means nothing to forecast; don't keep a stale value.
+            self.expected_revenue = None
         self.set_forecast_category()
 
         super().save(*args, **kwargs)
@@ -533,7 +744,7 @@ class OpportunityContactRole(HorillaCoreModel):
         CustomerRole,
         on_delete=models.SET_NULL,
         related_name="opportunity_contact_roles",
-        verbose_name=_("Role"),
+        verbose_name=_("Customer Role"),
         null=True,
         blank=True,
     )
@@ -561,6 +772,22 @@ class OpportunityContactRole(HorillaCoreModel):
         verbose_name_plural = _("Opportunity Contact Roles")
         unique_together = ("contact", "opportunity")
 
+    def _related_records(self):
+        """The two records this role joins; either may manage it."""
+        return [r for r in (self.opportunity, self.contact) if r is not None]
+
+    def is_change_granted(self, user):
+        """owner_method hook: the user may change the opportunity or the contact."""
+        from horilla.contrib.generics.views.details import check_record_change_access
+
+        return any(check_record_change_access(user, r) for r in self._related_records())
+
+    def is_delete_granted(self, user):
+        """owner_method hook: the user may remove items under the opportunity or the contact."""
+        from horilla.contrib.generics.views.details import check_child_delete_access
+
+        return any(check_child_delete_access(user, r) for r in self._related_records())
+
     def __str__(self):
         return f"{self.contact} - {self.opportunity} ({self.role})"
 
@@ -572,6 +799,7 @@ ACCESS_LEVEL_CHOICES = [
 ]
 
 
+@permission_exempt_model
 class OpportunityTeam(HorillaCoreModel):
     """Represents a team assigned to manage opportunities."""
 
@@ -620,6 +848,7 @@ class OpportunityTeam(HorillaCoreModel):
         return str(self.team_name)
 
 
+@permission_exempt_model
 class OpportunityTeamMember(HorillaCoreModel):
     """Represents a member of an opportunity team with a specific role and access level."""
 
@@ -651,11 +880,41 @@ class OpportunityTeamMember(HorillaCoreModel):
     class Meta:
         """Meta options for OpportunityTeamMember model."""
 
-        verbose_name = _("Opportunity team member")
-        verbose_name_plural = _("Opportunity team members")
+        verbose_name = _("Opportunity Team Member")
+        verbose_name_plural = _("Opportunity Team Members")
 
     def __str__(self):
         return f"{self.user} - {self.team_role}"
+
+    # No owner of its own: ``*_own_`` permissions follow the parent
+    # ``opportunity`` record (its owner and its granted access).
+    @classmethod
+    def granted_access_filter(cls, user, action):
+        """Q matching records whose parent opportunity the user may access."""
+        from horilla.contrib.generics.views.helpers.queryset_utils import (
+            parent_granted_access_filter,
+        )
+
+        return parent_granted_access_filter(cls, "opportunity", user, action)
+
+    def has_granted_access(self, user, action):
+        """True if the user may access the parent opportunity."""
+        from horilla.contrib.generics.views.helpers.queryset_utils import (
+            parent_has_granted_access,
+        )
+
+        return parent_has_granted_access(self, "opportunity", user, action)
+
+    def is_change_granted(self, user):
+        """owner_method hook: the user may change the opportunity the member is on."""
+        from horilla.contrib.generics.views.details import check_record_change_access
+
+        return self.opportunity is not None and check_record_change_access(
+            user, self.opportunity
+        )
+
+    # Removing a member needs the same access as editing one.
+    is_delete_granted = is_change_granted
 
     def get_edit_url(self):
         """
@@ -736,6 +995,8 @@ class OpportunitySettings(HorillaCoreModel):
     Global settings for Opportunity module features
     """
 
+    CACHE_NAMESPACE = "opportunities.settings"
+
     team_selling_enabled = models.BooleanField(
         default=False,
         verbose_name=_("Enable Team Selling"),
@@ -744,6 +1005,30 @@ class OpportunitySettings(HorillaCoreModel):
             "When enabled, you can define roles for team members, set record-level access, "
             "and view teams in list views and reports."
         ),
+    )
+
+    team_selling_access_type = models.CharField(
+        max_length=10,
+        choices=[
+            ("all", _("All Users")),
+            ("roles", _("Specific Roles")),
+            ("users", _("Specific Users")),
+        ],
+        default="all",
+        verbose_name=_("Team Selling Access Type"),
+        help_text=_("Who can use opportunity teams."),
+    )
+    team_selling_allowed_roles = models.ManyToManyField(
+        "core.Role",
+        blank=True,
+        related_name="team_selling_settings",
+        verbose_name=_("Team Selling Allowed Roles"),
+    )
+    team_selling_allowed_users = models.ManyToManyField(
+        settings.AUTH_USER_MODEL,
+        blank=True,
+        related_name="team_selling_settings",
+        verbose_name=_("Team Selling Allowed Users"),
     )
 
     split_enabled = models.BooleanField(
@@ -758,7 +1043,7 @@ class OpportunitySettings(HorillaCoreModel):
     allow_all_users_in_splits = models.BooleanField(
         default=False,
         verbose_name=_(
-            "Let users add members to opportunity teams while editing splits"
+            "Let Users Add Members to Opportunity Teams While Editing Splits"
         ),
         help_text=_(
             "When enabled, users can assign splits to any active user in the company, "
@@ -774,57 +1059,183 @@ class OpportunitySettings(HorillaCoreModel):
         unique_together = ("company",)
 
     def __str__(self):
-        return "Opportunity Settings"
+        return str(_("Opportunity Settings"))
 
     @classmethod
     def get_settings(cls, company):
         """Get or create settings for the given company"""
-        settings, _created = cls.objects.get_or_create(
+        from horilla.contrib.utils.company_settings_cache import (
+            invalidate_company_setting,
+        )
+
+        if not company:
+            return None
+        settings, created = cls.objects.get_or_create(
             company=company, defaults={"team_selling_enabled": False}
         )
+        if created:
+            invalidate_company_setting(cls.CACHE_NAMESPACE, company.pk)
         return settings
 
     @classmethod
-    def is_team_selling_enabled(cls, company=None):
-        """Quick check if team selling is enabled for a company"""
-        request = getattr(_thread_local, "request", None)
-        company = getattr(request, "active_company", None)
-        settings = cls.objects.filter(company=company).first()
-        return settings.team_selling_enabled if settings else False
+    def _resolve_company(cls, company_or_request=None):
+        """Resolve a Company from a request, a Company instance, or thread-local."""
+        from rest_framework.request import Request as DRFRequest
+
+        from horilla.web import HttpRequest
+
+        if company_or_request is None or isinstance(
+            company_or_request, (HttpRequest, DRFRequest)
+        ):
+            return get_active_company(company_or_request)
+        # Passed an actual Company object
+        return company_or_request
 
     @classmethod
-    def is_split_enabled(cls, company=None):
+    def _get_cached_settings(cls, company_or_request=None):
+        """
+        Resolve the OpportunitySettings row for a company.
+
+        Uses request-local cache then Django ``cache.get_or_set`` (per
+        company) so menu / feature checks avoid a DB hit every request.
+        """
+        from rest_framework.request import Request as DRFRequest
+
+        from horilla.contrib.utils.company_settings_cache import (
+            get_or_set_company_setting,
+        )
+        from horilla.web import HttpRequest
+
+        if isinstance(company_or_request, (HttpRequest, DRFRequest)):
+            request = company_or_request
+        else:
+            request = getattr(_thread_local, "request", None)
+
+        company = cls._resolve_company(company_or_request)
+        if not company:
+            return None
+
+        company_id = company.pk
+        cache_attr = "_opportunity_settings_cache"
+        if request is not None:
+            cached = getattr(request, cache_attr, None)
+            if cached is None:
+                cached = {}
+                setattr(request, cache_attr, cached)
+            if company_id in cached:
+                return cached[company_id]
+
+        setting = get_or_set_company_setting(
+            cls.CACHE_NAMESPACE,
+            company_id,
+            lambda: cls.all_objects.filter(company_id=company_id).first(),
+        )
+        if request is not None:
+            cached[company_id] = setting
+        return setting
+
+    @classmethod
+    def is_team_selling_enabled(cls, company_or_request=None):
+        """Quick check if team selling is enabled for a company"""
+        settings = cls._get_cached_settings(company_or_request)
+        return settings.team_selling_enabled if settings else False
+
+    def user_has_team_selling_access(self, user):
+        """Return True if ``user`` may use team selling under the access rules."""
+        if not self.team_selling_enabled:
+            return False
+        if self.team_selling_access_type == "all":
+            return True
+        if self.team_selling_access_type == "roles":
+            role_id = getattr(user, "role_id", None)
+            return bool(
+                role_id and self.team_selling_allowed_roles.filter(pk=role_id).exists()
+            )
+        if self.team_selling_access_type == "users":
+            return self.team_selling_allowed_users.filter(pk=user.pk).exists()
+        return False
+
+    @classmethod
+    def user_can_use_team_selling(cls, request=None):
+        """Menu/view condition: team selling is enabled and the user is allowed."""
+        if request is None:
+            request = getattr(_thread_local, "request", None)
+        user = getattr(request, "user", None)
+        if not user or not user.is_authenticated:
+            return False
+        setting = cls._get_cached_settings(request)
+        return bool(setting and setting.user_has_team_selling_access(user))
+
+    @classmethod
+    def is_split_enabled(cls, company_or_request=None):
         """Quick check if splits are enabled for a company"""
-        request = getattr(_thread_local, "request", None)
-        company = getattr(request, "active_company", None)
-        settings = cls.objects.filter(company=company).first()
+        settings = cls._get_cached_settings(company_or_request)
         return settings.split_enabled if settings else False
 
     @classmethod
-    def allow_all_users_in_splits_enabled(cls, company=None):
+    def allow_all_users_in_splits_enabled(cls, company_or_request=None):
         """Quick check if all users can be added in splits for a company"""
-        request = getattr(_thread_local, "request", None)
-        company = getattr(request, "active_company", None)
-        settings = cls.objects.filter(company=company).first()
+        settings = cls._get_cached_settings(company_or_request)
         return settings.allow_all_users_in_splits if settings else False
 
     def save(self, *args, **kwargs):
-        """Override save to create default split types when splits are enabled"""
+        """
+        Override save to:
+          - Keep Opportunity Splits consistent with Team Selling. Splits
+            require Team Selling to be enabled, so turning Team Selling off
+            automatically turns Splits (and "allow all users in splits")
+            off too, and clears any existing split assignments.
+          - Create default split types the first time Splits are enabled.
+        """
         is_new = self.pk is None
         old_split_enabled = None
+        old_team_selling_enabled = None
 
         if not is_new:
             try:
                 old_instance = OpportunitySettings.objects.get(pk=self.pk)
                 old_split_enabled = old_instance.split_enabled
+                old_team_selling_enabled = old_instance.team_selling_enabled
             except OpportunitySettings.DoesNotExist:
                 pass
 
+        # Opportunity Splits depend on Team Selling. If Team Selling isn't
+        # enabled, Splits (and the "allow all users" split option) can't be
+        # enabled either.
+        if not self.team_selling_enabled:
+            self.split_enabled = False
+            self.allow_all_users_in_splits = False
+
         super().save(*args, **kwargs)
+
+        from horilla.contrib.utils.company_settings_cache import (
+            invalidate_company_setting,
+        )
+
+        invalidate_company_setting(self.CACHE_NAMESPACE, self.company_id)
 
         # Create default split types when splits are enabled for the first time
         if self.split_enabled and (is_new or old_split_enabled is False):
             self._create_default_split_types()
+
+        # Team Selling was just turned off while Splits were still enabled -
+        # existing split assignments for this company are no longer valid.
+        if (
+            old_team_selling_enabled
+            and not self.team_selling_enabled
+            and old_split_enabled
+        ):
+            OpportunitySplit.objects.filter(opportunity__company=self.company).delete()
+
+    def delete(self, *args, **kwargs):
+        """Delete and drop the per-company Django cache entry."""
+        from horilla.contrib.utils.company_settings_cache import (
+            invalidate_company_setting,
+        )
+
+        company_id = self.company_id
+        super().delete(*args, **kwargs)
+        invalidate_company_setting(self.CACHE_NAMESPACE, company_id)
 
     def _create_default_split_types(self):
         """Create Revenue and Overlay split types"""
@@ -865,6 +1276,7 @@ class OpportunitySettings(HorillaCoreModel):
         )
 
 
+@permission_exempt_model
 class OpportunitySplitType(HorillaCoreModel):
     """
     Defines split types (Revenue, Overlay, etc.) .
@@ -907,7 +1319,16 @@ class OpportunitySplitType(HorillaCoreModel):
     def is_active_col(self):
         """Return HTML for active status column."""
         html = render_template(
-            path="opportunity_split/is_active_col.html", context={"instance": self}
+            path="components/toggle_active_col.html",
+            context={
+                "instance": self,
+                "toggle_url": reverse_lazy(
+                    "opportunities:opportunity_split_toggle_active",
+                    kwargs={"pk": self.pk},
+                ),
+                # Greyed out for users who lack it (the toggle endpoint needs it).
+                "change_permission": "opportunities.change_opportunitysettings",
+            },
         )
 
         return html
@@ -918,6 +1339,7 @@ class OpportunitySplitType(HorillaCoreModel):
         return not self.totals_100_percent
 
 
+@permission_exempt_model
 class OpportunitySplit(HorillaCoreModel):
     """
     Represents credit splits for each Opportunity.
@@ -968,6 +1390,8 @@ class OpportunitySplit(HorillaCoreModel):
         ),
     )
 
+    OWNER_FIELDS = ["user"]
+
     class Meta:
         """Meta options for OpportunitySplit."""
 
@@ -989,3 +1413,28 @@ class OpportunitySplit(HorillaCoreModel):
                 "disabled": disabled,
             },
         )
+
+
+@permission_exempt_model
+class OpportunityHistory(HistoricalTrendModel, HistoricalSnapshot):
+    """Report type that shows how opportunity values moved over time."""
+
+    tracked_model = "opportunities.Opportunity"
+    tracked_fields = [
+        "amount",
+        "expected_revenue",
+        "probability",
+        "stage",
+        "stage__stage_type",
+        "close_date",
+        "owner",
+        "forecast_category",
+        "account",
+    ]
+
+    class Meta:
+        """Meta options for OpportunityHistory."""
+
+        proxy = True
+        verbose_name = _("Opportunity (Historical)")
+        verbose_name_plural = _("Opportunities (Historical)")

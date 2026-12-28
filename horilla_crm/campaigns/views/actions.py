@@ -8,28 +8,30 @@ from functools import cached_property
 
 # Third-party imports (Django)
 from django.contrib import messages
-from django.contrib.auth.mixins import LoginRequiredMixin
-from django.utils import timezone
-from django.views.generic import FormView, View
 
-# First-party / Horilla imports
 from horilla.apps import apps
+
+# First party imports (Horilla)
+from horilla.auth.mixins import LoginRequiredMixin
 from horilla.contrib.generics.views import (
     HorillaSingleDeleteView,
     HorillaSingleFormView,
 )
+from horilla.contrib.generics.views.details import (
+    check_child_delete_access,
+    check_record_change_access,
+)
 from horilla.contrib.generics.views.multi_form import HorillaMultiStepFormView
-from horilla.http import HttpResponse
+from horilla.core.exceptions import ValidationError
 from horilla.shortcuts import get_object_or_404, render
 from horilla.urls import reverse_lazy
-from horilla.utils.decorators import (
-    htmx_required,
-    method_decorator,
-    permission_required_or_denied,
-)
+from horilla.utils import timezone
+from horilla.utils.decorators import htmx_required, method_decorator
 from horilla.utils.translation import gettext_lazy as _
+from horilla.views.generic import FormView, View
+from horilla.web import HxTriggerResponse, ScriptResponse
 
-# First-party / Horilla apps
+# Local imports
 from horilla_crm.campaigns.forms import (
     CampaignFormClass,
     CampaignMemberForm,
@@ -42,10 +44,6 @@ logger = logging.getLogger(__name__)
 
 
 @method_decorator(htmx_required, name="dispatch")
-@method_decorator(
-    permission_required_or_denied("campaigns.delete_campaign", modal=True),
-    name="dispatch",
-)
 class CampaignDeleteView(LoginRequiredMixin, HorillaSingleDeleteView):
     """
     Campaign delete view
@@ -54,7 +52,7 @@ class CampaignDeleteView(LoginRequiredMixin, HorillaSingleDeleteView):
     model = Campaign
 
     def get_post_delete_response(self):
-        return HttpResponse("<script>htmx.trigger('#reloadButton','click');</script>")
+        return HxTriggerResponse()
 
 
 @method_decorator(htmx_required, name="dispatch")
@@ -74,10 +72,24 @@ class CampaignFormView(LoginRequiredMixin, HorillaMultiStepFormView):
         "3": _("Additional Information"),
     }
 
-    single_step_url_name = {
-        "create": "campaigns:campaign_single_create",
-        "edit": "campaigns:campaign_single_edit",
-    }
+    form_mode = [
+        {
+            "title": _("Single-Step Form"),
+            "url_name": {
+                "create": "campaigns:campaign_single_create",
+                "edit": "campaigns:campaign_single_edit",
+            },
+            "active": False,
+        },
+        {
+            "title": _("Multi-Step Form"),
+            "url_name": {
+                "create": "campaigns:campaign_create",
+                "edit": "campaigns:campaign_edit",
+            },
+            "active": True,
+        },
+    ]
 
     @cached_property
     def form_url(self):
@@ -98,10 +110,25 @@ class CampaignSingleFormView(LoginRequiredMixin, HorillaSingleFormView):
     form_class = CampaignSingleForm
     full_width_fields = ["description"]
     detail_url_name = "campaigns:campaign_detail_view"
-    multi_step_url_name = {
-        "create": "campaigns:campaign_create",
-        "edit": "campaigns:campaign_edit",
-    }
+
+    form_mode = [
+        {
+            "title": _("Single-Step Form"),
+            "url_name": {
+                "create": "campaigns:campaign_single_create",
+                "edit": "campaigns:campaign_single_edit",
+            },
+            "active": True,
+        },
+        {
+            "title": _("Multi-Step Form"),
+            "url_name": {
+                "create": "campaigns:campaign_create",
+                "edit": "campaigns:campaign_edit",
+            },
+            "active": False,
+        },
+    ]
 
     @cached_property
     def form_url(self):
@@ -149,14 +176,9 @@ class AddChildCampaignFormView(LoginRequiredMixin, FormView):
         """Authorize child-campaign form access and render the form."""
 
         campaign_id = request.GET.get("id")
-        if request.user.has_perm("campaigns.change_campaign") or request.user.has_perm(
-            "campaigns.create_campaign"
-        ):
-            return super().get(request, *args, **kwargs)
-
         if campaign_id:
             campaign = get_object_or_404(Campaign, pk=campaign_id)
-            if campaign.campaign_owner == request.user:
+            if check_record_change_access(request.user, campaign):
                 return super().get(request, *args, **kwargs)
 
         return render(request, "403.html")
@@ -212,12 +234,6 @@ class AddChildCampaignFormView(LoginRequiredMixin, FormView):
         """
         Update the selected campaign's parent_campaign field and return HTMX response.
         """
-        if not self.request.user.is_authenticated:
-            messages.error(
-                self.request, _("You must be logged in to perform this action.")
-            )
-            return self.form_invalid(form)
-
         selected_campaign = form.cleaned_data["campaign"]
         parent_campaign = form.cleaned_data[
             "parent_campaign"
@@ -226,6 +242,9 @@ class AddChildCampaignFormView(LoginRequiredMixin, FormView):
         if not parent_campaign:
             form.add_error(None, _("No parent campaign specified in the request."))
             return self.form_invalid(form)
+
+        if not check_record_change_access(self.request.user, parent_campaign):
+            return render(self.request, "403.html")
 
         try:
             if selected_campaign.id == parent_campaign.id:
@@ -246,12 +265,21 @@ class AddChildCampaignFormView(LoginRequiredMixin, FormView):
 
             messages.success(self.request, _("Child campaign assigned successfully."))
 
+        except ValidationError as e:
+            msg = (
+                next(iter(e.message_dict.values()))[0]
+                if hasattr(e, "message_dict")
+                else e.message
+            )
+            form.add_error("campaign", msg)
+            return self.form_invalid(form)
         except ValueError:
             form.add_error(None, _("Invalid parent campaign ID format."))
             return self.form_invalid(form)
 
-        return HttpResponse(
-            "<script>htmx.trigger('#tab-child_campaigns-btn', 'click');closeModal();</script>"
+        return ScriptResponse(
+            extra=HxTriggerResponse.build(id="tab-child_campaigns-btn"),
+            close=True,
         )
 
     def get_form_url(self):
@@ -262,9 +290,6 @@ class AddChildCampaignFormView(LoginRequiredMixin, FormView):
 
 
 @method_decorator(htmx_required, name="dispatch")
-@method_decorator(
-    permission_required_or_denied("campaigns.delete_campaign"), name="dispatch"
-)
 class ChildCampaignDeleteView(LoginRequiredMixin, View):
     """
     View to remove parent-child relationship from a campaign.
@@ -277,23 +302,14 @@ class ChildCampaignDeleteView(LoginRequiredMixin, View):
 
         child_campaign = get_object_or_404(Campaign, pk=pk)
 
-        has_permission = (
-            request.user.has_perm("campaigns.change_campaign")
-            or child_campaign.campaign_owner == request.user
-            or (
-                child_campaign.parent_campaign
-                and child_campaign.parent_campaign.campaign_owner == request.user
-            )
-        )
+        parent_campaign = child_campaign.parent_campaign or child_campaign
+        has_permission = check_child_delete_access(request.user, parent_campaign)
 
         if not has_permission:
             messages.error(
                 request, _("You don't have permission to perform this action.")
             )
-            return HttpResponse(
-                "<script>htmx.trigger('#tab-child_campaigns-btn', 'click');</script>",
-                status=403,
-            )
+            return HxTriggerResponse(id="tab-child_campaigns-btn", status=403)
 
         parent_campaign = child_campaign.parent_campaign
 
@@ -301,9 +317,7 @@ class ChildCampaignDeleteView(LoginRequiredMixin, View):
             messages.warning(
                 request, _("This campaign doesn't have a parent campaign.")
             )
-            return HttpResponse(
-                "<script>htmx.trigger('#tab-child_campaigns-btn', 'click');</script>"
-            )
+            return HxTriggerResponse(id="tab-child_campaigns-btn")
 
         try:
             child_campaign.parent_campaign = None
@@ -318,18 +332,14 @@ class ChildCampaignDeleteView(LoginRequiredMixin, View):
                 ),
             )
 
-            return HttpResponse(
-                "<script>htmx.trigger('#tab-child_campaigns-btn', 'click');</script>"
-            )
+            return HxTriggerResponse(id="tab-child_campaigns-btn")
 
         except Exception as e:
             print(f"Error removing child campaign: {e}")
             messages.error(
                 request, _("An error occurred while removing the child campaign.")
             )
-            return HttpResponse(
-                "<script>htmx.trigger('#tab-child_campaigns-btn', 'click');</script>",
-            )
+            return HxTriggerResponse(id="tab-child_campaigns-btn")
 
 
 @method_decorator(htmx_required, name="dispatch")
@@ -344,33 +354,47 @@ class AddToCampaignFormview(LoginRequiredMixin, HorillaSingleFormView):
     modal_height = False
     form_title = _("Add to Campaign")
     hidden_fields = ["lead"]
+    unrestricted_fields = ["campaign"]
     save_and_new = False
 
-    def get(self, request, *args, **kwargs):
-        lead_id = request.GET.get("id")
+    def _get_lead(self):
         pk = self.kwargs.get("pk")
-        lead = None
-
+        lead_id = self.request.GET.get("id")
         if pk:
             campaign_member = get_object_or_404(CampaignMember, pk=pk)
-            lead = campaign_member.lead
-        elif lead_id:
+            return campaign_member.lead
+        if lead_id:
             Lead = apps.get_model("leads", "Lead")
-            lead = get_object_or_404(Lead, pk=lead_id)
-        is_owner = lead and lead.lead_owner == request.user
-        if pk:
-            if request.user.has_perm("leads.change_lead"):
-                pass
-            elif request.user.has_perm("leads.change_own_lead") and is_owner:
-                pass
-            else:
-                return render(request, "403.html", {"modal": True})
+            return get_object_or_404(Lead, pk=lead_id)
+        return None
+
+    def has_permission(self):
+        user = self.request.user
+        if user.is_superuser:
+            return True
+        lead = self._get_lead()
+        if lead:
+            return check_record_change_access(user, lead)
+        return False
+
+    def get_form(self, form_class=None):
+        """Allow unrestricted campaign queryset on the member form."""
+        form = super().get_form(form_class)
+        if "campaign" in form.fields:
+            form.fields["campaign"].queryset = Campaign.objects.all()
+            form._unrestricted_fields = getattr(form, "_unrestricted_fields", set()) | {
+                "campaign"
+            }
+        return form
+
+    def get(self, request, *args, **kwargs):
         return super().get(request, *args, **kwargs)
 
     def form_valid(self, form):
         super().form_valid(form)
-        return HttpResponse(
-            "<script>htmx.trigger('#tab-campaigns-btn', 'click');closeModal();</script>"
+        return ScriptResponse(
+            extra=HxTriggerResponse.build(id="tab-campaigns-btn"),
+            close=True,
         )
 
     def get_initial(self):
@@ -406,6 +430,33 @@ class AddCampaignMemberFormview(LoginRequiredMixin, HorillaSingleFormView):
     full_width_fields = ["member_status", "member_type", "lead", "contact"]
     save_and_new = False
 
+    def has_permission(self):
+        user = self.request.user
+        if user.is_superuser:
+            return True
+        # Editing a member: the campaign comes from the member itself, since an
+        # edit link carries only the member's id.
+        pk = self.kwargs.get("pk")
+        if pk:
+            member = (
+                CampaignMember.objects.filter(pk=pk).select_related("campaign").first()
+            )
+            if member is not None and member.campaign is not None:
+                return check_record_change_access(user, member.campaign)
+            return False
+        campaign_id = (
+            self.request.GET.get("id")
+            or self.request.GET.get("campaign")
+            or self.request.POST.get("campaign")
+        )
+        if campaign_id:
+            try:
+                campaign = Campaign.objects.get(pk=campaign_id)
+                return check_record_change_access(user, campaign)
+            except Exception:
+                pass
+        return False
+
     def get_initial(self):
         """Initialize campaign member form fields from request parameters."""
         initial = super().get_initial()
@@ -422,8 +473,9 @@ class AddCampaignMemberFormview(LoginRequiredMixin, HorillaSingleFormView):
 
     def form_valid(self, form):
         super().form_valid(form)
-        return HttpResponse(
-            "<script>htmx.trigger('#tab-members-btn', 'click');closeModal();</script>"
+        return ScriptResponse(
+            extra=HxTriggerResponse.build(id="tab-members-btn"),
+            close=True,
         )
 
     @cached_property
@@ -440,20 +492,34 @@ class AddCampaignMemberFormview(LoginRequiredMixin, HorillaSingleFormView):
 
 
 @method_decorator(htmx_required, name="dispatch")
-@method_decorator(
-    permission_required_or_denied("campaigns.delete_campaignmember", modal=True),
-    name="dispatch",
-)
 class CampaignMemberDeleteView(LoginRequiredMixin, HorillaSingleDeleteView):
     """
     Campaign member delete view
     """
 
     model = CampaignMember
+    # Access is decided in dispatch() from the parent record, not from the
+    # child model's own delete permission.
+    check_delete_permission = False
+
+    def dispatch(self, request, *args, **kwargs):
+        """
+        Require delete access on a record the membership joins: the campaign, or
+        the lead or contact that is the member (it is listed on all of them).
+        """
+        member = get_object_or_404(CampaignMember, pk=self.kwargs.get("pk"))
+        if not any(
+            check_child_delete_access(request.user, side)
+            for side in (member.campaign, member.lead, member.contact)
+            if side is not None
+        ):
+            return render(request, "403.html", {"modal": True})
+        return super().dispatch(request, *args, **kwargs)
 
     def get_post_delete_response(self):
-        return HttpResponse(
-            "<script>htmx.trigger('#tab-members-btn','click');$('#reloadButton').click();</script>"
+        return ScriptResponse(
+            extra=HxTriggerResponse.build(id="tab-members-btn"),
+            reload=True,
         )
 
 
@@ -469,13 +535,46 @@ class AddContactToCampaignFormView(LoginRequiredMixin, HorillaSingleFormView):
     modal_height = False
     form_title = _("Add to Campaign")
     hidden_fields = ["contact"]
+    unrestricted_fields = ["campaign"]
     save_and_new = False
+
+    def _get_contact(self):
+        pk = self.kwargs.get("pk")
+        contact_id = self.request.GET.get("id")
+        if pk:
+            member = get_object_or_404(CampaignMember, pk=pk)
+            return member.contact
+        if contact_id:
+            from horilla_crm.contacts.models import Contact
+
+            return get_object_or_404(Contact, pk=contact_id)
+        return None
+
+    def has_permission(self):
+        user = self.request.user
+        if user.is_superuser:
+            return True
+        contact = self._get_contact()
+        if contact:
+            return check_record_change_access(user, contact)
+        return False
+
+    def get_form(self, form_class=None):
+        """Allow unrestricted campaign queryset when adding contacts."""
+        form = super().get_form(form_class)
+        if "campaign" in form.fields:
+            form.fields["campaign"].queryset = Campaign.objects.all()
+            form._unrestricted_fields = getattr(form, "_unrestricted_fields", set()) | {
+                "campaign"
+            }
+        return form
 
     def form_valid(self, form):
         form.instance.member_type = "contact"
         super().form_valid(form)
-        return HttpResponse(
-            "<script>htmx.trigger('#tab-campaigns-btn', 'click');closeModal();</script>"
+        return ScriptResponse(
+            extra=HxTriggerResponse.build(id="tab-campaigns-btn"),
+            close=True,
         )
 
     def get_initial(self):
@@ -500,18 +599,29 @@ class AddContactToCampaignFormView(LoginRequiredMixin, HorillaSingleFormView):
 
 
 @method_decorator(htmx_required, name="dispatch")
-@method_decorator(
-    permission_required_or_denied("campaigns.delete_campaignmember", modal=True),
-    name="dispatch",
-)
 class CampaignContactMemberDeleteView(LoginRequiredMixin, HorillaSingleDeleteView):
     """
     Campaign contact member delete view
     """
 
     model = CampaignMember
+    # Access is decided in dispatch() from the parent record, not from the
+    # child model's own delete permission.
+    check_delete_permission = False
+
+    def dispatch(self, request, *args, **kwargs):
+        """
+        Require delete access on a record the membership joins: the contact, or
+        the campaign or lead it is listed on.
+        """
+        member = get_object_or_404(CampaignMember, pk=self.kwargs.get("pk"))
+        if not any(
+            check_child_delete_access(request.user, side)
+            for side in (member.contact, member.campaign, member.lead)
+            if side is not None
+        ):
+            return render(request, "403.html", {"modal": True})
+        return super().dispatch(request, *args, **kwargs)
 
     def get_post_delete_response(self):
-        return HttpResponse(
-            "<script>htmx.trigger('#tab-campaigns-btn','click');</script>"
-        )
+        return HxTriggerResponse(id="tab-campaigns-btn")

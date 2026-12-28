@@ -1,43 +1,90 @@
 """Views for Review Process job view ."""
 
 # Third-party imports (Django)
-from django.contrib import messages
-from django.contrib.auth.mixins import LoginRequiredMixin
-from django.utils import timezone
-from django.views.generic import TemplateView
+# Standard library imports
+from functools import cached_property
+from urllib.parse import urlencode
 
-from horilla.contrib.generics.views import HorillaListView, HorillaNavView, HorillaView
+from django.contrib import messages
 
 # First party imports (Horilla)
+from horilla.auth.mixins import LoginRequiredMixin
+from horilla.contrib.generics.views import (
+    HorillaListView,
+    HorillaNavView,
+    HorillaSingleDeleteView,
+    HorillaTabView,
+    HorillaView,
+)
 from horilla.contrib.notifications.methods import create_notification
 from horilla.db import models as db_models
-
-# First party imports (Horilla)
-from horilla.db.models import Q
-from horilla.http import Http404, HttpResponse
+from horilla.db.models import Exists, OuterRef, Q
 from horilla.shortcuts import get_object_or_404, render
 from horilla.urls import reverse, reverse_lazy
-from horilla.utils.decorators import htmx_required, method_decorator
+from horilla.utils.decorators import (
+    htmx_required,
+    method_decorator,
+    permission_required_or_denied,
+)
 from horilla.utils.translation import gettext_lazy as _
+from horilla.views.generic import TemplateView
+from horilla.web import Http404, HttpResponse, ScriptResponse
 
 # Local imports
+from .. import ledger
 from ..filters import ReviewJobFilter
 from ..models import ReviewJob
 from ..views.helper import (
-    _aggregate_field_comment,
     _aggregate_field_status,
     _check_and_complete_all_jobs,
     _get_record_owner_users,
     _get_sibling_jobs,
     _is_record_owned_by_user,
+    can_change_review_job,
+    can_resubmit_review_field,
+    can_view_review_job,
+    display_snapshot_value,
+    owned_record_jobs_filter,
+    resubmit_rejected_field,
+    user_has_review_job_own_perm,
+    user_has_review_job_perm,
+    viewer_field_decision,
 )
 
 
-class ReviewJobView(LoginRequiredMixin, HorillaView):
-    """Main page for logged-in user's review jobs."""
+def review_page_col_attrs(request):
+    """
+    Make the first column of a review job list open the full-page detail view
+    (same HTMX pattern as the approval jobs list).
+    """
+    query_params = {}
+    if "section" in request.GET:
+        query_params["section"] = request.GET.get("section")
+    query_string = urlencode(query_params)
+    hx_get = "{get_page_url}"
+    if query_string:
+        hx_get = f"{{get_page_url}}?{query_string}"
+    return [
+        {
+            "reviews": {
+                "style": "cursor:pointer",
+                "class": "hover:text-primary-600",
+                "hx-get": hx_get,
+                "hx-target": "#mainContent",
+                "hx-select": "#mainContent",
+                "hx-swap": "outerHTML",
+                "hx-push-url": "true",
+            }
+        }
+    ]
 
+
+class ReviewJobView(LoginRequiredMixin, HorillaView):
+    """Main page for logged-in user's review jobs and review history."""
+
+    template_name = "reviews/review_job_view.html"
     nav_url = reverse_lazy("reviews:review_job_navbar_view")
-    list_url = reverse_lazy("reviews:review_job_list_view")
+    list_url = reverse_lazy("reviews:review_jobs_tab_view")
 
 
 @method_decorator(htmx_required, name="dispatch")
@@ -48,13 +95,66 @@ class ReviewJobNavbar(LoginRequiredMixin, HorillaNavView):
     search_url = reverse_lazy("reviews:review_job_list_view")
     main_url = reverse_lazy("reviews:review_job_view")
     filterset_class = ReviewJobFilter
-    gap_enabled = False
     all_view_types = False
     recently_viewed_option = False
     filter_option = False
     one_view_only = True
     reload_option = False
     border_enabled = False
+
+
+@method_decorator(htmx_required, name="dispatch")
+class ReviewJobsTabView(LoginRequiredMixin, HorillaTabView):
+    """Top tabs for review jobs and review history."""
+
+    view_id = "review-jobs-tab-view"
+
+    def setup(self, request, *args, **kwargs):
+        """Configure review jobs and history tabs."""
+        super().setup(request, *args, **kwargs)
+        self.tabs = [
+            {
+                "title": _("Review Jobs"),
+                "url": reverse_lazy("reviews:review_job_list_view"),
+                "target": "tab-review-jobs-content",
+                "id": "review-jobs",
+            },
+            {
+                "title": _("Review History"),
+                "url": reverse_lazy("reviews:review_history_list_view"),
+                "target": "tab-review-history-content",
+                "id": "review-history",
+            },
+        ]
+
+
+def scope_to_assigned_or_owned(queryset, user):
+    """
+    Jobs assigned to ``user``, plus (with ``view_own``) the jobs of the records
+    they own.
+
+    A record has one job per approver, so an owner would otherwise see the same
+    review once for every approver (the "0/86 approved" rows). Each review of an
+    owned record is listed once, and not at all when ``user`` is one of its
+    approvers: they already have their own row.
+    """
+    assigned = Q(assigned_to=user)
+    if not user_has_review_job_own_perm(user):
+        return queryset.filter(assigned)
+    owned = queryset.exclude(assigned_to=user).filter(
+        owned_record_jobs_filter(user, queryset)
+    )
+    same_review = queryset.order_by().filter(
+        reviews_id=OuterRef("reviews_id"),
+        review_rule_id=OuterRef("review_rule_id"),
+        content_type_id=OuterRef("content_type_id"),
+        object_id=OuterRef("object_id"),
+    )
+    owned = owned.filter(
+        ~Exists(same_review.filter(pk__lt=OuterRef("pk")))
+        & ~Exists(same_review.filter(assigned_to=user))
+    )
+    return queryset.filter(assigned | Q(pk__in=owned.values("pk")))
 
 
 @method_decorator(htmx_required, name="dispatch")
@@ -68,66 +168,22 @@ class ReviewJobListView(LoginRequiredMixin, HorillaListView):
     filterset_class = ReviewJobFilter
     save_to_list_option = False
     list_column_visibility = False
-    bulk_select_option = False
-    table_width = False
+    bulk_select_option = True
     enable_sorting = False
-    table_height_as_class = "h-[500px]"
     columns = ["reviews", "record", "status", "approvers"]
 
-    def _owner_visible_job_ids(self, queryset):
-        """Return job ids whose linked record was created by current user."""
-        if not getattr(self.request.user, "id", None):
-            return []
-
-        ids = []
-        for job in queryset:
-            try:
-                record = job.content_object
-            except Exception:
-                record = None
-            if not record:
-                continue
-            if _is_record_owned_by_user(record, self.request.user):
-                ids.append(job.id)
-        return ids
-
     def get_queryset(self):
-        base_qs = ReviewJob.all_objects.filter(
-            is_active=True,
-            status=ReviewJob.STATUS_PENDING,
-        ).select_related("reviews", "content_type")
-        owner_job_ids = self._owner_visible_job_ids(
-            base_qs.exclude(assigned_to=self.request.user)
+        user = self.request.user
+        can_see_all = user_has_review_job_perm(user)
+        # Users with the Review Job view/change permission see every pending job
+        # of the active company; everyone else only sees the jobs assigned to them.
+        manager = ReviewJob.objects if can_see_all else ReviewJob.all_objects
+        queryset = manager.filter(is_active=True, status=ReviewJob.STATUS_PENDING)
+        if not can_see_all:
+            queryset = scope_to_assigned_or_owned(queryset, user)
+        queryset = queryset.select_related("reviews", "content_type").order_by(
+            "-created_at", "-id"
         )
-        visible_qs = base_qs.filter(
-            Q(assigned_to=self.request.user) | Q(id__in=owner_job_ids)
-        )
-
-        deduped_ids = []
-        selected_by_key = {}
-        for job in visible_qs.order_by("-created_at", "-id"):
-            key = (
-                job.reviews_id,
-                job.content_type_id,
-                job.object_id,
-            )
-            selected = selected_by_key.get(key)
-            if selected is None:
-                selected_by_key[key] = job
-                continue
-
-            # For each record/process key, prefer the current user's own assigned job
-            # so approvers always get decision controls in the modal.
-            selected_is_self = selected.assigned_to_id == getattr(
-                self.request.user, "id", None
-            )
-            job_is_self = job.assigned_to_id == getattr(self.request.user, "id", None)
-            if job_is_self and not selected_is_self:
-                selected_by_key[key] = job
-
-        for job in selected_by_key.values():
-            deduped_ids.append(job.id)
-        queryset = visible_qs.filter(id__in=deduped_ids).order_by("-created_at", "-id")
         if self.filterset_class:
             self.filterset = self.filterset_class(
                 self.request.GET, queryset=queryset, request=self.request
@@ -135,10 +191,15 @@ class ReviewJobListView(LoginRequiredMixin, HorillaListView):
             queryset = self.filterset.filter_queryset(queryset)
         return queryset
 
+    @cached_property
+    def col_attrs(self):
+        """Clickable first column opening the full-page detail view."""
+        return review_page_col_attrs(self.request)
+
     actions = [
         {
             "action": _("Review"),
-            "src": "assets/icons/task.svg",
+            "src": "assets/icons/review-action.svg",
             "img_class": "w-4 h-4",
             "attrs": """
                         hx-get="{get_review_url}"
@@ -148,6 +209,95 @@ class ReviewJobListView(LoginRequiredMixin, HorillaListView):
                         """,
         },
     ]
+
+
+@method_decorator(htmx_required, name="dispatch")
+class ReviewHistoryListView(LoginRequiredMixin, HorillaListView):
+    """List of completed (approved) review jobs."""
+
+    model = ReviewJob
+    view_id = "review-history-list"
+    search_url = reverse_lazy("reviews:review_history_list_view")
+    main_url = reverse_lazy("reviews:review_job_view")
+    filterset_class = ReviewJobFilter
+    save_to_list_option = False
+    list_column_visibility = False
+    bulk_select_option = True
+    table_height_as_class = "h-[400px]"
+    bulk_update_option = False
+    enable_sorting = False
+    columns = [
+        "reviews",
+        "record",
+        "status",
+        (_("Approvers"), "approvers_all"),
+        "reviewed_by",
+        "reviewed_at",
+    ]
+    actions = [
+        {
+            "action": _("Delete"),
+            "src": "assets/icons/a4.svg",
+            "img_class": "w-4 h-4",
+            "permission": "reviews.delete_reviewjob",
+            "attrs": """
+                        hx-post="{get_delete_url}"
+                        hx-target="#deleteModeBox"
+                        hx-swap="innerHTML"
+                        hx-trigger="click"
+                        hx-vals='{{"check_dependencies": "true"}}'
+                        onclick="openDeleteModeModal()"
+                     """,
+        },
+    ]
+
+    def get_queryset(self):
+        user = self.request.user
+        can_see_all = user_has_review_job_perm(user)
+        manager = ReviewJob.objects if can_see_all else ReviewJob.all_objects
+        queryset = manager.filter(is_active=True, status=ReviewJob.STATUS_APPROVED)
+        if can_see_all:
+            # Every approver has an approved job for the same review; list it once.
+            earlier_sibling = ReviewJob.all_objects.filter(
+                pk__lt=OuterRef("pk"),
+                reviews_id=OuterRef("reviews_id"),
+                review_rule_id=OuterRef("review_rule_id"),
+                content_type_id=OuterRef("content_type_id"),
+                object_id=OuterRef("object_id"),
+                is_active=True,
+                status=ReviewJob.STATUS_APPROVED,
+            )
+            queryset = queryset.filter(~Exists(earlier_sibling))
+        else:
+            queryset = scope_to_assigned_or_owned(queryset, user)
+        queryset = queryset.select_related(
+            "reviews", "content_type", "reviewed_by"
+        ).order_by("-reviewed_at", "-id")
+        if self.filterset_class:
+            self.filterset = self.filterset_class(
+                self.request.GET, queryset=queryset, request=self.request
+            )
+            queryset = self.filterset.filter_queryset(queryset)
+        return queryset
+
+    @cached_property
+    def col_attrs(self):
+        """Clickable first column opening the (read-only) detail view."""
+        return review_page_col_attrs(self.request)
+
+
+@method_decorator(htmx_required, name="dispatch")
+@method_decorator(
+    permission_required_or_denied("reviews.delete_reviewjob", modal=True),
+    name="dispatch",
+)
+class ReviewHistoryDeleteView(LoginRequiredMixin, HorillaSingleDeleteView):
+    """Delete a finished review from the history."""
+
+    model = ReviewJob
+
+    def get_post_delete_response(self):
+        return ScriptResponse(reload=True)
 
 
 @method_decorator(htmx_required, name="dispatch")
@@ -183,7 +333,7 @@ class ReviewJobDetailView(LoginRequiredMixin, TemplateView):
         user_id = getattr(self.request.user, "id", None)
         if not user_id:
             return False
-        if job.assigned_to_id == user_id:
+        if can_view_review_job(self.request.user, job):
             return True
         record = getattr(job, "content_object", None)
         return _is_record_owned_by_user(record, self.request.user)
@@ -267,19 +417,20 @@ class ReviewJobDetailView(LoginRequiredMixin, TemplateView):
         and only shown when the aggregate status is "rejected".
         """
         snapshot = job.review_fields_snapshot or {}
-        is_owner = _is_record_owned_by_user(record, self.request.user)
+        is_owner = can_resubmit_review_field(self.request.user, job, record)
         rows = []
         for field_name, field_value in snapshot.items():
             label = self._field_label(record, field_name)
             agg_status = _aggregate_field_status(field_name, sibling_jobs)
-            agg_comment = _aggregate_field_comment(field_name, sibling_jobs)
+            shown_status = viewer_field_decision(
+                field_name, sibling_jobs, self.request.user
+            )
             rows.append(
                 {
                     "key": field_name,
                     "label": label,
-                    "value": field_value,
-                    "status": agg_status,
-                    "comment": agg_comment,
+                    "value": display_snapshot_value(record, field_name, field_value),
+                    "status": shown_status,
                     "can_inline_edit": (
                         agg_status == ReviewJob.STATUS_REJECTED
                         and is_owner
@@ -294,9 +445,9 @@ class ReviewJobDetailView(LoginRequiredMixin, TemplateView):
         sibling_jobs = _get_sibling_jobs(job)
         snapshot = job.review_fields_snapshot or {}
 
-        # When the current user is an approver, show their own job's can_decide.
-        # When they are the record owner viewing the modal, can_decide=False.
-        can_decide = job.assigned_to_id == getattr(self.request.user, "id", None)
+        # Approvers and users with the Review Job change permission can decide.
+        # A record owner (or view-only user) opening the modal cannot.
+        can_decide = can_change_review_job(self.request.user, job)
 
         # For the approver's modal, also surface how many parallel approvers exist.
         # "done" means this approver has personally approved ALL their assigned fields,
@@ -310,9 +461,8 @@ class ReviewJobDetailView(LoginRequiredMixin, TemplateView):
                 return True
             if not snapshot_keys:
                 return False
-            field_reviews = (sibling.additional_info or {}).get("field_reviews") or {}
             return all(
-                (field_reviews.get(k) or {}).get("status") == ReviewJob.STATUS_APPROVED
+                ledger.current_status(sibling, k) == ReviewJob.STATUS_APPROVED
                 for k in snapshot_keys
             )
 
@@ -331,13 +481,15 @@ class ReviewJobDetailView(LoginRequiredMixin, TemplateView):
         """Override get to handle missing/uninstalled content-type model gracefully."""
         try:
             return super().get(request, *args, **kwargs)
-        except Exception as e:
+        except Exception:
             messages.error(
                 request,
                 _("The module for this review record is no longer available."),
             )
-            return HttpResponse(
-                "<script>$('#reloadButton').click();closeModal();$('#reloadMessagesButton').click();</script>"
+            return ScriptResponse(
+                reload=True,
+                close=True,
+                msgs=True,
             )
 
     def get_context_data(self, **kwargs):
@@ -361,89 +513,21 @@ class ReviewJobDetailView(LoginRequiredMixin, TemplateView):
 
         action = (request.POST.get("action") or "").strip().lower()
         if action == "edit_rejected_field":
-            if not _is_record_owned_by_user(record, request.user):
+            if not can_resubmit_review_field(request.user, job, record):
                 return render(request, "403.html", {"modal": True})
             field_key = (request.POST.get("field_key") or "").strip()
             new_value = request.POST.get("field_value", "")
 
-            sibling_jobs = _get_sibling_jobs(job)
-            # Only allow editing if aggregate status is "rejected"
-            if (
-                _aggregate_field_status(field_key, sibling_jobs)
-                != ReviewJob.STATUS_REJECTED
-            ):
-                return render(
-                    request, self.template_name, self._build_modal_context(job)
-                )
-
-            if not hasattr(record, field_key):
+            outcome, error = resubmit_rejected_field(request, job, field_key, new_value)
+            if outcome == "missing":
                 return render(request, "404.html", status=404)
-            try:
-                model_field = record._meta.get_field(field_key)
-                if isinstance(model_field, db_models.ForeignKey):
-                    if not str(new_value).strip():
-                        setattr(record, field_key, None)
-                    else:
-                        rel_obj = model_field.related_model.objects.filter(
-                            pk=new_value
-                        ).first()
-                        setattr(record, field_key, rel_obj)
-                else:
-                    parsed = model_field.to_python(new_value)
-                    setattr(record, field_key, parsed)
-                record.save(update_fields=[field_key, "updated_at"])
-            except Exception as e:
-                messages.error(request, _(str(e)))
-                return HttpResponse("<script>$('#reloadButton').click();</script>")
-
-            # Reset the field to "pending" in EVERY sibling job so all approvers
-            # can re-review the corrected value.
-            updated_val = getattr(record, field_key, None)
-            updated_val_str = None if updated_val is None else str(updated_val)
-            now = timezone.now()
-            for sibling in sibling_jobs:
-                info = dict(sibling.additional_info or {})
-                field_reviews = dict(info.get("field_reviews") or {})
-                meta = dict(field_reviews.get(field_key) or {})
-                meta["status"] = ReviewJob.STATUS_PENDING
-                meta["resubmitted_at"] = now.isoformat()
-                meta["resubmitted_by_id"] = getattr(request.user, "id", None)
-                field_reviews[field_key] = meta
-                info["field_reviews"] = field_reviews
-                snapshot = dict(sibling.review_fields_snapshot or {})
-                snapshot[field_key] = updated_val_str
-                sibling.additional_info = info
-                sibling.review_fields_snapshot = snapshot
-                sibling.save(
-                    update_fields=[
-                        "additional_info",
-                        "review_fields_snapshot",
-                        "updated_at",
-                    ]
-                )
-
-            # Notify all approvers about the resubmission.
-            if job.reviews.notify_on_submission:
-                approvers_to_notify = [
-                    s.assigned_to
-                    for s in sibling_jobs
-                    if getattr(s.assigned_to, "pk", None)
-                ]
-                self._notify(
-                    approvers_to_notify,
-                    _("%(owner)s resubmitted %(field)s in %(process)s for %(record)s.")
-                    % {
-                        "owner": str(request.user),
-                        "field": self._field_label(record, field_key),
-                        "process": str(job.reviews),
-                        "record": str(record or "-"),
-                    },
-                    sender=request.user,
-                    instance=record,
-                )
+            if outcome == "error":
+                messages.error(request, _(error))
+                return ScriptResponse(reload=True)
+            # "not_rejected" leaves the field untouched; either way show the modal again.
             return render(request, self.template_name, self._build_modal_context(job))
 
-        if job.assigned_to_id != getattr(request.user, "id", None):
+        if not can_change_review_job(request.user, job):
             return render(request, "403.html", {"modal": True})
         return render(request, self.template_name, self._build_modal_context(job))
 
@@ -489,8 +573,7 @@ class ReviewJobFieldReviewView(LoginRequiredMixin, TemplateView):
 
         # Show THIS approver's own decision in the field modal (not the aggregate),
         # so they can see what they personally chose and change it if needed.
-        field_reviews = (job.additional_info or {}).get("field_reviews") or {}
-        current = field_reviews.get(field_key, {}) or {}
+        current = ledger.current_decision(job, field_key)
 
         # Also compute aggregate so we can show a hint if another approver already rejected.
         sibling_jobs = _get_sibling_jobs(job)
@@ -500,9 +583,11 @@ class ReviewJobFieldReviewView(LoginRequiredMixin, TemplateView):
             "job": job,
             "field_key": field_key,
             "field_label": label,
-            "field_value": snapshot.get(field_key),
-            "field_status": current.get("status", ""),
-            "field_comment": current.get("comment", ""),
+            "field_value": display_snapshot_value(
+                record, field_key, snapshot.get(field_key)
+            ),
+            "field_status": current.kind if current else "",
+            "field_comment": current.comment if current else "",
             "agg_status": agg_status,
             "total_approvers": len(sibling_jobs),
         }
@@ -513,44 +598,54 @@ class ReviewJobFieldReviewView(LoginRequiredMixin, TemplateView):
         """
         context = super().get_context_data(**kwargs)
         job = self._get_job()
-        if job.assigned_to_id != getattr(self.request.user, "id", None):
+        if not can_change_review_job(self.request.user, job):
             raise Http404
         field_key = (self.request.GET.get("field") or "").strip()
         context.update(self._build_field_context(job, field_key))
+        # "page" when opened from the full-page detail view (reload that page after saving).
+        context["source"] = (self.request.GET.get("source") or "").strip()
         return context
+
+    @staticmethod
+    def _page_reload_response(job):
+        """Close the field modal and reload the full-page detail view in place."""
+        url = reverse("reviews:review_job_page_view", kwargs={"pk": job.pk})
+        return ScriptResponse(
+            extra=[
+                "closeDetailModal();",
+                f"htmx.ajax('GET', '{url}', {{target:'#mainContent', swap:'outerHTML'}});",
+            ],
+        )
 
     def post(self, request, *args, **kwargs):
         """Handle approve/reject decision for a single field in this review job."""
         job = self._get_job()
-        if job.assigned_to_id != getattr(request.user, "id", None):
+        if not can_change_review_job(request.user, job):
             return render(request, "403.html", {"modal": True})
         field_key = (request.POST.get("field_key") or "").strip()
         decision = (request.POST.get("field_decision") or "").strip().lower()
+
         if decision not in (ReviewJob.STATUS_APPROVED, ReviewJob.STATUS_REJECTED):
             messages.error(request, _("Invalid decision."))
-            return HttpResponse(
-                "<script>$('#reloadButton').click();$('#reloadMessagesButton').click();</script>"
-            )
+            return ScriptResponse(reload=True, msgs=True)
+
         if field_key not in (job.review_fields_snapshot or {}):
             return render(request, "404.html", status=404)
 
         # Save THIS approver's decision on their own job.
-        info = dict(job.additional_info or {})
-        field_reviews = dict(info.get("field_reviews") or {})
-        field_reviews[field_key] = {
-            "status": decision,
-            "comment": request.POST.get("field_comment", "").strip(),
-            "reviewed_by_id": request.user.id,
-            "reviewed_at": timezone.now().isoformat(),
-        }
-        info["field_reviews"] = field_reviews
-        job.additional_info = info
-        job.save(update_fields=["additional_info", "updated_at"])
+        ledger.record_decision(
+            job,
+            field_key,
+            decision,
+            request.POST.get("field_comment", "").strip(),
+            request.user,
+        )
+        from_page = (request.POST.get("source") or "").strip() == "page"
 
         # Check if THIS approver has now approved ALL their fields.
         snapshot_keys = list((job.review_fields_snapshot or {}).keys())
         this_approver_all_approved = snapshot_keys and all(
-            (field_reviews.get(k, {}) or {}).get("status") == ReviewJob.STATUS_APPROVED
+            ledger.current_status(job, k) == ReviewJob.STATUS_APPROVED
             for k in snapshot_keys
         )
 
@@ -604,13 +699,13 @@ class ReviewJobFieldReviewView(LoginRequiredMixin, TemplateView):
                     "All approvers have approved all review fields. Review completed successfully."
                 ),
             )
-            return HttpResponse(
-                "<script>"
-                "closeDetailModal();"
-                "closeModal();"
-                "$('#reloadButton').click();"
-                "$('#reloadMessagesButton').click();"
-                "</script>"
+            if from_page:
+                return self._page_reload_response(job)
+            return ScriptResponse(
+                extra="closeDetailModal();",
+                close=True,
+                reload=True,
+                msgs=True,
             )
 
         # If this approver finished all their fields but others haven't yet,
@@ -622,6 +717,8 @@ class ReviewJobFieldReviewView(LoginRequiredMixin, TemplateView):
                     "You have approved all fields. Waiting for other approvers to complete their review."
                 ),
             )
+            if from_page:
+                return self._page_reload_response(job)
             detail_url = reverse(
                 "reviews:review_job_detail_view",
                 kwargs={"pk": job.pk},
@@ -634,6 +731,8 @@ class ReviewJobFieldReviewView(LoginRequiredMixin, TemplateView):
                 "</script>"
             )
 
+        if from_page:
+            return self._page_reload_response(job)
         detail_url = reverse(
             "reviews:review_job_detail_view",
             kwargs={"pk": job.pk},

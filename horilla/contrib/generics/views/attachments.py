@@ -1,220 +1,145 @@
 """
-Views for managing notes and attachments in Horilla, including listing, detail view, creation, and deletion of attachments.
+Views for managing notes and attachments in Horilla: the notes stream, in-place create and edit, pinning, and deletion.
 These views handle permissions, rendering, and interactions for attachments related to various models in Horilla.
 """
 
 # Standard library imports
 import logging
-
-from django.contrib import messages
-from django.contrib.auth.mixins import LoginRequiredMixin
+from datetime import timedelta
 
 # Third-party imports (Django)
-from django.views.generic import DetailView, FormView
-
-from horilla.contrib.core.models import HorillaAttachment, HorillaContentType
-from horilla.http import Http404, HttpResponse
-from horilla.shortcuts import get_object_or_404, render
+from django.contrib import messages
+from django.core.exceptions import ObjectDoesNotExist
+from django.utils import timezone
 
 # First party imports (Horilla)
+from horilla.auth.mixins import LoginRequiredMixin
+from horilla.contrib.core.models import HorillaAttachment, HorillaContentType
+from horilla.contrib.utils.middlewares import get_active_company
+from horilla.extension.formatting import get_datetime_formatter
+from horilla.shortcuts import get_object_or_404, render
 from horilla.urls import reverse_lazy
-from horilla.utils.decorators import (
-    htmx_required,
-    method_decorator,
-    permission_required_or_denied,
-)
+from horilla.utils.decorators import htmx_required, method_decorator
 from horilla.utils.translation import gettext_lazy as _
+from horilla.views.generic import DetailView, FormView, View
+from horilla.web import Http404, HttpResponse, HxTriggerResponse, ScriptResponse
 
 from ..forms import HorillaAttachmentForm
-from .delete import HorillaSingleDeleteView
-from .details import HorillaModalDetailView
 
 # Local imports
-from .list import HorillaListView
+from ..history import (
+    history_q,
+    is_foreign_row,
+    is_record_locked,
+    parent_key,
+    remember_history_parent,
+)
+from .delete import HorillaSingleDeleteView
+from .details import (
+    HorillaModalDetailView,
+    check_child_delete_access,
+    check_record_access,
+    check_record_change_access,
+)
 
 logger = logging.getLogger(__name__)
 
 
-class AttachmentListView(HorillaListView):
-    """List view for displaying horilla attachments."""
-
-    model = HorillaAttachment
-    columns = ["title", "created_by", "created_at"]
-    bulk_select_option = False
-    list_column_visibility = False
-    table_height_as_class = "h-[calc(_100vh_-_520px_)]"
-    table_width = False
-
-
 @method_decorator(htmx_required, name="dispatch")
-@method_decorator(
-    permission_required_or_denied(
-        [
-            "core.view_horillaattachment",
-            "core.view_own_horillaattachment",
-        ]
-    ),
-    name="dispatch",
-)
 class HorillaNotesAttachementSectionView(DetailView):
     """View for displaying notes and attachments section in detail views."""
 
     template_name = "notes_attachments.html"
     context_object_name = "obj"
 
-    def get_actions(self):
-        """
-        Return actions based on user permissions.
-        """
-
-        actions = [
-            {
-                "action": "View",
-                "src": "assets/icons/eye1.svg",
-                "img_class": "w-4 h-4",
-                "permissions": [
-                    "core.view_horillaattachment",
-                    "core.view_own_horillaattachment",
-                ],
-                "attrs": """
-                            hx-get="{get_detail_view_url}"
-                            hx-target="#contentModalBox"
-                            hx-swap="innerHTML"
-                            onclick="openContentModal()"
-                            """,
-            },
-            {
-                "action": "Edit",
-                "src": "assets/icons/edit.svg",
-                "img_class": "w-4 h-4",
-                "permission": "core.change_horillaattachment",
-                "own_permission": "core.change_own_horillaattachment",
-                "owner_field": "created_by",
-                "attrs": """
-                            hx-get="{get_edit_url}"
-                            hx-target="#modalBox"
-                            hx-swap="innerHTML"
-                            hx-on:click="openModal();"
-                            """,
-            },
-            {
-                "action": "Delete",
-                "src": "assets/icons/a4.svg",
-                "img_class": "w-4 h-4",
-                "permission": "core.delete_horillaattachment",
-                "attrs": """
-                            hx-post="{get_delete_url}"
-                            hx-target="#deleteModeBox"
-                            hx-swap="innerHTML"
-                            hx-trigger="click"
-                            hx-vals='{{"check_dependencies": "true"}}'
-                            onclick="openDeleteModeModal()"
-                            """,
-            },
-        ]
-
-        return actions
-
-    def check_attachment_add_permission(self):
-        """
-        Check if user has permission to add attachments.
-        Requires:
-        1. Add permission on HorillaAttachment model
-        2. Add or Change permission on the related object (or change_own if owner)
-
-        Returns:
-            bool: True if user has permission, False otherwise
-        """
-        user = self.request.user
-
-        related_object = self.get_object()
-        related_model = related_object.__class__
-        model_name = related_model._meta.model_name
-        app_label = related_model._meta.app_label
-
-        # Check if user is the owner of the related object
-        is_owner = False
-        owner_fields = getattr(related_model, "OWNER_FIELDS", [])
-
-        for owner_field in owner_fields:
-            try:
-                field_value = getattr(related_object, owner_field, None)
-                if field_value:
-                    # Handle ManyToMany fields
-                    if hasattr(field_value, "all"):
-                        if user in field_value.all():
-                            is_owner = True
-                            break
-                    # Handle ForeignKey fields
-                    elif field_value == user:
-                        is_owner = True
-                        break
-            except Exception:
-                continue
-
-        if is_owner:
-            change_own_perm = f"{app_label}.change_own_{model_name}"
-            if user.has_perm(change_own_perm) and user.has_perm(
-                "core.add_horillaattachment"
-            ):
-                return True
-
-        change_perm = f"{app_label}.change_{model_name}"
-
-        if user.has_perm(change_perm) and user.has_perm("core.add_horillaattachment"):
-            return True
-
-        return False
-
     def get(self, request, *args, **kwargs):
         """Load attachment list for the detail object and render with add-permission flag."""
         self.object = self.get_object()
-        object_id = self.kwargs.get("pk")
-
-        try:
-            content_type = HorillaContentType.objects.get_for_model(model=self.model)
-        except HorillaContentType.DoesNotExist:
-            from horilla.http import HttpResponseNotFound
-
-            return HttpResponseNotFound("Model not found")
-
+        if not check_record_access(request.user, self.object):
+            return render(request, "403.html", status=403)
         queryset = HorillaAttachment.objects.filter(
-            content_type=content_type, object_id=object_id
+            history_q(self.object, request.user)
         )
+        remember_history_parent(request, self.object)
 
-        # Store instance_ids in session for navigation
-        ordered_ids_key = "ordered_ids_horillaattachment"
-        ordered_ids = list(queryset.values_list("pk", flat=True))
-        self.request.session[ordered_ids_key] = ordered_ids
+        user = request.user
+        app = self.object._meta.app_label
+        model_name = self.object._meta.model_name
+        locked = is_record_locked(self.object)
+        has_global_change = not locked and (
+            user.is_superuser or user.has_perm(f"{app}.change_{model_name}")
+        )
+        has_global_delete = not locked and (
+            user.is_superuser or user.has_perm(f"{app}.delete_{model_name}")
+        )
+        can_change_parent = has_global_change or check_record_change_access(
+            user, self.object
+        )
+        can_delete_parent = has_global_delete or check_child_delete_access(
+            user, self.object
+        )
+        today = timezone.localdate()
 
-        list_view = AttachmentListView()
-        list_view.request = self.request
-        list_view.queryset = queryset
-        list_view.object_list = queryset
-        list_view.view_id = f"attachments_{content_type.model}_{object_id}"
-        list_view.actions = self.get_actions()
-        context = list_view.get_context_data(object_list=queryset)
-        context.update(super().get_context_data())
-        context["can_add_attachment"] = self.check_attachment_add_permission()
+        def _day_label(att):
+            day = timezone.localtime(att.created_at).date()
+            if day == today:
+                return _("Today")
+            if day == today - timedelta(days=1):
+                return _("Yesterday")
+            return get_datetime_formatter().format(
+                day, user=request.user, company=get_active_company(request)
+            )
+
+        pinned, groups, total = [], [], 0
+        for att in queryset.select_related("created_by").order_by("-created_at"):
+            foreign = is_foreign_row(att, parent_key(self.object))
+            writable = not locked and not foreign
+            card = {
+                "obj": att,
+                "foreign": foreign,
+                # An entry on a record follows that record's permissions, not who
+                # created the entry.
+                "can_edit": writable and can_change_parent,
+                "can_delete": writable and can_delete_parent,
+                "can_pin": writable and can_change_parent,
+                "kind": "file" if att.file else "note",
+            }
+            total += 1
+            if att.is_pinned:
+                pinned.append(card)
+                continue
+            label = _day_label(att)
+            if not groups or groups[-1]["label"] != label:
+                groups.append({"label": label, "cards": []})
+            groups[-1]["cards"].append(card)
+        if pinned:
+            groups.insert(0, {"label": _("Pinned"), "cards": pinned, "pinned": True})
+        # Order the detail modal's previous and next buttons follow.
+        request.session["ordered_ids_horillaattachment"] = [
+            card["obj"].pk for group in groups for card in group["cards"]
+        ]
+
+        context = super().get_context_data()
+        context["attachment_groups"] = groups
+        context["attachment_total"] = total
+        context["can_add_attachment"] = can_change_parent
+        if can_change_parent:
+            context["form"] = HorillaAttachmentForm(inline=True)
+            context["form_url"] = reverse_lazy("generics:notes_attachment_create")
+            context["composer_query"] = (
+                f"model_name={self.object.__class__.__name__}"
+                f"&object_id={self.object.pk}&inline=1"
+            )
         return render(request, self.template_name, context)
 
 
 @method_decorator(htmx_required, name="dispatch")
-@method_decorator(
-    permission_required_or_denied(
-        [
-            "core.view_horillaattachment",
-            "core.view_own_horillaattachment",
-        ]
-    ),
-    name="dispatch",
-)
-class HorillaNotesAttachementDetailView(HorillaModalDetailView):
-    """Detail view for displaying individual notes and attachments."""
+class HorillaNotesAttachementDetailView(LoginRequiredMixin, HorillaModalDetailView):
+    """Detail modal for one note or attachment, opened from the expand button."""
 
     template_name = "notes_attachments_detail.html"
     model = HorillaAttachment
-    title = "Notes and Attachment"
+    title = _("Notes and Attachment")
 
     def get(self, request, *args, **kwargs):
         """Load attachment detail or return error script if not found."""
@@ -224,12 +149,35 @@ class HorillaNotesAttachementDetailView(HorillaModalDetailView):
             self.object = None
 
         if not self.object:
-            messages.error(self.request, "The requested attachment does not exist.")
-            return HttpResponse(
-                "<script>$('#reloadButton').click();$('#reloadMessagesButton').click();closeContentModal();</script>"
+            messages.error(self.request, _("The requested attachment does not exist."))
+            return ScriptResponse(reload=True, msgs=True, extra="closeContentModal();")
+
+        related_obj = self.object.related_object
+        if related_obj and not check_record_access(request.user, related_obj):
+            return render(request, "403.html", status=403)
+
+        user = request.user
+        can_change = can_delete = False
+        if related_obj:
+            app = related_obj._meta.app_label
+            model_name = related_obj._meta.model_name
+            locked = is_record_locked(related_obj)
+            has_global_change = not locked and (
+                user.is_superuser or user.has_perm(f"{app}.change_{model_name}")
+            )
+            has_global_delete = not locked and (
+                user.is_superuser or user.has_perm(f"{app}.delete_{model_name}")
+            )
+            can_change = has_global_change or check_record_change_access(
+                user, related_obj
+            )
+            can_delete = has_global_delete or check_child_delete_access(
+                user, related_obj
             )
 
         context = self.get_context_data()
+        context["can_change_attachment"] = can_change
+        context["can_delete_attachment"] = can_delete
         return self.render_to_response(context)
 
 
@@ -237,14 +185,22 @@ class HorillaNotesAttachementDetailView(HorillaModalDetailView):
 class HorillaNotesAttachmentCreateView(LoginRequiredMixin, FormView):
     """View for creating new notes and attachments."""
 
-    template_name = "forms/notes_attachment_form.html"
+    template_name = "forms/notes_attachment_composer.html"
+    edit_template_name = "forms/notes_attachment_inline_edit.html"
     form_class = HorillaAttachmentForm
     model = HorillaAttachment
+
+    def get_template_names(self):
+        """Composer for new entries, the in-place editor for existing ones."""
+        return [
+            self.edit_template_name if self.kwargs.get("pk") else self.template_name
+        ]
 
     def get_context_data(self, **kwargs):
         """Set form_url for create or edit based on pk."""
         context = super().get_context_data(**kwargs)
         context["form_url"] = reverse_lazy("generics:notes_attachment_create")
+        context["composer_query"] = self.request.GET.urlencode()
         pk = self.kwargs.get("pk")
         if pk:
             context["form_url"] = reverse_lazy(
@@ -264,55 +220,25 @@ class HorillaNotesAttachmentCreateView(LoginRequiredMixin, FormView):
         """Bind instance if editing."""
         form_class = self.get_form_class()
         obj = self.get_object()
-        return form_class(instance=obj, **self.get_form_kwargs())
+        kwargs = self.get_form_kwargs()
+        if obj:
+            # Distinct ids so the in-place editor never clashes with the composer.
+            kwargs["auto_id"] = f"edit_{obj.pk}_%s"
+        return form_class(instance=obj, inline=True, **kwargs)
 
     def check_related_object_permission(self, related_object, permission_type="add"):
         """
-        Check if user has permission to add/change notes on the related object.
-
-        Args:
-            related_object: The object to which the attachment is related
-            permission_type: 'add' or 'change'
-
-        Returns:
-            bool: True if user has permission, False otherwise
+        Allow add/change when user has change access on the parent record
+        (globally, or as its owner with the own permission). Who created the
+        note or attachment does not matter.
         """
         user = self.request.user
-
-        related_model = related_object.__class__
-        model_name = related_model._meta.model_name
-        app_label = related_model._meta.app_label
-
-        is_owner = False
-        owner_fields = getattr(related_model, "OWNER_FIELDS", [])
-
-        for owner_field in owner_fields:
-            try:
-                field_value = getattr(related_object, owner_field, None)
-                if field_value:
-                    if hasattr(field_value, "all"):
-                        if user in field_value.all():
-                            is_owner = True
-                            break
-                    # Handle ForeignKey fields
-                    elif field_value == user:
-                        is_owner = True
-                        break
-            except Exception:
-                continue
-
-        if is_owner:
-            change_own_perm = f"{app_label}.change_own_{model_name}"
-            if user.has_perm(change_own_perm) and user.has_perm(
-                "core.add_horillaattachment"
-            ):
-                return True
-
-        change_perm = f"{app_label}.change_{model_name}"
-        if user.has_perm(change_perm) and user.has_perm("core.add_horillaattachment"):
-            return True
-
-        return False
+        app = related_object._meta.app_label
+        model = related_object._meta.model_name
+        has_global_change = user.is_superuser or user.has_perm(f"{app}.change_{model}")
+        if not (has_global_change or check_record_change_access(user, related_object)):
+            return False
+        return True
 
     def dispatch(self, request, *args, **kwargs):
         """Check permissions before processing the request."""
@@ -331,21 +257,22 @@ class HorillaNotesAttachmentCreateView(LoginRequiredMixin, FormView):
                             request,
                             _("You don't have permission to edit this attachment."),
                         )
-                        return HttpResponse(
-                            "<script>$('#reloadButton').click();$('#reloadMessagesButton').click();closeModal();</script>"
-                        )
+                        return ScriptResponse(reload=True, msgs=True, close=True)
             except self.model.DoesNotExist:
                 messages.error(request, _("The requested attachment does not exist."))
-                return HttpResponse(
-                    "<script>$('#reloadButton').click();$('#reloadMessagesButton').click();closeModal();</script>"
-                )
+                return ScriptResponse(reload=True, msgs=True, close=True)
 
         # For create mode, check permission on the related object
         else:
             model_name = request.GET.get("model_name")
             object_id = request.GET.get("object_id")
 
+            if not (model_name and object_id):
+                messages.error(request, _("Invalid related object."))
+                return ScriptResponse(reload=True, msgs=True, close=True)
+
             if model_name and object_id:
+                related_model = None
                 try:
                     content_type = HorillaContentType.objects.get(
                         model=model_name.lower()
@@ -360,18 +287,15 @@ class HorillaNotesAttachmentCreateView(LoginRequiredMixin, FormView):
                                 "You don't have permission to add attachments to this record."
                             ),
                         )
-                        return HttpResponse(
-                            "<script>$('#reloadButton').click();$('#reloadMessagesButton').click();closeModal();</script>"
-                        )
+                        return ScriptResponse(reload=True, msgs=True, close=True)
                 except (
                     HorillaContentType.DoesNotExist,
-                    related_model.DoesNotExist,
+                    ObjectDoesNotExist,
+                    AttributeError,
                     ValueError,
                 ):
                     messages.error(request, _("Invalid related object."))
-                    return HttpResponse(
-                        "<script>$('#reloadButton').click();$('#reloadMessagesButton').click();closeModal();</script>"
-                    )
+                    return ScriptResponse(reload=True, msgs=True, close=True)
 
         return super().dispatch(request, *args, **kwargs)
 
@@ -386,41 +310,93 @@ class HorillaNotesAttachmentCreateView(LoginRequiredMixin, FormView):
             attachment.created_by = self.request.user
             attachment.object_id = self.request.GET.get("object_id")
             attachment.content_type = content_type
-            attachment.company = self.request.active_company
-            messages.success(self.request, f"{attachment.title} created successfully")
-        else:
-            messages.success(self.request, f"{attachment.title} updated successfully")
+            attachment.company = get_active_company(self.request)
         attachment.save()
-        return HttpResponse(
-            "<script>$('#tab-notes-attachments').click();closeModal();$('#detailReloadButton').click();</script>"
-        )
+        if pk:
+            # Update only this entry so the stream keeps its scroll position.
+            return render(
+                self.request,
+                "partials/notes_entry_bubble.html",
+                {"att": attachment},
+            )
+        return HttpResponse("<script>$('#tab-notes-attachments').click();</script>")
 
     def get(self, request, *args, **kwargs):
         """Validate attachment pk when editing; then delegate to parent get."""
         pk = kwargs.get("pk")
         if pk:
             try:
-                self.model.objects.get(pk=pk)
+                attachment = self.model.objects.get(pk=pk)
             except self.model.DoesNotExist:
-                messages.error(request, "The requested attachment does not exist.")
-                return HttpResponse(
-                    "<script>$('#reloadButton').click();$('#reloadMessagesButton').click();closeModal();</script>"
+                messages.error(request, _("The requested attachment does not exist."))
+                return ScriptResponse(reload=True, msgs=True, close=True)
+            if request.GET.get("view"):
+                # Cancel in-place edit: show the entry again unchanged.
+                return render(
+                    request, "partials/notes_entry_bubble.html", {"att": attachment}
                 )
 
         return super().get(request, *args, **kwargs)
 
 
 @method_decorator(htmx_required, name="dispatch")
-@method_decorator(
-    permission_required_or_denied("core.delete_horillaattachment", modal=True),
-    name="dispatch",
-)
+class HorillaNotesAttachmentPinView(LoginRequiredMixin, View):
+    """Toggle the pinned flag of a note or attachment."""
+
+    def post(self, request, pk):
+        """Flip is_pinned when the user may change the entry, then reload the tab."""
+        attachment = get_object_or_404(HorillaAttachment, pk=pk)
+        related = attachment.related_object
+        user = request.user
+        allowed = False
+        if related is not None and not is_record_locked(related):
+            app = related._meta.app_label
+            model = related._meta.model_name
+            if user.is_superuser or user.has_perm(f"{app}.change_{model}"):
+                allowed = True
+            elif check_record_change_access(user, related):
+                allowed = True
+        if not allowed:
+            messages.error(
+                request, _("You don't have permission to pin this attachment.")
+            )
+            return ScriptResponse(reload=True, msgs=True)
+        attachment.is_pinned = not attachment.is_pinned
+        attachment.save(update_fields=["is_pinned"])
+        return HttpResponse("<script>$('#tab-notes-attachments').click();</script>")
+
+
+@method_decorator(htmx_required, name="dispatch")
 class HorillaNotesAttachmentDeleteView(LoginRequiredMixin, HorillaSingleDeleteView):
     """View for deleting notes and attachments."""
 
     model = HorillaAttachment
+    check_delete_permission = False
+
+    def dispatch(self, request, *args, **kwargs):
+        """Allow delete only when user has change access on the parent record."""
+        try:
+            attachment = self.model.objects.get(pk=kwargs.get("pk"))
+        except self.model.DoesNotExist:
+            messages.error(request, _("The requested attachment does not exist."))
+            return ScriptResponse(reload=True, msgs=True, close=True)
+
+        user = request.user
+        related_object = attachment.related_object
+        if user.is_superuser:
+            return super().dispatch(request, *args, **kwargs)
+
+        if related_object:
+            app = related_object._meta.app_label
+            model = related_object._meta.model_name
+            has_global_change = user.has_perm(f"{app}.change_{model}")
+            if has_global_change or check_record_change_access(user, related_object):
+                return super().dispatch(request, *args, **kwargs)
+
+        messages.error(
+            request, _("You don't have permission to delete this attachment.")
+        )
+        return ScriptResponse(reload=True, msgs=True, close=True)
 
     def get_post_delete_response(self):
-        return HttpResponse(
-            "<script>htmx.trigger('#reloadButton','click');closeContentModal();</script>"
-        )
+        return HxTriggerResponse(extra="closeContentModal();")

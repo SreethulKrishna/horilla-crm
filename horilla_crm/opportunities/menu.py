@@ -3,6 +3,7 @@ This module registers Floating, Settings, My Settings, and Main Section menus
 for the Horilla CRM Opportunities app
 """
 
+# First party imports (Horilla)
 from horilla.menu import (
     MAIN_CONTENT_HX_ATTRS,
     floating_menu,
@@ -10,8 +11,6 @@ from horilla.menu import (
     settings_menu,
     sub_section_menu,
 )
-
-# First-party / Horilla imports
 from horilla.urls import reverse_lazy
 from horilla.utils.translation import gettext_lazy as _
 
@@ -28,7 +27,7 @@ class OpportunitiesSubSection:
     # Identity / placement
     section = "sales"
     app_label = "opportunities"
-    position = 3
+    position = 2
 
     # Display
     verbose_name = _("Opportunities")
@@ -50,13 +49,13 @@ class OpportunitiesFloating:
     """Floating menu configuration for the Opportunity model."""
 
     title = Opportunity()._meta.verbose_name
-    url = reverse_lazy("opportunities:opportunity_create")
+    url = reverse_lazy("opportunities:opportunity_single_create")
     icon = "/assets/icons/opportunities.svg"
     items = {
         "hx-target": "#modalBox",
         "hx-swap": "innerHTML",
         "onclick": "openModal()",
-        "perm": ["opportunities.add_opportunity"],
+        "perm": ["opportunities.add_opportunity", "opportunities.add_own_opportunity"],
     }
 
 
@@ -78,7 +77,7 @@ class OpportunityTeamSettings:
         "hx-select": "#opportunity-team-view",
         "hx-select-oob": "#my-settings-sidebar",
     }
-    condition = staticmethod(OpportunitySettings.is_team_selling_enabled)
+    condition = staticmethod(OpportunitySettings.user_can_use_team_selling)
 
 
 @settings_menu.register
@@ -90,7 +89,7 @@ class OpportunitiesSettings:
     order = 5
     items = [
         {
-            "label": OpportunityStage()._meta.verbose_name,
+            "label": OpportunityStage()._meta.verbose_name_plural,
             "url": reverse_lazy("opportunities:opportunity_stage_view"),
             "hx-target": "#settings-content",
             "hx-push-url": "true",
@@ -114,7 +113,7 @@ class OpportunitiesSettings:
             "hx-push-url": "true",
             "hx-select": "#opportunity-split-view",
             "hx-select-oob": "#settings-sidebar",
-            "perm": "opportunities.view_opportunitysplittype",
+            "perm": "opportunities.view_opportunitysettings",
             "condition": staticmethod(OpportunitySettings.is_team_selling_enabled),
         },
         {

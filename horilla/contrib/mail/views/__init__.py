@@ -19,6 +19,7 @@ from horilla.contrib.mail.views.outlook import (
     OutlookCallbackView,
     refresh_outlook_token,
     OutlookRefreshTokenView,
+    MailDisplayNameFieldView,
 )
 from horilla.contrib.mail.views.incoming_mail import (
     IncomingMailServerView,
@@ -36,8 +37,35 @@ from horilla.contrib.mail.views.outgoing_mail import (
     MailServerTestEmailView,
     MailServerDeleteView,
 )
+from horilla.contrib.mail.views.mail_config_detail import MailConfigDetailView
+from horilla.contrib.mail.views.export_schedule import (
+    ExportScheduleModalView,
+    ExportScheduleCreateView,
+    ScheduleExportListView,
+    ScheduleExportDeleteView,
+    ScheduleExportDetailView,
+)
+from horilla.contrib.mail.views.mail_history import (
+    MailHistoryView,
+    MailHistoryNavbar,
+    MailHistoryListView,
+)
+from horilla.contrib.mail.views.inbox import (
+    InboxView,
+    InboxNavbar,
+    InboxListView,
+    InboxRunActionView,
+    InboxPreviewView,
+    InboxDeleteView,
+)
 
 __all__ = [
+    # Scheduled export views
+    "ExportScheduleModalView",
+    "ExportScheduleCreateView",
+    "ScheduleExportListView",
+    "ScheduleExportDeleteView",
+    "ScheduleExportDetailView",
     # Mail template views
     "MailTemplateView",
     "MailTemplateNavbar",
@@ -55,6 +83,7 @@ __all__ = [
     "OutlookCallbackView",
     "refresh_outlook_token",
     "OutlookRefreshTokenView",
+    "MailDisplayNameFieldView",
     # Incoming mail server views
     "IncomingMailServerView",
     "IncomingMailServerNavbar",
@@ -69,4 +98,17 @@ __all__ = [
     "OutgoingMailServerFormView",
     "MailServerTestEmailView",
     "MailServerDeleteView",
+    # Mail config detail view
+    "MailConfigDetailView",
+    # Mail history views
+    "MailHistoryView",
+    "MailHistoryNavbar",
+    "MailHistoryListView",
+    # Inbox views
+    "InboxView",
+    "InboxNavbar",
+    "InboxListView",
+    "InboxRunActionView",
+    "InboxPreviewView",
+    "InboxDeleteView",
 ]

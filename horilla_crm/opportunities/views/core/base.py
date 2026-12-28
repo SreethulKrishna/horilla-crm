@@ -3,11 +3,9 @@
 # Standard library imports
 from urllib.parse import urlencode
 
-# Third-party imports (Django)
-from django.contrib.auth.mixins import LoginRequiredMixin
-from django.utils.functional import cached_property  # type: ignore
-
-# First-party / Horilla imports
+# First party imports (Horilla)
+from horilla.auth.mixins import LoginRequiredMixin
+from horilla.contrib.core.utils import field_readonly_hidden_if
 from horilla.contrib.generics.views import (
     HorillaChartView,
     HorillaGroupByView,
@@ -20,7 +18,6 @@ from horilla.contrib.generics.views import (
 )
 from horilla.contrib.generics.views.card import HorillaCardView
 from horilla.contrib.generics.views.timeline import HorillaTimelineView
-from horilla.http import HttpResponse
 from horilla.urls import reverse_lazy
 from horilla.utils.decorators import (
     htmx_required,
@@ -28,15 +25,19 @@ from horilla.utils.decorators import (
     permission_required,
     permission_required_or_denied,
 )
+from horilla.utils.functional import cached_property  # type: ignore
 from horilla.utils.translation import gettext_lazy as _
+from horilla.web import HxTriggerResponse
 
-# First-party / Horilla apps
+# Local imports
 from horilla_crm.opportunities.filters import OpportunityFilter
 from horilla_crm.opportunities.models import Opportunity
 
 
 class OpportunityView(LoginRequiredMixin, HorillaView):
     """Render the opportunities page."""
+
+    default_layout = "kanban"
 
     nav_url = reverse_lazy("opportunities:opportunities_nav")
     list_url = reverse_lazy("opportunities:opportunities_list")
@@ -58,6 +59,8 @@ class OpportunityView(LoginRequiredMixin, HorillaView):
 class OpportunityNavbar(LoginRequiredMixin, HorillaNavView):
     """Navigation bar view for opportunities."""
 
+    default_layout = "kanban"
+
     search_url = reverse_lazy("opportunities:opportunities_list")
     main_url = reverse_lazy("opportunities:opportunities_view")
     filterset_class = OpportunityFilter
@@ -69,7 +72,6 @@ class OpportunityNavbar(LoginRequiredMixin, HorillaNavView):
     timeline_url = reverse_lazy("opportunities:opportunities_timeline")
     model_name = "Opportunity"
     model_app_label = "opportunities"
-    exclude_kanban_fields = "owner"
     enable_actions = True
     enable_quick_filters = True
 
@@ -80,7 +82,7 @@ class OpportunityNavbar(LoginRequiredMixin, HorillaNavView):
             "opportunities.add_opportunity"
         ) or self.request.user.has_perm("opportunities.add_own_opportunity"):
             return {
-                "url": f"""{reverse_lazy("opportunities:opportunity_create")}?new=true""",
+                "url": f"""{reverse_lazy("opportunities:opportunity_single_create")}?new=true""",
                 "attrs": {"id": "opportunity-create"},
             }
         return None
@@ -105,6 +107,7 @@ class OpportunityListView(LoginRequiredMixin, HorillaListView):
     main_url = reverse_lazy("opportunities:opportunities_view")
     enable_quick_filters = True
     bulk_update_fields = ["owner", "opportunity_type", "lead_source"]
+    max_visible_actions = 5
     header_attrs = [
         {"email": {"style": "width: 300px;"}, "title": {"style": "width: 200px;"}},
     ]
@@ -124,7 +127,7 @@ class OpportunityListView(LoginRequiredMixin, HorillaListView):
             "hx-select": "#mainContent",
             "permission": "opportunities.view_opportunity",
             "own_permission": "opportunities.view_own_opportunity",
-            "owner_field": "owner",
+            "owner_method": "is_view_granted",
         }
         return [
             {
@@ -140,7 +143,7 @@ class OpportunityListView(LoginRequiredMixin, HorillaListView):
             "opportunities.add_opportunity"
         ) or self.request.user.has_perm("opportunities.add_own_opportunity"):
             return {
-                "url": f"""{ reverse_lazy('opportunities:opportunity_create')}?new=true""",
+                "url": f"""{reverse_lazy("opportunities:opportunity_single_create")}?new=true""",
                 "attrs": 'id="opportunity-create"',
             }
         return None
@@ -157,7 +160,7 @@ class OpportunityListView(LoginRequiredMixin, HorillaListView):
     opp_permissions = {
         "permission": "opportunities.change_opportunity",
         "own_permission": "opportunities.change_own_opportunity",
-        "owner_field": "owner",
+        "owner_method": "is_change_granted",
     }
 
     actions = [
@@ -178,6 +181,7 @@ class OpportunityListView(LoginRequiredMixin, HorillaListView):
             "action": _("Change Owner"),
             "src": "assets/icons/a2.svg",
             "img_class": "w-4 h-4",
+            "hidden_if": field_readonly_hidden_if(Opportunity, "owner"),
             "attrs": """
                     hx-get="{get_change_owner_url}?new=true"
                     hx-target="#modalBox"
@@ -186,12 +190,38 @@ class OpportunityListView(LoginRequiredMixin, HorillaListView):
                     """,
         },
         {
+            **opp_permissions,
+            "action": _("Link Leads"),
+            "src": "assets/icons/link-record.svg",
+            "img_class": "w-4 h-4",
+            "attrs": """
+                        hx-get="{get_link_leads_url}"
+                        hx-target="#modalBox"
+                        hx-swap="innerHTML"
+                        onclick="openModal()"
+                        """,
+        },
+        {
+            "action": _("Duplicate"),
+            "src": "assets/icons/duplicate.svg",
+            "img_class": "w-4 h-4",
+            "permission": "opportunities.add_opportunity",
+            "own_permission": "opportunities.add_own_opportunity",
+            "owner_method": "is_add_granted",
+            "attrs": """
+                            hx-get="{get_duplicate_url}?duplicate=true"
+                            hx-target="#modalBox"
+                            hx-swap="innerHTML"
+                            onclick="openModal()"
+                            """,
+        },
+        {
             "action": "Delete",
             "src": "assets/icons/a4.svg",
             "img_class": "w-4 h-4",
             "permission": "opportunities.delete_opportunity",
             "own_permission": "opportunities.delete_own_opportunity",
-            "owner_field": "owner",
+            "owner_method": "is_delete_granted",
             "attrs": """
                         hx-post="{get_delete_url}"
                         hx-target="#deleteModeBox"
@@ -201,28 +231,10 @@ class OpportunityListView(LoginRequiredMixin, HorillaListView):
                         onclick="openDeleteModeModal()"
                     """,
         },
-        {
-            "action": _("Duplicate"),
-            "src": "assets/icons/duplicate.svg",
-            "img_class": "w-4 h-4",
-            "permission": "opportunities.add_opportunity",
-            "own_permission": "opportunities.add_own_opportunity",
-            "owner_field": "owner",
-            "attrs": """
-                            hx-get="{get_duplicate_url}?duplicate=true"
-                            hx-target="#modalBox"
-                            hx-swap="innerHTML"
-                            onclick="openModal()"
-                            """,
-        },
     ]
 
 
 @method_decorator(htmx_required, name="dispatch")
-@method_decorator(
-    permission_required_or_denied("opportunities.delete_opportunity", modal=True),
-    name="dispatch",
-)
 class OpportunityDeleteView(LoginRequiredMixin, HorillaSingleDeleteView):
     """View for deleting opportunities."""
 
@@ -230,7 +242,7 @@ class OpportunityDeleteView(LoginRequiredMixin, HorillaSingleDeleteView):
 
     def get_post_delete_response(self):
         """Return response after deleting opportunity."""
-        return HttpResponse("<script>htmx.trigger('#reloadButton','click');</script>")
+        return HxTriggerResponse()
 
 
 @method_decorator(
@@ -246,10 +258,12 @@ class OpportunityKanbanView(LoginRequiredMixin, HorillaKanbanView):
 
     model = Opportunity
     view_id = "opportunity-kanban"
+    group_expand_fields = ("stage",)
     filterset_class = OpportunityFilter
     search_url = reverse_lazy("opportunities:opportunities_list")
     main_url = reverse_lazy("opportunities:opportunities_view")
     group_by_field = "stage"
+    show_subtitle = False
 
     actions = OpportunityListView.actions
 
@@ -271,15 +285,14 @@ class OpportunityKanbanView(LoginRequiredMixin, HorillaKanbanView):
             "hx-select": "#mainContent",
             "permission": "opportunities.view_opportunity",
             "own_permission": "opportunities.view_own_opportunity",
-            "owner_field": "owner",
+            "owner_method": "is_view_granted",
         }
 
     columns = [
         "name",
+        "account",
         "amount",
-        "owner",
         "close_date",
-        "expected_revenue",
     ]
 
 
@@ -297,6 +310,7 @@ class OpportunityCardView(LoginRequiredMixin, HorillaCardView):
 
     model = Opportunity
     view_id = "opportunity-card"
+    show_subtitle = False
     filterset_class = OpportunityFilter
     search_url = reverse_lazy("opportunities:opportunities_list")
     main_url = reverse_lazy("opportunities:opportunities_view")
@@ -329,6 +343,7 @@ class OpportunityGroupByView(LoginRequiredMixin, HorillaGroupByView):
 
     model = Opportunity
     view_id = "opportunity-group-by"
+    group_expand_fields = ("stage",)
     filterset_class = OpportunityFilter
     search_url = reverse_lazy("opportunities:opportunities_list")
     main_url = reverse_lazy("opportunities:opportunities_view")
@@ -344,6 +359,7 @@ class OpportunityGroupByView(LoginRequiredMixin, HorillaGroupByView):
         "primary_campaign_source",
     ]
     actions = OpportunityListView.actions
+    bulk_update_fields = OpportunityListView.bulk_update_fields
 
     @cached_property
     def col_attrs(self):
@@ -360,7 +376,7 @@ class OpportunityGroupByView(LoginRequiredMixin, HorillaGroupByView):
             "hx-select": "#mainContent",
             "permission": "opportunities.view_opportunity",
             "own_permission": "opportunities.view_own_opportunity",
-            "owner_field": "owner",
+            "owner_method": "is_view_granted",
         }
         return [
             {
@@ -390,7 +406,7 @@ class OpportunitySplitView(LoginRequiredMixin, HorillaSplitView):
     main_url = reverse_lazy("opportunities:opportunities_view")
     split_view_permission = "opportunities.view_opportunity"
     split_view_own_permission = "opportunities.view_own_opportunity"
-    split_view_owner_field = "owner"
+    split_view_owner_method = "is_view_granted"
 
     columns = ["name", "amount"]
 
@@ -413,7 +429,11 @@ class OpportunityChartView(LoginRequiredMixin, HorillaChartView):
     search_url = reverse_lazy("opportunities:opportunities_list")
     main_url = reverse_lazy("opportunities:opportunities_view")
     group_by_field = "stage"
-    exclude_kanban_fields = "owner"
+    exclude_chart_fields = "owner"
+    chart_numeric_metrics = {
+        "probability": ["avg", "min", "max"],
+        "opportunity_score": ["avg", "min", "max"],
+    }
 
 
 @method_decorator(

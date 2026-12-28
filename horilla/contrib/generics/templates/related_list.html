@@ -1,13 +1,11 @@
-{% load static i18n horilla_tags %}
-
 {% if related_lists_metadata %}
     <div id="styled-related-list" role="tabpanel" aria-labelledby="related-list-tab" style="height: 100%">
         <div class="flex flex-col sm:flex-row gap-3" style="height: 100%">
             <!-- Sidebar Navigation -->
-            <div class="border-r-[1px] border-[#dddddd]">
+            <div class="detail-tab-side-nav sm:shrink-0">
                 <ul
                     id="related-tabs"
-                    class="flex flex-col space-y-1 text-sm font-normal text-gray-500 dark:text-gray-400 pr-3"
+                    class="flex flex-col space-y-1 text-sm font-normal text-gray-500 dark:text-gray-400 detail-tab-side-nav-list"
                 >
                     {% for related_list in related_lists_metadata %}
                         <li class="mb-0 cursor-pointer">
@@ -28,12 +26,12 @@
             </div>
 
             <!-- Content Area -->
-            <div class="flex-[1_0] w-full sm:w-24">
-                <div id="related-tab-contents">
+            <div class="flex-[1_0] min-h-0 min-w-0 w-full sm:w-24 flex flex-col">
+                <div id="related-tab-contents" class="flex-1 min-h-0 min-w-0 w-full flex flex-col">
                     {% for related_list in related_lists_metadata %}
                         <div
                             id="tab-{{ related_list.name|sanitize_id }}"
-                            class="tab-content {% if not forloop.first %}hidden{% endif %} p-2 pt-0 text-sm"
+                            class="tab-content {% if not forloop.first %}hidden{% endif %} h-full min-h-0 min-w-0 p-2 pt-0 text-sm"
                         >
                             {% if forloop.first %}
                                 <div
@@ -43,23 +41,18 @@
                                     hx-swap="innerHTML"
                                     hx-indicator="#loadingIndicator-{{ related_list.name|sanitize_id }}"
                                     hx-disinherit="*"
+                                    class="flex justify-center items-center w-full h-full"
                                 >
                                     <div
                                         id="loadingIndicator-{{ related_list.name|sanitize_id }}"
                                         class="htmx-indicator"
                                     >
-                                        <div class="flex justify-center items-center p-4">
-                                            <div class="animate-spin rounded-full h-8 w-8 border-t-2 border-b-2 border-primary-600">
-                                            </div>
-                                        </div>
+                                        {% spinner centered=True %}
                                     </div>
                                 </div>
                             {% else %}
                                 <div id="loadingIndicator-{{ related_list.name|sanitize_id }}" class="htmx-indicator">
-                                    <div class="flex justify-center items-center p-4">
-                                        <div class="animate-spin rounded-full h-8 w-8 border-t-2 border-b-2 border-primary-600">
-                                        </div>
-                                    </div>
+                                    {% spinner centered=True %}
                                 </div>
                             {% endif %}
                         </div>
@@ -76,7 +69,7 @@
         class="w-60 m-auto mb-4 mt-5"
     >
     <p class="text-sm text-center mb-3">
-        {% trans 'No related lists found for this' %} {{ object|model_verbose_name }}
+        {% trans "No related lists found for this" %} {{ object|model_verbose_name }}
     </p>
 {% endif %}
 <script>

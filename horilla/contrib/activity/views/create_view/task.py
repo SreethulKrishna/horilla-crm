@@ -2,17 +2,22 @@
 Task create/update form view.
 """
 
+# Third-party imports (Django)
 from django.contrib import messages
-from django.contrib.auth.mixins import LoginRequiredMixin
-from django.utils.functional import cached_property  # type: ignore
 
+from horilla.auth.mixins import LoginRequiredMixin
 from horilla.contrib.core.models import HorillaContentType
 from horilla.contrib.generics.views import HorillaSingleFormView
-from horilla.http import Http404, HttpResponse
 from horilla.shortcuts import get_object_or_404
 from horilla.urls import reverse_lazy
 from horilla.utils.decorators import htmx_required, method_decorator
+from horilla.utils.functional import cached_property  # type: ignore
 
+# First-party imports (Horilla)
+from horilla.web import Http404, ScriptResponse
+
+# Local imports (Horilla)
+from ...forms import TaskForm
 from ...models import Activity
 from .mixins import ActivityOwnerPermissionMixin
 
@@ -24,6 +29,7 @@ class TaskCreateForm(
     """Form view for task activity."""
 
     model = Activity
+    form_class = TaskForm
     full_width_fields = ["description"]
     modal_height = False
     hidden_fields = ["object_id", "content_type", "activity_type"]
@@ -62,10 +68,11 @@ class TaskCreateForm(
             except Http404:
                 messages.error(
                     request,
-                    f"{self.model._meta.verbose_name.title()} not found or no longer exists.",
+                    f"{self.model._meta.verbose_name} not found or no longer exists.",
                 )
-                return HttpResponse(
-                    "<script>$('#reloadButton').click();closeModal();</script>"
+                return ScriptResponse(
+                    reload=True,
+                    close=True,
                 )
             object_id = object_id or activity.object_id
             model_name = model_name or activity.content_type.model
@@ -79,6 +86,7 @@ class TaskCreateForm(
         return super().get(request, *args, **kwargs)
 
     def get_initial(self):
+        """Set initial task form values including related record, owner, and activity type."""
         initial = super().get_initial()
         object_id = self.request.GET.get("object_id")
         model_name = self.request.GET.get("model_name")
@@ -92,6 +100,4 @@ class TaskCreateForm(
 
     def form_valid(self, form):
         super().form_valid(form)
-        return HttpResponse(
-            "<script>htmx.trigger('#reloadButton','click');closeModal();</script>"
-        )
+        return ScriptResponse(extra="htmx.trigger('#TaskTab','click');", close=True)

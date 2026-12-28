@@ -5,26 +5,24 @@ Shift hour views .
 # Standard library imports
 import logging
 
-# Third-party imports (Django)
-from django.contrib.auth.mixins import LoginRequiredMixin
-from django.utils.functional import cached_property
-
+# First-party imports (Horilla)
+from horilla.auth.mixins import LoginRequiredMixin
 from horilla.contrib.generics.views import (
     HorillaListView,
     HorillaModalDetailView,
     HorillaSingleDeleteView,
     HorillaSingleFormView,
 )
-
-# First-party imports (Horilla)
-from horilla.http import HttpResponse
+from horilla.contrib.utils.middlewares import get_active_company
 from horilla.urls import reverse_lazy
 from horilla.utils.decorators import (
     htmx_required,
     method_decorator,
     permission_required_or_denied,
 )
+from horilla.utils.functional import cached_property
 from horilla.utils.translation import gettext_lazy as _
+from horilla.web import HttpResponse, ScriptResponse
 
 # Local imports
 from ..forms import ShiftHourForm
@@ -34,31 +32,42 @@ logger = logging.getLogger(__name__)
 
 
 @method_decorator(htmx_required, name="dispatch")
-@method_decorator(
-    permission_required_or_denied("core.view_businesshour"), name="dispatch"
-)
+@method_decorator(permission_required_or_denied("core.view_shifthour"), name="dispatch")
 class ShiftHourListView(LoginRequiredMixin, HorillaListView):
     """List shift hours for the active company."""
 
     model = ShiftHour
     view_id = "shift-hour-list-view"
-    table_width = False
+    owner_filtration = False
     bulk_select_option = True
     search_url = reverse_lazy("core:shift_hour_list_view")
     store_ordered_ids = True
-    table_height_as_class = "h-[calc(_100vh_-_410px_)]"
     list_column_visibility = False
     bulk_update_option = False
     header_attrs = [
+        # Wide enough for "Different Hour Per Day", which is otherwise cut to "Different Hour Per D...".
+        {"get_timing_type_display": {"style": "width: 240px;"}},
         {"get_formatted_week_days": {"style": "width: 320px;"}},
     ]
 
+    @cached_property
+    def no_record_add_button(self):
+        """
+        Get the configuration for the "Add" button when no record exist.
+        """
+        if self.request.user.has_perm("core.add_shifthour"):
+            return {
+                "url": f"""{reverse_lazy("core:shift_hour_create_form")}?new=true""",
+                "attrs": 'id="shift-hour-create"',
+            }
+        return None
+
     columns = [
         "name",
-        (_("Shift Timing"), "get_timing_type_display"),
-        (_("Shift Days"), "get_formatted_week_days"),
+        "get_timing_type_display",
+        ("week_days", "get_formatted_week_days"),
         "time_zone",
-        (_("No of Users"), "get_assigned_users_count_display"),
+        ("assigned_users", "get_assigned_users_count_display"),
     ]
 
     @cached_property
@@ -81,7 +90,7 @@ class ShiftHourListView(LoginRequiredMixin, HorillaListView):
             "action": "Edit",
             "src": "assets/icons/edit.svg",
             "img_class": "w-4 h-4 flex gap-4",
-            "permission": "core.change_businesshour",
+            "permission": "core.change_shifthour",
             "attrs": """
                 hx-get="{get_edit_url}"
                 hx-target="#modalBox"
@@ -93,7 +102,7 @@ class ShiftHourListView(LoginRequiredMixin, HorillaListView):
             "action": "Delete",
             "src": "assets/icons/a4.svg",
             "img_class": "w-4 h-4",
-            "permission": "core.delete_businesshour",
+            "permission": "core.delete_shifthour",
             "attrs": """
                     hx-post="{get_delete_url}"
                     hx-target="#modalBox"
@@ -113,27 +122,20 @@ class ShiftHourFormView(LoginRequiredMixin, HorillaSingleFormView):
     model = ShiftHour
     form_class = ShiftHourForm
     view_id = "shift-hour-form-view"
-    form_title = _("Shift hour")
     full_width_fields = [
-        "timing_type",
         "week_days",
         "break1_week_days",
         "break2_week_days",
+        "day_quick_fill",
+        "break1_day_quick_fill",
+        "break2_day_quick_fill",
         "assigned_users",
     ]
     hidden_fields = ["company"]
-    return_response = HttpResponse(
-        "<script>closeModal();$('#reloadShiftHourButton').click();$('#detailViewReloadButton').click();</script>"
+    return_response = ScriptResponse(
+        close=True,
+        extra="$('#reloadShiftHourButton').click();$('#detailViewReloadButton').click();",
     )
-
-    def get_auto_permissions(self):
-        """Use business hour permissions so the same admins manage shifts."""
-        pk_key = self.get_pk_key()
-        duplicate_mode = getattr(self, "duplicate_mode", False)
-        is_edit_mode = bool(self.kwargs.get(pk_key)) and not duplicate_mode
-        if is_edit_mode:
-            return ["core.change_businesshour"]
-        return ["core.add_businesshour"]
 
     @cached_property
     def form_url(self):
@@ -147,7 +149,7 @@ class ShiftHourFormView(LoginRequiredMixin, HorillaSingleFormView):
         """Get initial data for the form, supporting pre-fill from GET parameters when toggled."""
         initial = super().get_initial()
         toggle = self.request.GET.get("toggle_data")
-        company = getattr(self.request, "active_company", None)
+        company = get_active_company(self.request)
         initial["company"] = company
         if toggle == "true":
             initial["timing_type"] = self.request.GET.get("timing_type", "")
@@ -171,7 +173,7 @@ class ShiftHourFormView(LoginRequiredMixin, HorillaSingleFormView):
 
 @method_decorator(htmx_required, name="dispatch")
 @method_decorator(
-    permission_required_or_denied("core.delete_businesshour", modal=True),
+    permission_required_or_denied("core.delete_shifthour", modal=True),
     name="dispatch",
 )
 class ShiftHourDeleteView(LoginRequiredMixin, HorillaSingleDeleteView):
@@ -186,9 +188,7 @@ class ShiftHourDeleteView(LoginRequiredMixin, HorillaSingleDeleteView):
 
 
 @method_decorator(htmx_required, name="dispatch")
-@method_decorator(
-    permission_required_or_denied("core.view_businesshour"), name="dispatch"
-)
+@method_decorator(permission_required_or_denied("core.view_shifthour"), name="dispatch")
 class ShiftHourDetailView(LoginRequiredMixin, HorillaModalDetailView):
     """Modal detail for a shift hour."""
 
@@ -201,35 +201,21 @@ class ShiftHourDetailView(LoginRequiredMixin, HorillaModalDetailView):
     }
 
     body = [
-        (_("Main hours"), "get_timing_type_display"),
-        (_("Schedule"), "get_formatted_week_days"),
-        (_("Break 1"), "get_break1_brief"),
-        (_("Break 2"), "get_break2_brief"),
-        (_("Assigned users"), "get_assigned_users_label"),
-        (_("Active"), "get_active_display"),
+        "get_timing_type_display",
+        ("assigned_users", "get_assigned_users_label"),
+        ("break1_mode", "get_break1_detail"),
+        ("break2_mode", "get_break2_detail"),
+        ("week_days", "get_formatted_week_days_detail"),
     ]
 
     actions = [
         {
-            "action": "Edit",
-            "src": "assets/icons/edit_white.svg",
-            "img_class": "w-3 h-3 flex gap-4 filter brightness-0 invert",
-            "permission": "core.change_businesshour",
-            "attrs": """
-                class="w-24 justify-center px-4 py-2 bg-primary-600 text-white rounded-md text-xs flex items-center gap-2 hover:bg-primary-800 transition duration-300 disabled:cursor-not-allowed"
-                hx-get="{get_edit_url}"
-                hx-target="#modalBox"
-                hx-swap="innerHTML"
-                onclick="openModal();"
-            """,
-        },
-        {
             "action": "Delete",
             "src": "assets/icons/a4.svg",
             "img_class": "svg-themed w-3 h-3",
-            "permission": "core.delete_businesshour",
+            "permission": "core.delete_shifthour",
             "attrs": """
-                    class="w-24 justify-center px-4 py-2 bg-[white] rounded-md text-xs flex items-center gap-2 border border-primary-500 hover:border-primary-600 transition duration-300 disabled:cursor-not-allowed text-primary-600"
+                    class="outline outline-1 outline-offset-[-1px] outline-primary-600 rounded-md hover:bg-primary-300 transition duration-300 text-primary-600 w-24 justify-center bg-[white] flex items-center gap-2 disabled:cursor-not-allowed cursor-pointer text-xs px-4 py-2"
                     hx-post="{get_delete_url}"
                     hx-target="#modalBox"
                     hx-swap="innerHTML"
@@ -237,5 +223,18 @@ class ShiftHourDetailView(LoginRequiredMixin, HorillaModalDetailView):
                     hx-vals='{{"check_dependencies": "false"}}'
                     onclick="openModal()"
                 """,
+        },
+        {
+            "action": "Edit",
+            "src": "assets/icons/edit_white.svg",
+            "img_class": "w-3 h-3 flex gap-4 filter brightness-0 invert",
+            "permission": "core.change_shifthour",
+            "attrs": """
+                class="w-24 justify-center px-4 py-2 bg-primary-600 text-white rounded-md text-xs flex items-center gap-2 hover:bg-primary-800 transition duration-300 disabled:cursor-not-allowed cursor-pointer"
+                hx-get="{get_edit_url}"
+                hx-target="#modalBox"
+                hx-swap="innerHTML"
+                onclick="openModal();"
+            """,
         },
     ]

@@ -3,14 +3,33 @@
     <div id="mail_template_container" class="flex flex-col" hx-swap-oob="outerHTML">
         <div class="flex justify-between items-center mb-1">
             <div class="flex justify-between mb-1 w-full">
-                <label for="id_mail_template" class="text-xs text-color-600">
+                <label for="id_mail_template" class="text-xs font-semibold text-color-600">
                     {{ mail_template_label }} <span class="text-red-500">*</span>
                 </label>
+                {% if perms.mail.add_horillamailtemplate %}
+                    <button
+                        type="button"
+                        class="whitespace-nowrap text-primary-600 hover:text-primary-800 text-xs font-semibold px-2 py-1 bg-primary-300 rounded border border-primary-200 transition-colors"
+                        hx-get="{% url 'generics:dynamic_create' 'mail' 'horillamailtemplate' %}?target_field=mail_template&fields=title,subject,content_type,body&full_width_fields=title,subject,content_type,body&rich_text_fields=body{% if model_id %}&initial_content_type={{ model_id }}{% endif %}"
+                        hx-target="#dynamicCreateModalBox"
+                        hx-on:click="openDynamicModal();"
+                        hx-swap="innerHTML"
+                        hx-push-url="false"
+                    >
+                        + {% trans "Add" %}
+                    </button>
+                {% endif %}
             </div>
         </div>
         <div class="relative">
-            <select name="mail_template" id="id_mail_template" required class="js-example-basic-single headselect">
-                <option value="">---------</option>
+            <select
+                name="mail_template"
+                id="id_mail_template"
+                required
+                class="js-example-basic-single headselect"
+                data-placeholder='{% trans "Select an Option" %}'
+            >
+                <option value="" data-hide-in-list>---------</option>
                 {% for template in mail_templates %}
                     <option
                         value="{{ template.pk }}"
@@ -23,11 +42,7 @@
                 {% endfor %}
             </select>
         </div>
-        {% if mail_template_errors %}
-            <div class="bg-red-50 text-red-500 px-3 py-2 rounded text-xs mt-1">
-                {% for error in mail_template_errors %}{{ error }}{% if not forloop.last %}<br>{% endif %}{% endfor %}
-            </div>
-        {% endif %}
+        {% error_box mail_template_errors %}
     </div>
 {% else %}
     <div id="mail_template_container" style="display: none" hx-swap-oob="outerHTML"></div>
@@ -36,9 +51,22 @@
     <div id="notification_template_container" class="flex flex-col" hx-swap-oob="outerHTML">
         <div class="flex justify-between items-center mb-1">
             <div class="flex justify-between mb-1 w-full">
-                <label for="id_notification_template" class="text-xs text-color-600">
+                <label for="id_notification_template" class="text-xs font-semibold text-color-600">
                     {{ notification_template_label }} <span class="text-red-500">*</span>
                 </label>
+                {% if perms.notifications.add_notificationtemplate %}
+                    <button
+                        type="button"
+                        class="whitespace-nowrap text-primary-600 hover:text-primary-800 text-xs font-semibold px-2 py-1 bg-primary-300 rounded border border-primary-200 transition-colors"
+                        hx-get="{% url 'generics:dynamic_create' 'notifications' 'notificationtemplate' %}?target_field=notification_template&fields=title,content_type,message&full_width_fields=title,content_type,message&rich_text_fields=message{% if model_id %}&initial_content_type={{ model_id }}{% endif %}"
+                        hx-target="#dynamicCreateModalBox"
+                        hx-on:click="openDynamicModal();"
+                        hx-swap="innerHTML"
+                        hx-push-url="false"
+                    >
+                        + {% trans "Add" %}
+                    </button>
+                {% endif %}
             </div>
         </div>
         <div class="relative">
@@ -47,8 +75,9 @@
                 id="id_notification_template"
                 required
                 class="js-example-basic-single headselect"
+                data-placeholder='{% trans "Select an Option" %}'
             >
-                <option value="">---------</option>
+                <option value="" data-hide-in-list>---------</option>
                 {% for template in notification_templates %}
                     <option
                         value="{{ template.pk }}"
@@ -61,11 +90,7 @@
                 {% endfor %}
             </select>
         </div>
-        {% if notification_template_errors %}
-            <div class="bg-red-50 text-red-500 px-3 py-2 rounded text-xs mt-1">
-                {% for error in notification_template_errors %}{{ error }}{% if not forloop.last %}<br>{% endif %}{% endfor %}
-            </div>
-        {% endif %}
+        {% error_box notification_template_errors %}
     </div>
 {% else %}
     <div id="notification_template_container" style="display: none" hx-swap-oob="outerHTML"></div>
@@ -74,14 +99,20 @@
     <div id="mail_server_container" class="flex flex-col" hx-swap-oob="outerHTML">
         <div class="flex justify-between items-center mb-1">
             <div class="flex justify-between mb-1 w-full">
-                <label for="id_mail_server" class="text-xs text-color-600">
+                <label for="id_mail_server" class="text-xs font-semibold text-color-600">
                     {{ mail_server_label }} <span class="text-red-500">*</span>
                 </label>
             </div>
         </div>
         <div class="relative">
-            <select name="mail_server" id="id_mail_server" required class="js-example-basic-single headselect">
-                <option value="">---------</option>
+            <select
+                name="mail_server"
+                id="id_mail_server"
+                required
+                class="js-example-basic-single headselect"
+                data-placeholder='{% trans "Select an Option" %}'
+            >
+                <option value="" data-hide-in-list>---------</option>
                 {% for server in mail_servers %}
                     <option value="{{ server.pk }}" {% if server.pk == mail_server_id %}selected="selected"{% endif %}>
                         {{ server }}
@@ -89,12 +120,23 @@
                 {% endfor %}
             </select>
         </div>
-        {% if mail_server_errors %}
-            <div class="bg-red-50 text-red-500 px-3 py-2 rounded text-xs mt-1">
-                {% for error in mail_server_errors %}{{ error }}{% if not forloop.last %}<br>{% endif %}{% endfor %}
-            </div>
-        {% endif %}
+        {% error_box mail_server_errors %}
     </div>
 {% else %}
     <div id="mail_server_container" style="display: none" hx-swap-oob="outerHTML"></div>
+{% endif %}
+{% if mail_to_choices %}
+    {% include "partials/mail_to_select_response.html" with user_fields=mail_to_choices selected_values=mail_to_selected oob=True include_select2_script=False %}
+{% endif %}
+{% if automation_error %}
+    {# Shown under the delivery channel field, the field that fired this request #}
+    <div class="automation-id-error" hx-swap-oob="beforeend:#delivery_channel_container">
+        {% error_box automation_error %}
+        <script>
+            (function () {
+                var errors = document.querySelectorAll('.automation-id-error');
+                for (var i = 0; i < errors.length - 1; i++) { errors[i].remove(); }
+            })();
+        </script>
+    </div>
 {% endif %}

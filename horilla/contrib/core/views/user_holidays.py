@@ -5,20 +5,18 @@ This view handles the methods for user sepcific holidays view
 # Standard library imports
 from functools import cached_property
 
-# Third-party imports (Django)
-from django.contrib.auth.mixins import LoginRequiredMixin
-
+# First party imports (Horilla)
+from horilla.auth.mixins import LoginRequiredMixin
 from horilla.contrib.generics.views import (
     HorillaListView,
     HorillaModalDetailView,
     HorillaNavView,
     HorillaView,
 )
-
-# First party imports (Horilla)
 from horilla.db.models import Q
 from horilla.urls import reverse_lazy
 from horilla.utils.decorators import htmx_required, method_decorator
+from horilla.utils.decorators.wrapper import permission_required_or_denied
 from horilla.utils.translation import gettext_lazy as _
 
 # Local imports
@@ -26,12 +24,20 @@ from ..filters import HolidayFilter
 from ..models import Holiday
 
 
+@method_decorator(
+    permission_required_or_denied(
+        ["core.view_holiday", "core.view_own_holiday"],
+        wrapper_id="user-holiday-view",
+    ),
+    name="dispatch",
+)
 class UserHolidayView(LoginRequiredMixin, HorillaView):
     """
     Templateviews for user sepcific holiday page
     """
 
-    template_name = "holidays/user_holiday_view.html"
+    template_name = "settings/my_settings_list_shell.html"
+    view_id = "user-holiday-view"
     nav_url = reverse_lazy("core:user_holiday_nav")
     list_url = reverse_lazy("core:user_holiday_list")
 
@@ -43,6 +49,7 @@ class UserHolidayNavbar(LoginRequiredMixin, HorillaNavView):
     """
 
     nav_title = _("My Holidays")
+    nav_description = _("View the holidays that apply to you.")
     search_url = reverse_lazy("core:user_holiday_list")
     main_url = reverse_lazy("core:user_holiday_view")
     filterset_class = HolidayFilter
@@ -53,7 +60,6 @@ class UserHolidayNavbar(LoginRequiredMixin, HorillaNavView):
     model_name = "Holiday"
     model_app_label = "core"
     nav_width = False
-    gap_enabled = False
 
 
 @method_decorator(htmx_required, name="dispatch")
@@ -79,22 +85,29 @@ class UserHolidayListView(LoginRequiredMixin, HorillaListView):
         (_("Holiday Type"), "holiday_type"),
     ]
 
+    # The queryset is limited to the holidays that apply to the user below, so skip the
+    # permission-based record filter.
+    owner_filtration = False
+
     def get_queryset(self):
+        # Start from the base queryset: it applies the search, the field searches and the
+        # sort. Building one from scratch would skip all of them.
+        queryset = super().get_queryset()
         user = self.request.user
         app_label = self.model._meta.app_label
         model_name = self.model._meta.model_name
 
-        if user.has_perm(f"{app_label}.view_{model_name}"):
-            queryset = self.model.objects.all()
-        elif user.has_perm(f"{app_label}.view_own_{model_name}"):
-            queryset = self.model.objects.filter(
+        if user.has_perm(f"{app_label}.view_{model_name}") or user.has_perm(
+            f"{app_label}.view_own_{model_name}"
+        ):
+            queryset = queryset.filter(
                 Q(all_users=True) | Q(specific_users=user)
             ).distinct()
         else:
-            queryset = self.model.objects.none()
+            queryset = queryset.none()
 
         if self.store_ordered_ids:
-            self.request.session[f"ordered_ids_{self.model.__name__.lower()}"] = list(
+            self.request.session[self.ordered_ids_key] = list(
                 queryset.values_list("pk", flat=True)
             )
 
@@ -128,6 +141,12 @@ class UserHolidayListView(LoginRequiredMixin, HorillaListView):
 
 
 @method_decorator(htmx_required, name="dispatch")
+@method_decorator(
+    permission_required_or_denied(
+        ["core.view_holiday", "core.view_own_holiday"], modal=True
+    ),
+    name="dispatch",
+)
 class UserHolidayDetailView(LoginRequiredMixin, HorillaModalDetailView):
     """
     detail view of page
@@ -142,8 +161,18 @@ class UserHolidayDetailView(LoginRequiredMixin, HorillaModalDetailView):
     }
 
     body = [
-        (_("Holiday Start Date"), "start_date"),
-        (_("Holiday End Date"), "end_date"),
-        (_("Specific Users"), "specific_users_enable"),
-        (_("Recurring"), "is_recurring_holiday"),
+        "start_date",
+        "end_date",
+        ("specific_users", "specific_users_enable"),
+        ("is_recurring", "get_recurrence_description"),
     ]
+
+    def get_queryset(self):
+        """Only the holidays that apply to the user, as in the list the modal opens from."""
+        user = self.request.user
+        return (
+            super()
+            .get_queryset()
+            .filter(Q(all_users=True) | Q(specific_users=user))
+            .distinct()
+        )

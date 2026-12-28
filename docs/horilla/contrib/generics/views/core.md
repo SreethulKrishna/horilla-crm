@@ -41,17 +41,62 @@ Simple base page view that passes common navigation/layout URLs to templates.
 | `timeline_url` | `""` |
 | `split_view_url` | `""` |
 | `chart_url` | `""` |
+| `view_id` | `""` | Optional root element id for settings shells |
+| `custom_layouts` | `{}` | Extra layout types beyond the built-ins above (see below) |
+| `default_layout` | *(unset)* | Key of the layout to load when no `?layout=` param is present |
+
+### `custom_layouts`: adding a new layout type
+
+The built-in slots (`list`, `kanban`, `group_by`, `card`, `timeline`, `split_view`, `chart`) are a fixed set. To register an additional layout type without touching this base class, set `custom_layouts` on the subclass:
+
+```python
+custom_layouts = {
+    "hierarchy": {
+        "url": reverse_lazy("core:roles_hierarchy_view"),
+        "icon": "assets/icons/hierarchy.svg",
+        "label": _("Hierarchy"),
+    },
+}
+```
+
+Each key becomes a valid `?layout=<key>` value and a valid `default_layout` value. The paired `HorillaNavView` subclass should declare the *same* `custom_layouts` dict (same keys/urls) so the toggle icon and dropdown label agree with the content that loads — see `RolesView`/`RoleNavbar` in `horilla/contrib/core/views/roles.py` for the real example this pattern is based on.
+
+### `get_layout_url()`
+
+Returns the HTMX URL loaded into the main content area, resolved in this order:
+1. `?layout=<key>` if `<key>` is a valid built-in or `custom_layouts` key with a non-empty URL.
+2. `default_layout`, if set and it maps to a non-empty URL — this is what makes the *default* view (no `?layout=` in the URL) match what the navbar's toggle icon shows. Leads, Opportunities, and Campaigns set `default_layout = "kanban"` on both the page view and the navbar, so those pages open on Kanban.
+3. Legacy fallback: `kanban_url` if `list_url` is empty, otherwise `list_url`.
+
+### Settings list pages
+
+For **admin Settings** modules:
+
+```python
+template_name = "settings/settings_list_shell.html"
+view_id = "my-settings-view"
+nav_url = reverse_lazy("app:nav_view")
+list_url = reverse_lazy("app:list_view")
+```
+
+For **My Settings** list pages (sidebar profile area):
+
+```python
+template_name = "settings/my_settings_list_shell.html"
+```
+
+See [settings list shell](../../core/settings_list_shell.md).
 
 ### `get_context_data()` output
 
 Adds:
 - `filter_form` only when `HX-Trigger == "filter-form"`
-- all URL attributes above (`nav_url`, `list_url`, etc.)
+- `nav_url`, `layout_url`, `view_id`, `custom_layouts`, and all layout URL attributes
 
 ### Example subclass
 
 ```python
-from django.contrib.auth.mixins import LoginRequiredMixin
+from horilla.auth.mixins import LoginRequiredMixin
 from horilla.urls import reverse_lazy
 from horilla_generics.views.core import HorillaView
 
@@ -66,6 +111,24 @@ class LeadView(LoginRequiredMixin, HorillaView):
     timeline_url = reverse_lazy("leads:leads_timeline")
     split_view_url = reverse_lazy("leads:leads_split_view")
     chart_url = reverse_lazy("leads:leads_chart")
+```
+
+Example subclass registering a page-specific layout type instead of one of the built-ins:
+
+```python
+class RolesView(LoginRequiredMixin, HorillaView):
+    template_name = "settings/settings_list_shell.html"
+    view_id = "role-view"
+    default_layout = "hierarchy"
+    nav_url = reverse_lazy("core:roles_nav_bar")
+    list_url = reverse_lazy("core:role_list_view")
+    custom_layouts = {
+        "hierarchy": {
+            "url": reverse_lazy("core:roles_hierarchy_view"),
+            "icon": "assets/icons/hierarchy.svg",
+            "label": _("Hierarchy"),
+        },
+    }
 ```
 
 ---
@@ -130,7 +193,7 @@ tabs = [
 
 Render model history/audit timeline in `history_tab.html` with:
 - grouping by date
-- filter form (`HorillaHistoryForm`)
+- date-range filter (`HorillaHistoryForm`: `date_range` = `all`/`custom`/`7`/`30`/`60`/`90`, plus `date_from`/`date_to` for custom)
 - pagination (`paginate_by = 10`)
 
 ### Core behavior
@@ -140,7 +203,8 @@ Render model history/audit timeline in `history_tab.html` with:
 - resolves `self.object = self.get_object()`
 - on failure:
   - adds error message
-  - returns `RefreshResponse(request)` (HTMX refresh behavior)
+  - returns `RefreshResponse(request)` (**`horilla.web`** — HTMX refresh behavior)
+- an authenticated user who may not view the record (`check_record_access` from `views/details.py`: global view permission, view-own on an owned record, a per-record grant, or the record's `view_access_parent()`) gets `403.html` with status 403, the same rule the record's other tabs use
 
 #### `get_context_data()`
 
@@ -149,21 +213,22 @@ Adds:
 - `page_obj` (paginated grouped history)
 - `actions` (action names from history entries)
 - `filter_form`
-- `filter_applied`
+- `filter_applied` (`filter_form.is_filtering()`)
+- `date_range`, `date_from`, `date_to` (only when filtering) and `date_range_choices`
 
 It builds `history_by_date` as:
 - list of `(date, [entries])` sorted descending by date.
 
 #### `get()`
 
-- normal render by default
-- if `show_filter=true` and HTMX request:
-  - returns only `partials/history_filter_form.html` as raw `HttpResponse`
+- always renders the history tab; there is no filter modal or `show_filter` branch any more
+- the date-range dropdown (`components/date_range_filter.html`) offers named presets (Today, Yesterday, This Week, This Month) and a custom range, and re-requests the tab with `date_range` params; `apply_filter(history_by_date, today)` keeps the days in range
+- related records only contribute entries that link/unlink them to this object (FK set/cleared, generic link created/deleted)
 
 ### Example subclass
 
 ```python
-from django.contrib.auth.mixins import LoginRequiredMixin
+from horilla.auth.mixins import LoginRequiredMixin
 from horilla_generics.views.core import HorillaHistorySectionView
 from horilla_crm.leads.models import Lead
 
@@ -172,10 +237,11 @@ class LeadHistoryView(LoginRequiredMixin, HorillaHistorySectionView):
     model = Lead
 ```
 
-HTMX filter panel call example:
+Date-range filter call example:
 
 ```text
-/leads/history/42/?show_filter=true
+/leads/history/42/?date_range=30
+/leads/history/42/?date_range=custom&date_from=2026-10-01&date_to=2026-10-15
 ```
 
 ---
@@ -208,7 +274,6 @@ Template:
 | Param | Meaning | Example |
 |---|---|---|
 | `fields` | comma-separated fields to include | `name,code,is_active` |
-| `permission` | comma-separated custom perms (overrides default add perm) | `leads.add_leadstatus` |
 | `target_field` | target `<select name="...">` to receive new option | `lead_status` |
 | `full_width_fields` | comma-separated fields that render full width | `description,notes` |
 | `initial_<field>` | initial value injection | `initial_name=Hot Lead` |
@@ -228,8 +293,8 @@ Template:
 Validation sequence:
 1. resolve model + fields
 2. validate requested field names exist on model
-3. compute required permissions:
-   - custom from `permission` param OR default `"{app}.add_{model}"`
+3. compute required permission: always `"{app}.add_{model}"` of the target model; a `permission` request param is ignored
+   - `fields` containing `is_superuser`, `is_staff`, `password`, `groups` or `user_permissions` -> permission-denied modal; the same fields are left out of the generated form when `fields` is empty
 4. deny:
    - invalid model/fields -> script response closing dynamic modal + reload messages
    - missing permission -> render `403.html` with modal style
@@ -242,15 +307,17 @@ Builds dynamic `HorillaModelForm` subclass:
 - excludes system fields:
   - `created_at`, `updated_at`, `created_by`, `updated_by`, `additional_info`
 - applies date input widgets for `DateField`
+- fields named in the `rich_text_fields` GET param (comma-separated) use `HorillaSummernoteWidget` (preset from the model's `dynamic_create_rich_text_presets`, default `"full"`)
 
 #### `get_context_data()`
 
 Adds:
-- `form_title` (`Create <Verbose Name>`)
+- `form_title` (`Create <Verbose Name>`, title-cased)
 - `target_field`
 - `form_url` (same path + query string)
 - `full_width_fields`
 - `field_permissions` from `get_field_permissions_for_model(user, model)`
+- `field_tools`: from the target model's `dynamic_create_field_tools` (`get_field_tools()`), per-field toolbar entries rendered by `components/field_tools/toolbar.html` (e.g. `"insert_field"`)
 
 #### `get_form_kwargs()`
 

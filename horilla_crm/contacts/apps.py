@@ -1,5 +1,6 @@
 """App configuration for the contacts module."""
 
+# First party imports (Horilla)
 from horilla.apps import AppLauncher
 from horilla.utils.translation import gettext_lazy as _
 
@@ -19,17 +20,44 @@ class ContactsConfig(AppLauncher):
 
     auto_import_modules = [
         "registration",
+        "view_extensions",
         "signals",
         "menu",
         "dashboard",
+        "tour",
     ]
 
-    demo_data = {
-        "files": [
-            (11, "load_data/contact.json"),
-        ],
-        "order": 6,
-    }
+    report_files = [
+        "report_data/reports.json",
+    ]
+
+    demo_data = [
+        {
+            "files": [
+                (11, "load_data/contact.json"),
+            ],
+            "order": 6,
+            "options": [100, 200, 500, 1000],
+            "default": 200,
+        },
+        {
+            # Links each demo contact to the account it works for. Rows whose
+            # contact or account was not loaded are dropped by the loader.
+            "files": [
+                (18, "load_data/contact_account_relationship.json"),
+            ],
+            "key": "contact_account_links",
+            "order": 8,
+            "configurable": False,
+        },
+        {
+            "files": [
+                (26, "load_data/duplicate_control.json"),
+            ],
+            "order": 7,
+            "configurable": False,
+        },
+    ]
 
     def get_api_paths(self):
         """

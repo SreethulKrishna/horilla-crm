@@ -29,6 +29,7 @@ Defaults tuned for split UI:
 | `paginate_by` | `50` | Left tile list page size. |
 | `split_detail_target` | `#splitViewDetailPanel` | HTMX target for right panel detail content. |
 | `split_layout_param` | `layout=split` | Query param that asks detail view for fragment template. |
+| `split_restore_max_tiles` | `200` | How many tiles to render at most when `object_id` sits past the first page. |
 
 ---
 
@@ -56,11 +57,17 @@ In `get_context_data`:
 
 These are injected into tile links so right-panel detail can support next/prev navigation in current filtered scope.
 
-### 3) Auto-loads first detail
+### 3) Auto-loads the open record
 
-If queryset is non-empty:
+The record to open is chosen by `_split_focus_object`:
 
-- checks first object for:
+- the `object_id` query param when that record is in the list. The detail crumb of the breadcrumb carries `object_id` (`HorillaDetailView._with_split_object_id` adds it to split-view crumbs), so returning to the split view reopens the record the user came from instead of the first row,
+- when the record is past the first page, `_extend_tiles_to_object` renders the tiles through the page that holds it (up to `split_restore_max_tiles`), resolved on the same filtered queryset; a missing or hidden id falls back to the first tile,
+- otherwise the first object.
+
+The tile for that record gets `split-view-tile-active` (`split_selected_id` in the context). `_split_detail_url(obj)` then:
+
+- checks the object for:
   - `get_detail_url()` (preferred), else
   - `get_detail_view_url()`
 - builds `split_first_detail_url` with:
@@ -233,6 +240,16 @@ Make sure your template has `id="ticketDetailPane"` and your detail view underst
 
 ---
 
+## Split View Fields
+
+The split panel's fields are per user, the same idea as the detail field selector. `SplitColumnSelectorView` (`views/helpers/detail_field.py`, template `field_selector_modal.html`, a `FieldSelectorView`) adds, removes and reorders the fields shown in the right-hand panel. The navbar action is **Split View Fields** (was "Add Column to Split View"; `add_column_to_split.html` was removed).
+
+The selection is stored in its own table, `SplitViewFieldVisibility` (`user`, `app_label`, `model_name`, `details_fields`), not in `DetailFieldVisibility` rows with `url_name="split_view"` as before; `HorillaDetailView.get_split_field_visibility()` returns the user's `SplitViewFieldVisibility` row. A save with fewer than 5 fields is refused and nothing is saved. Hiding a field through field permissions also removes it from the saved selection. See [field_selector.md](helpers/field_selector.md).
+
+A missing `app_label` or `model_name` returns no model (the selector does not guess). Selectable fields follow the detail view's excludes (`base_excluded_fields`, `excluded_fields`, `split_excluded_fields`, `pipeline_field`) and drop fields the user cannot see. Custom fields (`cf_*`) are appended when Field Management is installed.
+
+---
+
 ## Common subclass customization patterns
 
 ### Pattern A: share list behavior
@@ -269,3 +286,10 @@ Set `split_view_permission`, `split_view_own_permission`, `split_view_owner_fiel
 ## Summary
 
 `HorillaSplitView` is a thin but powerful adapter over `HorillaListView`: it keeps list filtering/sorting/permissions intact while converting first-column interactions into HTMX detail-panel loads. Most implementation effort in subclasses is just choosing columns, permissions, and any domain-specific queryset tweaks.
+
+
+---
+
+## Changes in v1.20.0 (week of 2026-12-07)
+
+- Split view fields moved to `SplitViewFieldVisibility`; the picker is the shared `FieldSelectorView` with a minimum of 5 fields; action renamed **Split View Fields**.

@@ -14,8 +14,42 @@ from calendar import monthcalendar
 # Standard library imports
 from datetime import datetime, timedelta
 
+# Third-party imports (Django)
+from django import forms
+
 # First party imports (Horilla)
 from horilla.auth.models import User
+from horilla.contrib.utils.middlewares import get_active_company
+from horilla.utils.translation import gettext_lazy as _
+
+
+def get_start_date_day_error(start_date_month, start_date_day):
+    """
+    Return a validation message if start_date_day is not a valid day of
+    start_date_month, otherwise None. The year is fixed to a non-leap year
+    because a fiscal year recurs every year (so Feb 29 is not accepted).
+    """
+    try:
+        day = int(start_date_day)
+    except (TypeError, ValueError):
+        return _("Start date day must be a whole number.")
+
+    month_names = [m.lower() for m in cal_module.month_name if m]
+    month_key = str(start_date_month or "").lower().strip()
+    month_index = next(
+        (i for i, name in enumerate(month_names) if month_key in (name, name[:3])),
+        None,
+    )
+    if month_index is None:
+        return _("Select a valid start date month.")
+
+    max_day = cal_module.monthrange(2001, month_index + 1)[1]
+    if not 1 <= day <= max_day:
+        return _("Start date day must be between 1 and %(max_day)s for %(month)s.") % {
+            "max_day": max_day,
+            "month": _(cal_module.month_name[month_index + 1]),
+        }
+    return None
 
 
 class FiscalYearCalendarMixin:
@@ -341,26 +375,11 @@ def get_allowed_users_queryset_for_model(user, model):
         return User.objects.filter(is_active=True)
 
     if user.has_perm(change_own_perm):
-        user_role = getattr(user, "role", None)
-        if user_role:
+        from horilla.contrib.core.utils import get_allowed_user_ids
 
-            def get_subordinate_roles(role):
-                sub_roles = role.subroles.all()
-                all_sub_roles = list(sub_roles)
-                for sub_role in sub_roles:
-                    all_sub_roles.extend(get_subordinate_roles(sub_role))
-                return all_sub_roles
+        return User.objects.filter(id__in=get_allowed_user_ids(user), is_active=True)
 
-            subordinate_roles = get_subordinate_roles(user_role)
-            subordinate_users = User.objects.filter(
-                role__in=subordinate_roles
-            ).distinct()
-            return User.objects.filter(
-                id__in=[user.id] + list(subordinate_users.values_list("id", flat=True))
-            ).filter(is_active=True)
-        return User.objects.filter(id=user.id).filter(is_active=True)
-
-    return User.objects.filter(id=user.id).filter(is_active=True)
+    return User.objects.filter(id=user.id, is_active=True)
 
 
 class OwnerQuerysetMixin:
@@ -406,28 +425,9 @@ class OwnerQuerysetMixin:
             allowed_users = User.objects.all()
 
         elif user.has_perm(action_own_perm):
-            user_role = getattr(user, "role", None)
+            from horilla.contrib.core.utils import get_allowed_user_ids
 
-            if user_role:
-
-                def get_subordinate_roles(role):
-                    sub_roles = role.subroles.all()
-                    all_sub_roles = []
-                    for sub_role in sub_roles:
-                        all_sub_roles.append(sub_role)
-                        all_sub_roles.extend(get_subordinate_roles(sub_role))
-                    return all_sub_roles
-
-                subordinate_roles = get_subordinate_roles(user_role)
-                subordinate_users = User.objects.filter(
-                    role__in=subordinate_roles
-                ).distinct()
-                allowed_users = User.objects.filter(
-                    id__in=[user.id]
-                    + list(subordinate_users.values_list("id", flat=True))
-                )
-            else:
-                allowed_users = User.objects.filter(id=user.id)
+            allowed_users = User.objects.filter(id__in=get_allowed_user_ids(user))
 
         else:
             allowed_users = User.objects.filter(id=user.id)
@@ -447,9 +447,18 @@ class OwnerQuerysetMixin:
         ):
             company = instance.company
         elif request:
-            company = getattr(request, "active_company", None)
+            company = get_active_company(request)
             if not company and hasattr(request.user, "company"):
                 company = request.user.company
+
+        if company:
+            allowed_users = allowed_users.filter(company=company)
+
+        # Single-step forms set ``hidden_fields`` to a list of names; on other
+        # forms it is still Django's ``BaseForm.hidden_fields`` method.
+        hidden_field_names = getattr(self, "hidden_fields", None)
+        if not isinstance(hidden_field_names, (list, tuple, set, frozenset)):
+            hidden_field_names = []
 
         for field_name, field in self.fields.items():
             try:
@@ -459,6 +468,10 @@ class OwnerQuerysetMixin:
 
             if model_field.is_relation and model_field.related_model == User:
                 field.queryset = allowed_users
+                if field_name in hidden_field_names:
+                    # A hidden user field (e.g. the owner) is filled in with the
+                    # current user, who may be outside the active company.
+                    field.queryset = field.queryset | User.objects.filter(pk=user.pk)
             elif model_field.is_relation and hasattr(
                 model_field.related_model, "company"
             ):
@@ -470,6 +483,21 @@ class OwnerQuerysetMixin:
                             company=company
                         )
                     field.queryset = queryset
+
+        # Prefill the owner field(s) with the current user when creating.
+        if not is_edit and not getattr(self, "is_bound", False):
+            for owner_name in getattr(model, "OWNER_FIELDS", None) or []:
+                field = self.fields.get(owner_name)
+                if field is None or not hasattr(field, "queryset"):
+                    continue
+                if self.initial.get(owner_name) or field.initial:
+                    continue
+                if field.queryset.filter(pk=user.pk).exists():
+                    # A multi-value owner field (several owners) takes a list; a
+                    # single id there breaks widgets that render a list of values,
+                    # such as the hidden input used when the field is not shown.
+                    is_multiple = isinstance(field, forms.ModelMultipleChoiceField)
+                    self.initial[owner_name] = [user.pk] if is_multiple else user.pk
 
 
 class OwnerFiltersetMixin:
@@ -504,31 +532,10 @@ class OwnerFiltersetMixin:
             # User has full view permission - allow all users
             allowed_users = User.objects.all()
         elif user.has_perm(view_own_perm):
-            # User has view_own permission - restrict to user and subordinates
-            user_role = getattr(user, "role", None)
-            if user_role:
+            from horilla.contrib.core.utils import get_allowed_user_ids
 
-                def get_subordinate_roles(role):
-                    sub_roles = role.subroles.all()
-                    all_sub_roles = []
-                    for sub_role in sub_roles:
-                        all_sub_roles.append(sub_role)
-                        all_sub_roles.extend(get_subordinate_roles(sub_role))
-                    return all_sub_roles
-
-                subordinate_roles = get_subordinate_roles(user_role)
-                subordinate_users = User.objects.filter(
-                    role__in=subordinate_roles
-                ).distinct()
-                allowed_users = User.objects.filter(
-                    id__in=[user.id]
-                    + list(subordinate_users.values_list("id", flat=True))
-                )
-            else:
-                # User has view_own but no role - only see themselves
-                allowed_users = User.objects.filter(id=user.id)
+            allowed_users = User.objects.filter(id__in=get_allowed_user_ids(user))
         else:
-            # No permission - only see themselves
             allowed_users = User.objects.filter(id=user.id)
 
         # Restrict queryset for filters that reference User

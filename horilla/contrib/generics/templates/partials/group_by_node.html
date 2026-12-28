@@ -1,0 +1,122 @@
+{% for group_key, group in group_tree.items %}
+    {% comment %}
+        The divider row's own tbody wrapper (not the tr) is the htmx target -
+        hx-swap="afterend" on the tr would insert the fetched tbody elements
+        as a child of THIS tbody (invalid nesting the browser silently
+        foster-parents out of normal table layout, collapsing column widths
+        to near-zero), instead of as siblings of it at the table level.
+    {% endcomment %}
+    {% if not skip_divider %}
+    <tbody {% if group.needs_fetch %}id="tbody-{{ group.group_id }}"{% endif %}>
+        <tr
+            id="{{ group.group_id }}"
+            class="group group-by-divider-row group-by-lvl-{{ level }} {% if parent_row_id %}row-collapsed{% endif %} {% if group.needs_fetch %}cursor-pointer{% endif %}"
+            {% if parent_row_id %}
+                data-group-parent="{{ parent_row_id }}"
+            {% endif %}
+            {% if group.needs_fetch %}
+                hx-get="{{ group.expand_url }}"
+                hx-trigger="click once"
+                hx-target="#tbody-{{ group.group_id }}"
+                hx-swap="afterend"
+            {% endif %}
+        >
+            <td colspan="{{ colspan }}" class="{{ group.level_class }} p-0">
+                {% comment %}
+                    First level renders as a card header (filled count badge, bold label,
+                    tinted when open); deeper levels are compact strips with a corner
+                    connector. Open state comes from toggleGroupRow adding .row-expanded
+                    to the parent tr (group-[.row-expanded] variants below).
+                {% endcomment %}
+                {% comment %}
+                    Sticky + visible-width wrapper: the table can be wider than the screen
+                    (min-width, like the list view), so the header content is pinned to the
+                    visible area and the chevron on its right edge stays on screen.
+                {% endcomment %}
+                <div class="sticky start-0 {% if level == 0 %}pt-3{% endif %}" style="width: var(--gb-viewport-width, 100%)">
+                  <div class="relative">
+                    {% if bulk_select_option %}
+                        {% comment %}
+                            Selects every record in this group (all pages, from record_ids_json).
+                            State (checked / partial) is kept in sync by syncGroupSelectChecks()
+                            in static/generics/assets/js/group_by_view.js.
+                        {% endcomment %}
+                        <input
+                            type="checkbox"
+                            data-role="group-select"
+                            data-group-ids="{{ group.record_ids_json }}"
+                            title="{% trans 'Select all in this group' %}"
+                            aria-label="{% trans 'Select all in this group' %} {{ group.label }}"
+                            class="absolute start-[17px] top-0 bottom-0 my-auto z-10 w-4 h-4 bg-[#E9EDF7] rounded-sm cursor-pointer accent-[#e54f38]"
+                        >
+                    {% endif %}
+                    <button
+                        type="button"
+                        class="w-full flex items-center gap-3 cursor-pointer text-start transition-colors
+                            {% if level == 0 %}
+                                {% if bulk_select_option %}ps-11 pe-3{% else %}px-3{% endif %} py-2 rounded-md group-[.row-expanded]:rounded-b-none group-[.row-expanded]:border-b-0 border border-primary-300 bg-white hover:bg-gray-50
+                            {% else %}
+                                pe-4 py-2 min-h-[40px] rounded-none border-b border-primary-300/60 bg-primary-300/30 hover:bg-primary-300/60 group-[.row-expanded]:bg-primary-300/70
+                            {% endif %}"
+                        {% if level > 0 %}
+                            style="padding-left: calc({% if bulk_select_option %}2.75rem{% else %}1rem{% endif %} + {{ level|add:'-1' }} * 1.25rem)"
+                        {% endif %}
+                        onclick="toggleGroupRow(this.closest('tr'))"
+                    >
+                        {% if level > 0 %}
+                            <span class="w-2 h-2 -mt-1 shrink-0 border-s border-b border-primary-200 rounded-es"></span>
+                        {% endif %}
+                        <span
+                            class="shrink-0 inline-flex items-center justify-center rounded-full font-semibold
+                                {% if level == 0 %}
+                                    order-1 min-w-[22px] h-[22px] px-1.5 text-[11px] bg-primary-600 text-white
+                                {% else %}
+                                    min-w-[20px] h-[20px] px-1.5 text-[11px] bg-primary-600 text-white
+                                {% endif %}"
+                        >{{ group.total_count }}</span>
+                        <span
+                            class="{% if level == 0 %}order-2 text-sm font-medium text-gray-800{% else %}text-[13px] font-semibold text-dark-500 group-[.row-expanded]:text-primary-600{% endif %}"
+                        >{{ group.label }}</span>
+                        <span
+                            class="ms-auto text-[10px] font-semibold uppercase tracking-wider text-dark-200 {% if level == 0 %}order-3{% endif %}"
+                        >{{ group.field_label }}</span>
+                        <i class="fas fa-chevron-down group-by-toggle-icon text-dark-200 {% if level == 0 %}order-4 text-xs{% else %}text-[10px]{% endif %}"></i>
+                    </button>
+                  </div>
+                </div>
+            </td>
+        </tr>
+    </tbody>
+    {% endif %}
+
+    {% if group.needs_fetch %}
+        {% comment %}
+            Nothing rendered yet - the divider row's hx-get (above) fetches
+            this group's children the first time it's clicked and inserts
+            them right after this row, matching the shape of the eager
+            branches below so toggleGroupRow's collapse/expand keeps working
+            once that content exists.
+        {% endcomment %}
+    {% elif not group.is_leaf %}
+        {% include "partials/group_by_node.html" with group_tree=group.sub_groups level=level|add:1 columns=columns header_attrs=header_attrs bulk_select_option=bulk_select_option table_class=table_class visible_actions=visible_actions dropdown_actions=dropdown_actions use_dropdown=use_dropdown action_method=action_method view_id=view_id colspan=colspan parent_row_id=group.group_id skip_divider=False %}
+    {% elif group.items %}
+        <tbody
+            id="data-container-{{ group.data_container_id }}"
+            class="row-collapsed"
+            data-group-parent="{{ group.group_id }}"
+        >
+            {% include "partials/list_view_rows.html" with queryset=group.items has_next=group.has_next next_page=group.next_page group_by_load_more_url=group.load_more_url data_container_id=group.data_container_id %}
+        </tbody>
+    {% else %}
+        <tbody class="row-collapsed" data-group-parent="{{ group.group_id }}">
+            <tr>
+                <td colspan="{{ colspan }}" class="p-0">
+                    {% comment %}Pinned to the visible width so the message stays centred in the viewport even when the table scrolls sideways.{% endcomment %}
+                    <div class="sticky start-0 text-center py-4 text-gray-500 text-sm" style="width: var(--gb-viewport-width, 100%)">
+                        {% trans "No items in this group." %}
+                    </div>
+                </td>
+            </tr>
+        </tbody>
+    {% endif %}
+{% endfor %}

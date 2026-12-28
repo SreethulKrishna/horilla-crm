@@ -6,10 +6,9 @@ from urllib.parse import urlencode
 
 # Third-party imports (Django)
 from django.contrib import messages
-from django.contrib.auth.mixins import LoginRequiredMixin
 from django.utils.safestring import mark_safe
-from django.views import View
 
+from horilla.auth.mixins import LoginRequiredMixin
 from horilla.contrib.generics.views import (
     HorillaListView,
     HorillaNavView,
@@ -17,10 +16,7 @@ from horilla.contrib.generics.views import (
     HorillaSingleFormView,
     HorillaView,
 )
-from horilla.contrib.utils.middlewares import _thread_local
-
-# First party imports (Horilla)
-from horilla.http import HttpResponse
+from horilla.contrib.utils.middlewares import get_active_company
 from horilla.urls import reverse_lazy
 from horilla.utils.decorators import (
     htmx_required,
@@ -28,6 +24,10 @@ from horilla.utils.decorators import (
     permission_required_or_denied,
 )
 from horilla.utils.translation import gettext_lazy as _
+from horilla.views.generic import View
+
+# First party imports (Horilla)
+from horilla.web import ScriptResponse
 
 # Local imports
 from ..filters import CadenceFilter
@@ -42,21 +42,25 @@ from ..models import Cadence, CadenceCondition
 class CadenceView(LoginRequiredMixin, HorillaView):
     """Settings page for cadence."""
 
-    template_name = "cadence_view.html"
+    template_name = "settings/settings_list_shell.html"
+    view_id = "cadence-view"
     nav_url = reverse_lazy("cadences:cadence_nav_view")
     list_url = reverse_lazy("cadences:cadence_list_view")
 
 
 @method_decorator(htmx_required, name="dispatch")
+@method_decorator(
+    permission_required_or_denied(["cadences.view_cadence"]), name="dispatch"
+)
 class CadenceNavbar(LoginRequiredMixin, HorillaNavView):
     """Navbar for cadence."""
 
     nav_title = _("Cadences")
+    nav_description = _("Automate sequences of follow-ups for your records.")
     search_url = reverse_lazy("cadences:cadence_list_view")
     main_url = reverse_lazy("cadences:cadence_view")
     filterset_class = CadenceFilter
     nav_width = False
-    gap_enabled = False
     all_view_types = False
     recently_viewed_option = False
     filter_option = False
@@ -91,9 +95,7 @@ class CadenceListView(LoginRequiredMixin, HorillaListView):
     save_to_list_option = False
     list_column_visibility = False
     bulk_select_option = False
-    table_width = False
     enable_sorting = False
-    table_height_as_class = "h-[calc(_100vh_-_310px_)]"
     header_attrs = [
         {"description": {"style": "width: 300px;"}},
     ]
@@ -102,7 +104,7 @@ class CadenceListView(LoginRequiredMixin, HorillaListView):
         "name",
         "module",
         "description",
-        (_("Status"), "is_active_col"),
+        ("is_active", "is_active_col"),
     ]
 
     @cached_property
@@ -119,8 +121,6 @@ class CadenceListView(LoginRequiredMixin, HorillaListView):
             "hx-push-url": "true",
             "hx-select": "#mainContent",
             "permission": "cadences.view_cadence",
-            "own_permission": "cadences.view_own_cadence",
-            "owner_field": "owner",
         }
         return [{"name": {**attrs}}]
 
@@ -129,7 +129,7 @@ class CadenceListView(LoginRequiredMixin, HorillaListView):
             "action": _("Edit"),
             "src": "assets/icons/edit.svg",
             "img_class": "w-4 h-4",
-            "permission": "reviews.change_reviewprocess",
+            "permission": "cadences.change_cadence",
             "attrs": """
                         hx-get="{get_edit_url}"
                         hx-target="#modalBox"
@@ -141,7 +141,7 @@ class CadenceListView(LoginRequiredMixin, HorillaListView):
             "action": _("Delete"),
             "src": "assets/icons/a4.svg",
             "img_class": "w-4 h-4",
-            "permission": "reviews.delete_reviewprocess",
+            "permission": "cadences.delete_cadence",
             "attrs": """
                         hx-get="{get_delete_url}"
                         hx-target="#modalBox"
@@ -162,9 +162,6 @@ class CadenceListView(LoginRequiredMixin, HorillaListView):
 
 
 @method_decorator(htmx_required, name="dispatch")
-@method_decorator(
-    permission_required_or_denied(["cadences.add_cadence"]), name="dispatch"
-)
 class CadenceFormView(LoginRequiredMixin, HorillaSingleFormView):
     """Create/update view for cadence."""
 
@@ -187,11 +184,7 @@ class CadenceFormView(LoginRequiredMixin, HorillaSingleFormView):
     def get_initial(self):
         """Active company (hidden); preserve module from GET on HTMX reloads."""
         initial = super().get_initial()
-        company = (
-            getattr(_thread_local, "request", None).active_company
-            if hasattr(_thread_local, "request")
-            else self.request.user.company
-        )
+        company = get_active_company()
         initial["company"] = company
         if self.request.method == "GET" and self.request.GET.get("module"):
             initial["module"] = self.request.GET.get("module")
@@ -220,11 +213,11 @@ class CadenceToggleView(LoginRequiredMixin, View):
                 status = "activated" if cadence.is_active else "deactivated"
                 messages.success(request, f"{cadence.name} {status} successfully")
                 cadence.save()
-                return HttpResponse("<script>$('#reloadButton').click();</script>")
-            return None
+                return ScriptResponse(reload=True)
+            return ScriptResponse(reload=True)
         except Exception as exc:
             messages.error(request, exc)
-            return HttpResponse("<script>$('#reloadButton').click();</script>")
+            return ScriptResponse(reload=True)
 
 
 @method_decorator(htmx_required, name="dispatch")
@@ -237,4 +230,4 @@ class CadenceDeleteView(LoginRequiredMixin, HorillaSingleDeleteView):
     model = Cadence
 
     def get_post_delete_response(self):
-        return HttpResponse("<script>htmx.trigger('#reloadButton','click');</script>")
+        return ScriptResponse(reload=True)

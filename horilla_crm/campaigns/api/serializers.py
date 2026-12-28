@@ -2,13 +2,18 @@
 Serializers for horilla_crm.campaigns models
 """
 
+# Third-party imports (other)
 from rest_framework import serializers
 
+# First party imports (Horilla)
+from horilla.api.mixins import CompanyScopedSerializerMixin
 from horilla.contrib.core.api.serializers import HorillaUserSerializer
+
+# Local imports
 from horilla_crm.campaigns.models import Campaign
 
 
-class CampaignSerializer(serializers.ModelSerializer):
+class CampaignSerializer(CompanyScopedSerializerMixin, serializers.ModelSerializer):
     """Serializer for Campaign model"""
 
     campaign_owner_details = HorillaUserSerializer(
@@ -17,6 +22,8 @@ class CampaignSerializer(serializers.ModelSerializer):
     parent_campaign_details = serializers.SerializerMethodField()
 
     class Meta:
+        """Meta options for CampaignSerializer."""
+
         model = Campaign
         fields = "__all__"
 

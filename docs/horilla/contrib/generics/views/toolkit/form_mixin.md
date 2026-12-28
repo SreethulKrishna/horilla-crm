@@ -13,7 +13,7 @@ It provides common behavior for:
 - object lookup helpers,
 - dynamic-create field filtering by permission,
 - field-level permissions,
-- alternate form URL switching (single <-> multi),
+- **`form_mode`** resolution (single ↔ multi ↔ extension modes such as Custom Layout),
 - dynamic related-model metadata for template-side quick-create integrations.
 
 This avoids duplicating sensitive permission and metadata logic in both form view types.
@@ -131,22 +131,48 @@ This avoids hard crashes in modal flows when record is unavailable.
 
 ---
 
-## `get_alternate_form_url(url_name_attr)`
+## `form_mode` / `resolve_form_mode()` / `resolve_url_name()`
 
-Builds URL to switch between single-step and multi-step forms.
+Views declare alternate UIs as a list of mode dicts on `form_mode` (default `[]`):
 
-`url_name_attr` points to a view attribute whose value may be:
+```python
+form_mode = [
+    {
+        "title": _("Single-Step Form"),
+        "url_name": {"create": "app:create_single", "edit": "app:edit_single"},
+        "active": True,
+    },
+    {
+        "title": _("Multi-Step Form"),
+        "url_name": {"create": "app:create", "edit": "app:edit"},
+        "active": False,
+    },
+]
+```
 
-- string URL name (same name for create/edit with optional kwargs),
-- dict: `{"create": "...", "edit": "..."}`.
+`resolve_form_mode()` builds the template-facing list:
 
-Resolution rules:
+- each entry needs `title` plus either `url_name` or a literal `hx_get`
+- `resolve_url_name(url_name)` picks create vs edit from whether a pk is present
+  (`str` or `{"create": ..., "edit": ...}`)
+- on create (no pk), URLs resolved from `url_name` get `?new=true` so the wizard
+  clears stale session state; literal `hx_get` values are left untouched
+- defaults: `hx_target="#modalBox"`, `hx_swap="innerHTML"`, `active=False`
+- if the view declares **no** `form_mode`, a single **"Default Form"** entry
+  (`_default_form_mode_entry()`) pointing at `request.path` is used so extension
+  apps (e.g. Form Layouts **Custom Layout**) always have something to switch
+  away from — the template only shows the switcher when there is more than one
+  entry
 
-- if current request has pk -> use edit route
-- else -> use create route
-- if attr missing -> returns `None`
+There is no `kind` marker on entries. Extension apps that need a counterpart
+URL take the non-`active` entry structurally (the view marks its own mode
+`active: True`). Platform generics must not hard-code another app's module
+path or the string `form_layout` in Python sources — Form Layouts discovers
+the counterpart that way on its own. See
+[form layouts](../../../field_management/form_layouts.md).
 
-Used to render "switch form mode" actions without duplicating routing code.
+Both `HorillaSingleFormView` and `HorillaMultiStepFormView` put
+`context["form_mode"] = self.resolve_form_mode()`.
 
 ---
 
@@ -177,6 +203,7 @@ Evaluation order:
 2. evaluate explicit `self.permission_required` if present, else `get_auto_permissions()`
 3. if user has any listed permission => allow
 4. if edit mode and user has `change_own_<model>` => defer to object ownership check
+   - in edit mode (not duplicate), a per-record grant at change level (`user_has_granted_access(record, user, "change")`, for example an `Opportunity` team role with edit access) also allows, without the own permission; a duplicate is a new record and still needs add rights
 5. if create/duplicate mode and user has `add_own_<model>` => allow
 6. else deny
 
@@ -197,9 +224,11 @@ Flow:
 1. require pk + model
 2. load object by pk
 3. ownership checks in order:
-   - `obj.is_owned_by(user)` if method exists
-   - model-declared `OWNER_FIELDS`
-   - fallback fields:
+   - `obj.is_owned_by(user)` if method exists — when defined, its result is final
+   - `check_record_change_access(user, obj)` from `views/details.py`, the same rule the list and detail views apply to their Edit actions:
+     - model-declared `OWNER_FIELDS`, ForeignKey or ManyToMany, naming the user or anyone in a subordinate role (`get_allowed_user_ids(user)` from `horilla.contrib.core.utils`), so a manager can edit their team's records
+     - per-instance **granted access** hook: `user_has_granted_access(obj, user, "change")` (see [list.md — Granted access](../list.md#granted-access-per-model-opt-in-beyond-owner_fields)) — lets a model grant edit access some other way (e.g. `Opportunity` team membership) even when `OWNER_FIELDS` doesn't match
+   - fallback fields, matched against the user only:
      - `<model_name>_owner`
      - `owner`
      - `created_by`
@@ -298,14 +327,28 @@ Effect:
 
 ---
 
-## Example 2: alternate URL mapping
+## Example 2: form_mode mapping
 
 ```python
-single_step_url_name = {"create": "employee-create", "edit": "employee-edit"}
-multi_step_url_name = {"create": "employee-create-wizard", "edit": "employee-edit-wizard"}
+form_mode = [
+    {
+        "title": _("Single-Step Form"),
+        "url_name": {"create": "employee-create", "edit": "employee-edit"},
+        "active": True,
+    },
+    {
+        "title": _("Multi-Step Form"),
+        "url_name": {
+            "create": "employee-create-wizard",
+            "edit": "employee-edit-wizard",
+        },
+        "active": False,
+    },
+]
 ```
 
-`get_alternate_form_url(...)` will choose create/edit variant automatically based on pk presence.
+`resolve_form_mode()` / `resolve_url_name()` choose the create/edit URL from pk
+presence and mark the active mode for the template switcher.
 
 ---
 
@@ -344,4 +387,4 @@ Common overrides for project-specific rules:
 ## Summary
 
 `form_mixin.py` is the shared policy and utility layer for Horilla generic form views.
-It standardizes create/edit/duplicate permissions, ownership checks, object lookup safety, and dynamic related-model metadata, ensuring single-form and multi-step form implementations behave consistently and securely.
+It standardizes create/edit/duplicate permissions, ownership checks, object lookup safety, `form_mode` switching, and dynamic related-model metadata, ensuring single-form and multi-step form implementations behave consistently and securely.

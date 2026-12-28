@@ -1,41 +1,81 @@
 """Forms for Lead model and Lead conversion process."""
 
 # Standard library imports
+import json
 import logging
 
 # Third-party imports (Django)
 from django import forms
+from django.core.validators import validate_email
+from django.utils.safestring import mark_safe
 
-# Third-party imports (Django)
-from django.db.models import Q
-
-# First-party / Horilla imports
+# First party imports (Horilla)
 from horilla.auth.models import User
 from horilla.contrib.core.mixins import OwnerQuerysetMixin
-from horilla.contrib.generics.forms import HorillaModelForm, HorillaMultiStepForm
-from horilla.contrib.mail.models import HorillaMailConfiguration, HorillaMailTemplate
+from horilla.contrib.core.utils import get_allowed_user_ids
+from horilla.contrib.generics.forms import (
+    SELECT2_CLASS,
+    HorillaModelForm,
+    HorillaMultiStepForm,
+    HorillaSelect,
+)
+from horilla.contrib.mail.models import (
+    HorillaMailConfiguration,
+    HorillaMailTemplate,
+    IncomingMail,
+)
 from horilla.contrib.notifications.models import NotificationTemplate
+from horilla.contrib.utils.middlewares import get_active_company
+from horilla.core.exceptions import ValidationError
+from horilla.db.models import Q
 from horilla.urls import reverse, reverse_lazy
-from horilla.utils.choices import get_subdivision_choices
+from horilla.utils.choices import get_subdivision_choices, resolve_subdivision_choice
+from horilla.utils.html import format_html
+from horilla.utils.translation import gettext_lazy as _
 
-# First-party / Horilla apps
+# Local imports
 from horilla_crm.accounts.models import Account
 from horilla_crm.contacts.models import Contact
+from horilla_crm.leads.form_mixins import (
+    APPLY_FIELD,
+    LeadAssignmentRuleFormMixin,
+    _ApplyCheckboxReader,
+)
 from horilla_crm.opportunities.models import Opportunity
 
-# Local application imports
 from .models import (
     EmailToLeadConfig,
     Lead,
     LeadAssignmentCondition,
     LeadAssignmentMatchCriteria,
     LeadStatus,
+    LostReason,
 )
+from .utils import build_lead_from_email
 
 logger = logging.getLogger(__name__)
 
+# Shows the Email to Lead "Assign using rules" box only while Create As is Lead
+# and keeps its note in step with the checkbox.
+ASSIGNMENT_BOX_SCRIPT = (
+    "(function(){"
+    "var box=document.getElementById('apply_assignment_rule_box');"
+    "var sel=document.getElementById('id_create_as');"
+    "if(!box||!sel)return;"
+    "var cb=document.getElementById('id_apply_assignment_rule');"
+    "var note=document.getElementById('apply_assignment_rule_note');"
+    "function sync(){box.style.display=sel.value==='lead'?'':'none';"
+    "note.textContent=cb.checked?note.dataset.on:note.dataset.off;}"
+    "cb.addEventListener('change',sync);"
+    "sel.addEventListener('change',sync);"
+    "if(window.jQuery)window.jQuery(sel).on('change',sync);"
+    "sync();})();"
+)
 
-class LeadFormClass(OwnerQuerysetMixin, HorillaMultiStepForm):
+
+class LeadFormClass(
+    LeadAssignmentRuleFormMixin, OwnerQuerysetMixin, HorillaMultiStepForm
+):
     """Form class for Lead model"""
 
     class Meta:
@@ -64,7 +104,9 @@ class LeadFormClass(OwnerQuerysetMixin, HorillaMultiStepForm):
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
-        self.fields["lead_status"].queryset = LeadStatus.objects.filter(is_final=False)
+        self.fields["lead_status"].queryset = LeadStatus.objects.exclude(
+            stage_type="won"
+        )
         self.fields["country"].widget.attrs.update(
             {
                 "hx-get": reverse_lazy("core:get_country_subdivisions"),
@@ -75,10 +117,9 @@ class LeadFormClass(OwnerQuerysetMixin, HorillaMultiStepForm):
         )
         self.fields["state"] = forms.ChoiceField(
             choices=[],
+            label=self._meta.model._meta.get_field("state").verbose_name,
             required=False,
-            widget=forms.Select(
-                attrs={"id": "id_state", "class": "js-example-basic-single headselect"}
-            ),
+            widget=HorillaSelect(attrs={"id": "id_state"}),
         )
 
         if "country" in self.data:
@@ -88,9 +129,12 @@ class LeadFormClass(OwnerQuerysetMixin, HorillaMultiStepForm):
             self.fields["state"].choices = get_subdivision_choices(
                 self.instance.country.code
             )
+            self.fields["state"].initial = resolve_subdivision_choice(
+                self.fields["state"].choices, self.instance.state
+            )
 
 
-class LeadSingleForm(OwnerQuerysetMixin, HorillaModelForm):
+class LeadSingleForm(LeadAssignmentRuleFormMixin, OwnerQuerysetMixin, HorillaModelForm):
     """
     Custom form for Lead to add HTMX attributes
     Inherits from HorillaModelForm to preserve all existing behavior.
@@ -126,7 +170,9 @@ class LeadSingleForm(OwnerQuerysetMixin, HorillaModelForm):
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
-        self.fields["lead_status"].queryset = LeadStatus.objects.filter(is_final=False)
+        self.fields["lead_status"].queryset = LeadStatus.objects.exclude(
+            stage_type="won"
+        )
         self.fields["country"].widget.attrs.update(
             {
                 "hx-get": reverse_lazy("core:get_country_subdivisions"),
@@ -137,10 +183,9 @@ class LeadSingleForm(OwnerQuerysetMixin, HorillaModelForm):
         )
         self.fields["state"] = forms.ChoiceField(
             choices=[],
+            label=self._meta.model._meta.get_field("state").verbose_name,
             required=False,
-            widget=forms.Select(
-                attrs={"id": "id_state", "class": "js-example-basic-single headselect"}
-            ),
+            widget=HorillaSelect(attrs={"id": "id_state"}),
         )
 
         if "country" in self.data:
@@ -149,6 +194,9 @@ class LeadSingleForm(OwnerQuerysetMixin, HorillaModelForm):
         elif self.instance.pk and self.instance.country:
             self.fields["state"].choices = get_subdivision_choices(
                 self.instance.country.code
+            )
+            self.fields["state"].initial = resolve_subdivision_choice(
+                self.fields["state"].choices, self.instance.state
             )
 
 
@@ -171,16 +219,16 @@ class LeadConversionForm(forms.Form):
         widget=forms.TextInput(
             attrs={
                 "class": "text-color-600 p-2 placeholder:text-xs  w-full border border-dark-50 rounded-md mt-1 focus-visible:outline-0 placeholder:text-dark-100 text-sm [transition:.3s] focus:border-primary-600",
-                "placeholder": "Enter Account Name",
+                "placeholder": _("Enter Account Name"),
             }
         ),
     )
     existing_account = forms.ModelChoiceField(
         queryset=Account.objects.all(),
         required=False,
-        empty_label="Select Account",
-        widget=forms.Select(
+        widget=HorillaSelect(
             attrs={
+                "data-placeholder": _("Select Account"),
                 "class": "select2-pagination w-full text-sm",
                 "hx-get": "",  # Will be set dynamically
                 "hx-target": "#opportunity-field",
@@ -206,7 +254,7 @@ class LeadConversionForm(forms.Form):
         widget=forms.TextInput(
             attrs={
                 "class": "text-color-600 p-2 placeholder:text-xs pr-[40px] w-full border border-dark-50 rounded-md mt-1 focus-visible:outline-0 placeholder:text-dark-100 text-sm [transition:.3s] focus:border-primary-600",
-                "placeholder": "Enter First Name",
+                "placeholder": _("Enter First Name"),
             }
         ),
     )
@@ -216,15 +264,16 @@ class LeadConversionForm(forms.Form):
         widget=forms.TextInput(
             attrs={
                 "class": "text-color-600 p-2 placeholder:text-xs pr-[40px] w-full border border-dark-50 rounded-md mt-1 focus-visible:outline-0 placeholder:text-dark-100 text-sm [transition:.3s] focus:border-primary-600",
-                "placeholder": "Enter Last Name",
+                "placeholder": _("Enter Last Name"),
             }
         ),
     )
     existing_contact = forms.ModelChoiceField(
         queryset=Contact.objects.all(),
         required=False,
-        empty_label="Select Contact",
-        widget=forms.Select(attrs={"class": "normal-seclect"}),
+        widget=HorillaSelect(
+            attrs={"class": "normal-seclect", "data-placeholder": _("Select Contact")}
+        ),
     )
 
     # Opportunity fields
@@ -243,25 +292,29 @@ class LeadConversionForm(forms.Form):
         widget=forms.TextInput(
             attrs={
                 "class": "text-color-600 p-2 placeholder:text-xs pr-[40px] w-full border border-dark-50 rounded-md mt-1 focus-visible:outline-0 placeholder:text-dark-100 text-sm [transition:.3s] focus:border-primary-600",
-                "placeholder": "Enter Opportunity Name",
+                "placeholder": _("Enter Opportunity Name"),
             }
         ),
     )
     existing_opportunity = forms.ModelChoiceField(
         queryset=Opportunity.objects.none(),  # Start with empty queryset
         required=False,
-        empty_label="Select Opportunity",
-        widget=forms.Select(attrs={"class": "normal-seclect"}),
+        widget=HorillaSelect(
+            attrs={
+                "class": "normal-seclect",
+                "data-placeholder": _("Select Opportunity"),
+            }
+        ),
     )
 
     # Owner field
     owner = forms.ModelChoiceField(
         queryset=User.objects.all(),
         required=True,
-        empty_label="Select Owner",
-        widget=forms.Select(
+        widget=HorillaSelect(
             attrs={
-                "class": "text-color-600 p-2 placeholder:text-xs pr-[40px] w-full border border-dark-50 rounded-md mt-1 focus-visible:outline-0 placeholder:text-dark-100 text-sm [transition:.3s] focus:border-primary-600"
+                "data-placeholder": _("Select Owner"),
+                "class": "text-color-600 p-2 placeholder:text-xs pr-[40px] w-full border border-dark-50 rounded-md mt-1 focus-visible:outline-0 placeholder:text-dark-100 text-sm [transition:.3s] focus:border-primary-600",
             }
         ),
     )
@@ -269,6 +322,8 @@ class LeadConversionForm(forms.Form):
     def __init__(self, *args, **kwargs):
         self.lead = kwargs.pop("lead", None)
         self.selected_account = kwargs.pop("selected_account", None)
+        request = kwargs.pop("request", None)
+        self.user = kwargs.pop("user", None) or getattr(request, "user", None)
         super().__init__(*args, **kwargs)
 
         if self.lead:
@@ -292,7 +347,65 @@ class LeadConversionForm(forms.Form):
                 account=self.selected_account
             )
         else:
-            self.fields["existing_opportunity"].queryset = None
+            self.fields["existing_opportunity"].queryset = Opportunity.objects.none()
+
+        if self.user is not None:
+            for field in ("existing_account", "existing_contact"):
+                model = self.fields[field].queryset.model
+                self.fields[field].queryset = self.scope_queryset(
+                    self.user, model, self.fields[field].queryset
+                )
+            self.fields["existing_opportunity"].queryset = self.scope_queryset(
+                self.user,
+                Opportunity,
+                self.fields["existing_opportunity"].queryset,
+            )
+            self.fields["owner"].queryset = self.owner_queryset(self.user)
+
+    # (model, full change permission, owner field) for "Select Existing"
+    EXISTING_SCOPES = {
+        Account: ("accounts.change_account", "account_owner"),
+        Contact: ("contacts.change_contact", "contact_owner"),
+        Opportunity: ("opportunities.change_opportunity", "owner"),
+    }
+
+    @classmethod
+    def scope_queryset(cls, user, model, queryset):
+        """
+        Limit "Select Existing" records to what the user may link: everything
+        with the full change permission, otherwise only records owned by the
+        user or their subordinates.
+        """
+        perm, owner_field = cls.EXISTING_SCOPES[model]
+        if user.has_perm(perm):
+            return queryset
+        return queryset.filter(**{f"{owner_field}__in": get_allowed_user_ids(user)})
+
+    @staticmethod
+    def owner_queryset(user):
+        """
+        Owners the user may assign: anyone with the full add permission on
+        Account, Contact and Opportunity, otherwise the user and subordinates.
+        """
+        full_perms = (
+            "accounts.add_account",
+            "contacts.add_contact",
+            "opportunities.add_opportunity",
+        )
+        users = User.objects.filter(is_active=True)
+        if all(user.has_perm(perm) for perm in full_perms):
+            return users
+        return users.filter(pk__in=get_allowed_user_ids(user))
+
+    @classmethod
+    def get_select2_queryset(cls, request, model, field_name):
+        """Scope the Select2 search results behind the conversion form fields."""
+        user = request.user
+        if model is User and field_name == "owner":
+            return cls.owner_queryset(user)
+        if model in cls.EXISTING_SCOPES:
+            return cls.scope_queryset(user, model, model.objects.all())
+        return None
 
     def clean(self):
         """Validate account, contact, and opportunity selections for conversion."""
@@ -304,26 +417,30 @@ class LeadConversionForm(forms.Form):
             if not cleaned_data.get("account_name"):
                 self.add_error(
                     "account_name",
-                    "Account name is required when creating new account.",
+                    _("Account name is required when creating new account."),
                 )
         elif account_action == "select_existing":
             if not cleaned_data.get("existing_account"):
-                self.add_error("existing_account", "Please select an existing account.")
+                self.add_error(
+                    "existing_account", _("Please select an existing account.")
+                )
 
         # Validate contact
         contact_action = cleaned_data.get("contact_action")
         if contact_action == "create_new":
             if not cleaned_data.get("first_name"):
                 self.add_error(
-                    "first_name", "First name is required when creating new contact."
+                    "first_name", _("First name is required when creating new contact.")
                 )
             if not cleaned_data.get("last_name"):
                 self.add_error(
-                    "last_name", "Last name is required when creating new contact."
+                    "last_name", _("Last name is required when creating new contact.")
                 )
         elif contact_action == "select_existing":
             if not cleaned_data.get("existing_contact"):
-                self.add_error("existing_contact", "Please select an existing contact.")
+                self.add_error(
+                    "existing_contact", _("Please select an existing contact.")
+                )
 
         # Validate opportunity
         opportunity_action = cleaned_data.get("opportunity_action")
@@ -331,12 +448,12 @@ class LeadConversionForm(forms.Form):
             if not cleaned_data.get("opportunity_name"):
                 self.add_error(
                     "opportunity_name",
-                    "Opportunity name is required when creating new opportunity.",
+                    _("Opportunity name is required when creating new opportunity."),
                 )
         elif opportunity_action == "select_existing":
             if not cleaned_data.get("existing_opportunity"):
                 self.add_error(
-                    "existing_opportunity", "Please select an existing opportunity."
+                    "existing_opportunity", _("Please select an existing opportunity.")
                 )
 
         return cleaned_data
@@ -348,7 +465,7 @@ class LeadStatusForm(HorillaModelForm):
     Inherits from HorillaModelForm to preserve all existing behavior.
     """
 
-    field_order = ["name", "probability", "order", "is_final"]
+    field_order = ["name", "probability", "order", "stage_type"]
 
     class Meta:
         """Meta class for LeadStatusForm"""
@@ -359,9 +476,10 @@ class LeadStatusForm(HorillaModelForm):
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
-        # Add HTMX attributes to is_final field to toggle order field visibility
-        if "is_final" in self.fields:
-            self.fields["is_final"].widget.attrs.update(
+        # Converted and Lost stages are always placed last, so the order field is
+        # hidden when the type is Converted or Lost.
+        if "stage_type" in self.fields:
+            self.fields["stage_type"].widget.attrs.update(
                 {
                     "hx-post": reverse_lazy("leads:toggle_order_field"),
                     "hx-target": "#order_container",
@@ -369,6 +487,49 @@ class LeadStatusForm(HorillaModelForm):
                     "hx-trigger": "change",
                 }
             )
+        if "order" in self.fields:
+            # The order field is hidden client-side when "Converted" or "Lost" is chosen,
+            # so it may be submitted blank. LeadStatus.save() auto-assigns the
+            # next available order when left unset.
+            self.fields["order"].required = False
+
+        # Open the form with Order already hidden when the stage is (or is being
+        # saved as) Converted / Closed Won or Lost: those stages are always last.
+        if "order" in self.fields:
+            current_type = (
+                self.data.get("stage_type")
+                if self.is_bound
+                else getattr(self.instance, "stage_type", None)
+            )
+            if current_type in ("won", "lost"):
+                self.fields["order"].widget.attrs["container_style"] = "display: none"
+
+
+class LostReasonForm(HorillaModelForm):
+    """Form to add or edit a lead lost reason."""
+
+    field_order = ["name", "is_active"]
+
+    class Meta:
+        """Meta class for LostReasonForm"""
+
+        model = LostReason
+        fields = ["name", "is_active"]
+
+    def clean_name(self):
+        """Reason names are unique within a company."""
+        name = (self.cleaned_data.get("name") or "").strip()
+        company = (
+            self.instance.company
+            if getattr(self.instance, "company_id", None)
+            else get_active_company()
+        )
+        duplicates = LostReason.all_objects.filter(company=company, name__iexact=name)
+        if self.instance.pk:
+            duplicates = duplicates.exclude(pk=self.instance.pk)
+        if duplicates.exists():
+            raise ValidationError(_("This lost reason already exists."))
+        return name
 
 
 class EmailToLeadForm(HorillaModelForm):
@@ -376,7 +537,14 @@ class EmailToLeadForm(HorillaModelForm):
     Inherits from HorillaModelForm to preserve all existing behavior.
     """
 
-    field_order = ["mail", "lead_owner", "accept_emails_from", "keywords"]
+    field_order = [
+        "mail",
+        "create_as",
+        "keywords",
+        "accept_emails_from",
+        "owner",
+        "apply_assignment_rule",
+    ]
 
     class Meta:
         """Meta class for LeadStatusForm"""
@@ -390,9 +558,174 @@ class EmailToLeadForm(HorillaModelForm):
         self.fields["mail"].queryset = HorillaMailConfiguration.objects.filter(
             mail_channel="incoming", is_active=True
         )
+        # Required here (not on the model) so no migration is needed.
+        for name in ("mail", "create_as", "owner", "keywords"):
+            if name in self.fields:
+                self.fields[name].required = True
+        if "mail" in self.fields:
+            self.fields["mail"].error_messages["required"] = _(
+                "Select an incoming mail configuration."
+            )
+        if "owner" in self.fields:
+            self.fields["owner"].error_messages["required"] = _(
+                "Select an owner for the created records."
+            )
+        self._draw_assignment_checkbox_with_owner()
+
+    def clean_keywords(self):
+        """Require at least one keyword and drop blanks and duplicates."""
+        raw = self.cleaned_data.get("keywords") or ""
+        keywords = []
+        for keyword in raw.replace("\n", ",").split(","):
+            keyword = keyword.strip()
+            if keyword and keyword.lower() not in [k.lower() for k in keywords]:
+                keywords.append(keyword)
+        if not keywords:
+            raise ValidationError(_("Enter at least one keyword."))
+        if any(len(k) > 100 for k in keywords):
+            raise ValidationError(_("Each keyword must be 100 characters or fewer."))
+        return ", ".join(keywords)
+
+    def clean_accept_emails_from(self):
+        """Every sender entry must be a valid email address."""
+        raw = self.cleaned_data.get("accept_emails_from") or ""
+        emails, invalid = [], []
+        for entry in raw.replace("\n", ",").replace(";", ",").split(","):
+            entry = entry.strip()
+            if not entry:
+                continue
+            try:
+                validate_email(entry)
+            except ValidationError:
+                invalid.append(entry)
+                continue
+            if entry.lower() not in emails:
+                emails.append(entry.lower())
+        if invalid:
+            raise ValidationError(
+                _("Invalid email address: %(emails)s"),
+                params={"emails": ", ".join(invalid)},
+            )
+        return ", ".join(emails)
+
+    def clean(self):
+        """The chosen mail must be an active incoming configuration."""
+        cleaned = super().clean()
+        mail = cleaned.get("mail")
+        if mail and (mail.mail_channel != "incoming" or not mail.is_active):
+            self.add_error("mail", _("Select an active incoming mail configuration."))
+        return cleaned
+
+    def _draw_assignment_checkbox_with_owner(self):
+        """
+        Make the Owner widget draw the "Assign using rules" checkbox right
+        below the owner field, so it follows the owner in Form Layout.
+        """
+        owner = self.fields.get("owner")
+        if owner is None or "apply_assignment_rule" not in self.fields:
+            return
+        self.fields["apply_assignment_rule"].widget = _ApplyCheckboxReader()
+
+        widget = owner.widget
+        original_render = widget.render
+
+        def render(name, value, attrs=None, renderer=None):
+            field_html = original_render(name, value, attrs, renderer)
+            return format_html("{}{}", field_html, self._checkbox_html())
+
+        widget.render = render
+
+    def _checkbox_html(self):
+        """The checkbox, a note on what it does, and the script that shows
+        both only while "Create As" is Lead."""
+        if self.is_bound:
+            checked = forms.CheckboxInput().value_from_datadict(
+                self.data, self.files, self.add_prefix(APPLY_FIELD)
+            )
+        else:
+            checked = self.initial.get(APPLY_FIELD, True)
+        box = forms.CheckboxInput(
+            attrs={
+                "id": f"id_{APPLY_FIELD}",
+                "class": "shrink-0 bg-[#E9EDF7] rounded-sm accent-primary-600",
+                "style": "width: 14px; height: 14px",
+            }
+        ).render(self.add_prefix(APPLY_FIELD), checked)
+        return format_html(
+            '<div id="apply_assignment_rule_box">'
+            '<p id="apply_assignment_rule_note" class="text-xs mt-1 text-gray-500" '
+            'data-on="{}" data-off="{}"></p>'
+            '<label for="id_apply_assignment_rule" class="mt-2 w-fit flex '
+            'items-center gap-2 text-color-600 cursor-pointer" '
+            'style="font-size: 12px">{}<span class="select-none">{}</span>'
+            "</label></div><script>{}</script>",
+            _(
+                "The matching rule assigns the lead to one of its people by its "
+                "assignment method (least lead count or round robin); the "
+                "selected Owner is used when no rule matches."
+            ),
+            _("The selected Owner is always used."),
+            box,
+            _("Assign using rules"),
+            mark_safe(ASSIGNMENT_BOX_SCRIPT),
+        )
 
 
-class AssignmentRuleConditionForm(HorillaModelForm):
+class InboxAddAsLeadForm(
+    LeadAssignmentRuleFormMixin, OwnerQuerysetMixin, forms.ModelForm
+):
+    """
+    Owner picker shown when an inbox email is added as a Lead.
+
+    Works like the lead create form: the "Assign using rules" checkbox sits
+    under Owner and, when ticked, limits the owner list to the people of the
+    rule the email's lead matches. The rules are checked against the lead the
+    email would create.
+    """
+
+    class Meta:
+        """Meta class for InboxAddAsLeadForm"""
+
+        model = Lead
+        fields = ["lead_owner"]
+
+    def __init__(self, data=None, *args, request=None, incoming_mail=None, **kwargs):
+        self.request = request
+        if incoming_mail is None and data:
+            # The owner preview sends the mail id along with the form values.
+            incoming_mail = IncomingMail.objects.filter(
+                pk=data.get("mail") if str(data.get("mail", "")).isdigit() else None
+            ).first()
+        self.incoming_mail = incoming_mail
+        if incoming_mail is not None:
+            kwargs.setdefault(
+                "instance",
+                build_lead_from_email(
+                    incoming_mail,
+                    company=get_active_company(request),
+                ),
+            )
+        super().__init__(data, *args, **kwargs)
+        owner = self.fields["lead_owner"]
+        owner.required = True
+        owner.widget.attrs.update({"class": SELECT2_CLASS, "id": "id_lead_owner"})
+        if request is not None and not self.is_bound:
+            self.initial.setdefault("lead_owner", request.user.pk)
+
+    def _assignment_is_final(self):
+        """The email already holds every value a rule looks at, even in the preview."""
+        return True
+
+    def _htmx_attrs(self):
+        """Point the owner preview at this form and the email it is for."""
+        attrs = super()._htmx_attrs()
+        attrs["hx-vals"] = json.dumps(
+            {"mode": "inbox", "mail": getattr(self.incoming_mail, "pk", "")}
+        )
+        return attrs
+
+
+class AssignmentRuleConditionForm(OwnerQuerysetMixin, HorillaModelForm):
     """Form for creating and editing lead assignment rule conditions."""
 
     field_order = [
@@ -400,20 +733,51 @@ class AssignmentRuleConditionForm(HorillaModelForm):
         "assign_to_type",
         "assign_to_users",
         "assign_to_roles",
+        "assignment_method",
         "notify_method",
         "mail_template",
         "notification_template",
     ]
 
+    @classmethod
+    def user_can_use(cls, user):
+        """
+        Conditions belong to the assignment rule, so whoever may change the rule
+        may use this form's pickers (users, roles, templates) without separate
+        condition permissions.
+        """
+        return user.has_perm("leads.change_leadassignmentrule")
+
     def __init__(self, *args, **kwargs):
         kwargs["condition_model"] = LeadAssignmentMatchCriteria
         super().__init__(*args, **kwargs)
 
+        # Whoever may change the rule picks from every active user of the
+        # company: the condition permissions that normally narrow the list to the
+        # user's own team are not needed for conditions of a rule they manage.
+        request_user = getattr(getattr(self, "request", None), "user", None)
+        if (
+            request_user is not None
+            and "assign_to_users" in self.fields
+            and self.user_can_use(request_user)
+        ):
+            company = get_active_company()
+            users = User.objects.filter(is_active=True)
+            if company:
+                users = users.filter(company=company)
+            self.fields["assign_to_users"].queryset = users
+            # The save-time check would otherwise re-narrow the choice to the
+            # user's own team by the condition model's permissions.
+            self._unrestricted_fields = set(
+                getattr(self, "_unrestricted_fields", ())
+            ) | {"assign_to_users"}
+
         current_type = "user"
-        if self.instance and self.instance.pk:
-            current_type = self.instance.assign_to_type or "user"
-        elif self.data.get("assign_to_type"):
+        if self.data.get("assign_to_type"):
+            # What was posted wins, so changing the type of a saved condition counts.
             current_type = self.data["assign_to_type"]
+        elif self.instance and self.instance.pk:
+            current_type = self.instance.assign_to_type or "user"
 
         self.fields["assign_to_type"].widget.attrs.update(
             {
@@ -423,6 +787,11 @@ class AssignmentRuleConditionForm(HorillaModelForm):
                 "hx-trigger": "change",
             }
         )
+        # Who gets the lead is needed for the type chosen: users or roles. The other
+        # field is hidden, so it is not required (the asterisk and the error follow
+        # the type).
+        self.fields["assign_to_users"].required = current_type == "user"
+        self.fields["assign_to_roles"].required = current_type == "role"
         self.fields["assign_to_users"].widget.attrs["container_style"] = (
             "" if current_type == "user" else "display:none"
         )
@@ -469,9 +838,7 @@ class AssignmentRuleConditionForm(HorillaModelForm):
         cleaned_data = super().clean()
         condition_rows = self._extract_condition_rows()
         if not condition_rows:
-            raise forms.ValidationError(
-                "At least one matching criterion must be provided."
-            )
+            raise ValidationError("At least one matching criterion must be provided.")
         cleaned_data["condition_rows"] = condition_rows
         return cleaned_data
 
@@ -481,4 +848,18 @@ class AssignmentRuleConditionForm(HorillaModelForm):
         """
 
         model = LeadAssignmentCondition
+        fields = "__all__"
+
+
+class WebToLeadForm(HorillaModelForm):
+    """Base of the public web-to-lead form; the view keeps only the selected fields.
+
+    A ``HorillaModelForm`` so extension fields (e.g. custom fields) are added
+    and saved like on every other Lead form.
+    """
+
+    class Meta:
+        """Meta class for WebToLeadForm"""
+
+        model = Lead
         fields = "__all__"

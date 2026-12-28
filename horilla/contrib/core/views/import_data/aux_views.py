@@ -8,19 +8,18 @@ from io import BytesIO
 
 # Third-party imports (Django)
 from django.contrib import messages
-from django.contrib.auth.mixins import LoginRequiredMixin
 from django.core.files.storage import default_storage
-from django.views.generic import TemplateView, View
 
 # Third-party imports (other)
 from openpyxl import Workbook
 from openpyxl.styles import Alignment, Font, PatternFill
 
-# First party imports (Horilla)
 from horilla.apps import apps
+
+# First party imports (Horilla)
+from horilla.auth.mixins import LoginRequiredMixin
 from horilla.contrib.generics.views import HorillaListView
-from horilla.db.models import CharField, ForeignKey
-from horilla.http import HttpNotFound, HttpResponse
+from horilla.db.models import ForeignKey
 from horilla.registry.feature import FEATURE_REGISTRY
 from horilla.shortcuts import render
 from horilla.urls import reverse_lazy
@@ -30,13 +29,54 @@ from horilla.utils.decorators import (
     permission_required_or_denied,
 )
 from horilla.utils.translation import gettext_lazy as _
+from horilla.views.generic import TemplateView, View
+from horilla.web import HttpNotFound, HttpResponse
 
 from ...models import ImportHistory
+from .base import IMPORT_EXCLUDED_FIELDS, get_import_excluded_fields
 
 # Local imports
-from .base import IMPORT_EXCLUDED_FIELDS
+from .fk_matching import DEFAULT, match_by_options, valid_match_by
 
 logger = logging.getLogger(__name__)
+
+
+def fk_value_mapping_state(request, import_data, field, field_name, file_values):
+    """
+    Automatic value mapping of a foreign-key column for the chosen "match by".
+
+    Reads ``match_by_<field>`` from the request (the user's choice), recomputes
+    the automatic mapping for the column's values, and keeps both in the session.
+    Returns ``(choices, match_by, options, auto_mapping)``.
+    """
+    from .step1 import ImportStep1View  # pylint: disable=import-outside-toplevel
+
+    related_model = field.related_model
+    choices = [
+        {"id": instance.pk, "display": str(instance)}
+        for instance in related_model.objects.all()
+    ]
+    options = match_by_options(related_model)
+    stored = import_data.setdefault("fk_match_by", {})
+    requested = request.GET.get(f"match_by_{field_name}")
+    match_by = valid_match_by(
+        related_model, requested or stored.get(field_name, DEFAULT)
+    )
+
+    if requested is not None and match_by != stored.get(field_name, DEFAULT):
+        # A different way of matching: earlier hand-picked choices no longer apply.
+        import_data.get("fk_mappings", {}).pop(field_name, None)
+    stored[field_name] = match_by
+
+    auto_mapping = ImportStep1View().auto_map_fk_field(
+        {"foreign_key_model": related_model, "foreign_key_choices": choices},
+        file_values,
+        match_by,
+    )
+    import_data.setdefault("auto_fk_mappings", {})[field_name] = auto_mapping
+    request.session["import_data"] = import_data
+    request.session.modified = True
+    return choices, match_by, options, auto_mapping
 
 
 class GetModelFieldsView(LoginRequiredMixin, View):
@@ -70,7 +110,6 @@ class GetModelFieldsView(LoginRequiredMixin, View):
             raise HttpNotFound(f"Missing parameters: {', '.join(missing_params)}")
 
         try:
-
             model = apps.get_model(app_label, module)
             field = next((f for f in model._meta.fields if f.name == field_name), None)
             if not field:
@@ -84,31 +123,33 @@ class GetModelFieldsView(LoginRequiredMixin, View):
                 )
 
             unique_file_values = unique_values.get(file_header, [])
-            is_choice_field = isinstance(field, CharField) and field.choices
+            is_choice_field = bool(field.choices)
             is_foreign_key = isinstance(field, ForeignKey)
+            fk_choices, fk_match_by, fk_options, fk_auto = [], DEFAULT, [], {}
+            if is_foreign_key:
+                fk_choices, fk_match_by, fk_options, fk_auto = fk_value_mapping_state(
+                    request, import_data, field, field_name, unique_file_values
+                )
 
             context = {
+                "app_label": app_label,
+                "module": module,
                 "field": {
                     "name": field_name,
-                    "verbose_name": field.verbose_name.title(),
+                    "verbose_name": field.verbose_name,
                     "is_choice_field": is_choice_field,
                     "is_foreign_key": is_foreign_key,
                     "choices": (
                         [
-                            {"value": value, "label": label}
-                            for value, label in field.choices
+                            {"value": str(value), "label": label}
+                            for value, label in field.flatchoices
                         ]
                         if is_choice_field
                         else []
                     ),
-                    "foreign_key_choices": (
-                        [
-                            {"id": instance.pk, "display": str(instance)}
-                            for instance in field.related_model.objects.all()
-                        ]
-                        if is_foreign_key
-                        else []
-                    ),
+                    "foreign_key_choices": fk_choices,
+                    "match_by": fk_match_by,
+                    "match_by_options": fk_options,
                     "unique_file_values": unique_file_values,
                 },
                 "choice_mappings": import_data.get("choice_mappings", {}).get(
@@ -138,6 +179,35 @@ class GetModelFieldsView(LoginRequiredMixin, View):
     permission_required_or_denied("core.can_view_horilla_import"),
     name="dispatch",
 )
+class DiscardImportView(LoginRequiredMixin, View):
+    """Throw away an unfinished import: delete its uploaded file and forget its session data."""
+
+    def post(self, request, *args, **kwargs):
+        """Delete the stored upload (unless a finished import still uses it) and clear the session."""
+        import_data = request.session.pop("import_data", None) or {}
+        request.session.modified = True
+        file_path = import_data.get("file_path")
+        # Only touch files this import flow created, and never one an import history points to.
+        if (
+            file_path
+            and file_path.startswith("imports/")
+            and ".." not in file_path
+            and not ImportHistory.objects.filter(imported_file_path=file_path).exists()
+        ):
+            try:
+                if default_storage.exists(file_path):
+                    default_storage.delete(file_path)
+            except Exception:  # pylint: disable=broad-exception-caught
+                logger.exception(
+                    "Could not delete unfinished import file %s", file_path
+                )
+        return HttpResponse(status=204)
+
+
+@method_decorator(
+    permission_required_or_denied("core.can_view_horilla_import"),
+    name="dispatch",
+)
 class UpdateFieldStatusView(LoginRequiredMixin, View):
     """HTMX view to update field mapping status"""
 
@@ -147,15 +217,21 @@ class UpdateFieldStatusView(LoginRequiredMixin, View):
         file_header = request.POST.get(f"file_header_{field_name}")
 
         if file_header:
+            # Choosing the same column the system would have guessed is still "Auto Mapped".
+            guess = request.session.get("import_data", {}).get("auto_mappings", {})
+            is_auto = guess.get(field_name) == file_header
             return render(
                 request,
-                "common/message_fragment.html",
-                {"message": _("Mapped"), "variant": "success_badge"},
+                "import/_map_badge.html",
+                {
+                    "message": _("Auto Mapped") if is_auto else _("Mapped"),
+                    "mapped": True,
+                },
             )
         return render(
             request,
-            "common/message_fragment.html",
-            {"message": _("Not Mapped"), "variant": "badge"},
+            "import/_map_badge.html",
+            {"message": _("Not Mapped"), "mapped": False},
         )
 
 
@@ -194,7 +270,6 @@ class GetUniqueValuesView(LoginRequiredMixin, View):
             raise HttpNotFound(f"Missing parameters: {', '.join(missing_params)}")
 
         try:
-
             model = apps.get_model(app_label, module)
             field = next((f for f in model._meta.fields if f.name == field_name), None)
             if not field:
@@ -208,34 +283,36 @@ class GetUniqueValuesView(LoginRequiredMixin, View):
                 )
 
             unique_file_values = unique_values.get(file_header, [])
-            is_choice_field = isinstance(field, CharField) and field.choices
+            is_choice_field = bool(field.choices)
             is_foreign_key = isinstance(field, ForeignKey)
+            fk_choices, fk_match_by, fk_options, fk_auto = [], DEFAULT, [], {}
+            if is_foreign_key:
+                fk_choices, fk_match_by, fk_options, fk_auto = fk_value_mapping_state(
+                    request, import_data, field, field_name, unique_file_values
+                )
 
             # Get auto-mappings from session
             auto_choice_mappings = import_data.get("auto_choice_mappings", {})
             auto_fk_mappings = import_data.get("auto_fk_mappings", {})
             context = {
+                "app_label": app_label,
+                "module": module,
                 "field": {
                     "name": field_name,
-                    "verbose_name": field.verbose_name.title(),
+                    "verbose_name": field.verbose_name,
                     "is_choice_field": is_choice_field,
                     "is_foreign_key": is_foreign_key,
                     "choices": (
                         [
-                            {"value": value, "label": label}
-                            for value, label in field.choices
+                            {"value": str(value), "label": label}
+                            for value, label in field.flatchoices
                         ]
                         if is_choice_field
                         else []
                     ),
-                    "foreign_key_choices": (
-                        [
-                            {"id": instance.pk, "display": str(instance)}
-                            for instance in field.related_model.objects.all()
-                        ]
-                        if is_foreign_key
-                        else []
-                    ),
+                    "foreign_key_choices": fk_choices,
+                    "match_by": fk_match_by,
+                    "match_by_options": fk_options,
                     "unique_file_values": unique_file_values,
                 },
                 # add missing mappings for manual selections
@@ -274,15 +351,26 @@ class UpdateValueMappingStatusView(LoginRequiredMixin, View):
             f"choice_mapping_{field_name}_{slug_value}"
         ) or request.POST.get(f"fk_mapping_{field_name}_{slug_value}")
 
-        if not all([field_name, slug_value, value]):
+        if not all([field_name, slug_value]):
             return render(
                 request,
                 "common/message_fragment.html",
                 {"message": _("Error: Missing parameters"), "variant": "badge"},
             )
 
-        try:
+        if not value:
+            # The user cleared the choice: forget any saved mapping and show it as unmapped.
+            for key in ("choice_mappings", "fk_mappings"):
+                import_data.get(key, {}).get(field_name, {}).pop(slug_value, None)
+            request.session["import_data"] = import_data
+            request.session.modified = True
+            return render(
+                request,
+                "import/_map_badge.html",
+                {"message": _("Not Mapped"), "mapped": False},
+            )
 
+        try:
             module = import_data.get("module")
             app_label = import_data.get("app_label")
             model = apps.get_model(app_label, module)
@@ -295,7 +383,7 @@ class UpdateValueMappingStatusView(LoginRequiredMixin, View):
                     {"message": _("Error: Field not found"), "variant": "badge"},
                 )
 
-            is_choice_field = isinstance(field, CharField) and field.choices
+            is_choice_field = bool(field.choices)
             is_foreign_key = isinstance(field, ForeignKey)
 
             if is_choice_field:
@@ -320,8 +408,8 @@ class UpdateValueMappingStatusView(LoginRequiredMixin, View):
 
             return render(
                 request,
-                "common/message_fragment.html",
-                {"message": _("Mapped"), "variant": "success_badge"},
+                "import/_map_badge.html",
+                {"message": _("Mapped"), "mapped": True},
             )
         except Exception as e:
             tb = traceback.format_exc()
@@ -376,11 +464,12 @@ class ImportHistoryView(LoginRequiredMixin, HorillaListView):
     """View to display import history records"""
 
     model = ImportHistory
+    # Gated by core.can_view_horilla_import above; the history has no
+    # permissions of its own, so no row-level view filter on the model.
+    owner_filtration = False
     view_id = "import-history"
     search_url = reverse_lazy("core:import_history_view")
     main_url = reverse_lazy("core:import_history_view")
-    table_width = False
-    table_height_as_class = "h-[calc(_100vh_-_330px_)]"
 
     header_attrs = [
         {"imported_file_path": {"style": "width: 300px;"}},
@@ -396,8 +485,8 @@ class ImportHistoryView(LoginRequiredMixin, HorillaListView):
         "duration_seconds",
         "created_at",
         "created_by",
-        (_("Imported File"), "imported_file"),
-        (_("Error File"), "error_list"),
+        ("imported_file_path", "imported_file"),
+        ("error_file_path", "error_list"),
     ]
 
 
@@ -532,14 +621,14 @@ class DownloadTemplateModalView(LoginRequiredMixin, TemplateView):
             model = apps.get_model(app_label, module_name)
             fields = []
             for field in model._meta.fields:
-                if field.name in IMPORT_EXCLUDED_FIELDS:
+                if field.name in get_import_excluded_fields(model):
                     continue
                 if not getattr(field, "editable", True):
                     continue
 
                 field_info = {
                     "name": field.name,
-                    "verbose_name": field.verbose_name.title(),
+                    "verbose_name": field.verbose_name,
                     "required": not field.null and not field.blank,
                 }
                 fields.append(field_info)
@@ -580,53 +669,33 @@ class DownloadTemplateView(LoginRequiredMixin, View):
         selected_fields = request.POST.getlist("selected_fields")
         file_format = request.POST.get("file_format", "xlsx")
 
+        error_response = HttpResponse("", status=400)
+        error_response["HX-Refresh"] = "true"
+
         if not module or not app_label or not selected_fields:
-            response = HttpResponse("", status=400)
-            response["HX-Refresh"] = "true"
-            return response
+            return error_response
 
         try:
-            # Validate that the module is in the allowed choices
+            model = None
+            unavailable_msg = _("Selected module is not available for import")
             if not self.is_module_allowed(module, app_label):
-                messages.error(
-                    request, _("Selected module is not available for import")
-                )
-                response = HttpResponse("", status=400)
-                response["HX-Refresh"] = "true"
-                return response
-
-            # Check if app is installed before trying to get the model
-            try:
-                apps.get_app_config(app_label)
-            except Exception:
-                messages.error(
-                    request, _("Selected module is not available for import")
-                )
-                response = HttpResponse("", status=400)
-                response["HX-Refresh"] = "true"
-                return response
-
-            try:
-                model = apps.get_model(app_label, module)
-            except Exception:
-                messages.error(
-                    request, _("Selected module is not available for import")
-                )
-                response = HttpResponse("", status=400)
-                response["HX-Refresh"] = "true"
-                return response
+                messages.error(request, unavailable_msg)
+            else:
+                try:
+                    apps.get_app_config(app_label)
+                    model = apps.get_model(app_label, module)
+                except Exception:
+                    messages.error(request, unavailable_msg)
 
             if not model:
-                response = HttpResponse("", status=400)
-                response["HX-Refresh"] = "true"
-                return response
+                return error_response
 
             # Get field verbose names for headers
             field_headers = []
             for field_name in selected_fields:
                 try:
                     field = model._meta.get_field(field_name)
-                    field_headers.append(field.verbose_name.title())
+                    field_headers.append(field.verbose_name)
                 except Exception:
                     field_headers.append(field_name)
 

@@ -9,6 +9,13 @@ mail configurations, and mail-related functionality.
 # Third-party imports (Django)
 from django import forms
 
+from horilla.contrib.generics.forms.rich_text import HorillaSummernoteWidget
+from horilla.contrib.utils.methods import sanitize_html
+
+# First-party (Horilla)
+from horilla.core.exceptions import ValidationError
+from horilla.utils.translation import gettext_lazy as _
+
 # Local imports
 from .models import NotificationTemplate
 
@@ -16,11 +23,27 @@ from .models import NotificationTemplate
 class NotificationTemplateForm(forms.ModelForm):
     """Form for creating and editing Horilla notification Templates"""
 
+    field_order = [
+        "title",
+        "content_type",
+        "message",
+        "company",
+    ]
+
     class Meta:
-        """Meta class for HorillaMailTemplateForm."""
+        """Meta class for NotificationTemplateForm."""
 
         model = NotificationTemplate
-        fields = ["title", "content_type", "message", "company"]
+        fields = "__all__"
+        widgets = {"message": HorillaSummernoteWidget(preset="basic")}
+        exclude = [
+            "is_active",
+            "created_at",
+            "updated_at",
+            "created_by",
+            "updated_by",
+            "additional_info",
+        ]
 
     def clean_title(self):
         """
@@ -34,7 +57,7 @@ class NotificationTemplateForm(forms.ModelForm):
         """
         title = self.cleaned_data.get("title")
         if not title or title.strip() == "":
-            raise forms.ValidationError("Template title is required.")
+            raise ValidationError(_("Template title is required."))
         return title.strip()
 
     def clean_message(self):
@@ -45,9 +68,9 @@ class NotificationTemplateForm(forms.ModelForm):
             str: The cleaned message content.
 
         Raises:
-            ValidationError: If the message is empty or contains only whitespace.
+            ValidationError: If the message is empty or contains XSS patterns.
         """
         message = self.cleaned_data.get("message")
         if not message or message.strip() == "":
-            raise forms.ValidationError("Template message is required.")
-        return message
+            raise ValidationError(_("Template message is required."))
+        return sanitize_html(message)

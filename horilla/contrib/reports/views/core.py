@@ -12,23 +12,21 @@ from urllib.parse import urlencode
 
 # Third-party imports (Django)
 from django.contrib import messages
-from django.contrib.auth.mixins import LoginRequiredMixin
-from django.contrib.auth.views import redirect_to_login
-from django.views import View
+from django.core.exceptions import PermissionDenied
 from django.views.decorators.http import require_POST
-from django.views.generic import DetailView
 
+# First party imports (Horilla)
+from horilla.auth.mixins import LoginRequiredMixin, login_redirect
+from horilla.contrib.core.utils import get_allowed_user_ids
 from horilla.contrib.generics.views import (
     HorillaListView,
     HorillaNavView,
     HorillaSingleDeleteView,
     HorillaSingleFormView,
 )
+from horilla.contrib.generics.views.helpers.queryset_utils import get_viewable_queryset
 from horilla.contrib.utils.middlewares import _thread_local
-
-# First party imports (Horilla)
 from horilla.db import models
-from horilla.http import HttpNotFound, HttpResponse, QueryDict, RefreshResponse
 from horilla.shortcuts import get_object_or_404, render
 from horilla.urls import reverse, reverse_lazy
 from horilla.utils.decorators import (
@@ -38,13 +36,58 @@ from horilla.utils.decorators import (
     permission_required_or_denied,
 )
 from horilla.utils.translation import gettext_lazy as _
+from horilla.views.generic import DetailView, View
+from horilla.web import (
+    HttpNotFound,
+    HttpResponse,
+    HxTriggerResponse,
+    QueryDict,
+    RefreshResponse,
+    ScriptResponse,
+)
 
 # Local imports
-from ..filters import ReportFilter
+from ..filters import ReportFilter, ReportFolderFilter
 from ..models import Report, ReportFolder
-from ..views.toolkit.report_helper import TEMP_REPORT_FIELDS
+from ..utils import detail_virtual_fields
+from ..views.toolkit.report_helper import (
+    TEMP_REPORT_FIELDS,
+    get_accessible_report_or_404,
+    limit_reports_to_viewable_modules,
+)
 
 logger = logging.getLogger(__name__)
+
+# Any of these makes the row actions column worth showing; each action is still
+# checked per row in the actions templates.
+REPORT_ACTION_PERMS = [
+    "reports.change_report",
+    "reports.change_own_report",
+    "reports.delete_report",
+    "reports.delete_own_report",
+]
+# Folders have no permissions of their own: they follow the Report permissions.
+REPORT_FOLDER_ACTION_PERMS = [
+    "reports.change_report",
+    "reports.change_own_report",
+    "reports.delete_report",
+    "reports.delete_own_report",
+]
+
+
+def viewable_folders(user):
+    """
+    Report folders ``user`` may view, following the Report permissions:
+    ``view_report`` sees every folder, ``view_own_report`` only the folders
+    owned by the user or a subordinate role.
+    """
+    if user.has_perm("reports.view_report"):
+        return ReportFolder.objects.all()
+    if not user.has_perm("reports.view_own_report"):
+        return ReportFolder.objects.none()
+    return ReportFolder.objects.filter(
+        report_folder_owner__in=list(get_allowed_user_ids(user))
+    )
 
 
 @method_decorator(htmx_required, name="dispatch")
@@ -61,10 +104,9 @@ class ReportNavbar(LoginRequiredMixin, HorillaNavView):
     one_view_only = True
     filter_option = False
     reload_option = False
-    gap_enabled = False
     model_name = "Report"
     model_app_label = "reports"
-    search_option = False
+    search_option = True
     all_view_types = False
     enable_actions = True
 
@@ -73,6 +115,23 @@ class ReportNavbar(LoginRequiredMixin, HorillaNavView):
         request = getattr(_thread_local, "request", None)
         title = request.GET.get("title")
         self.all_view_types = title == "Reports"
+        # One navbar serves every reports page: search the list of the current page
+        pk = request.GET.get("pk")
+        if pk and pk.isdigit():
+            url = reverse("reports:report_folder_detail", kwargs={"pk": int(pk)})
+            self.filterset_class = ReportFolderFilter
+        elif title == "Favourite Reports":
+            url = reverse("reports:favourite_reports_list_view")
+        elif title == "Folders":
+            url = reverse("reports:report_folder_list")
+            self.filterset_class = ReportFolderFilter
+        elif title == "Favourite Folders":
+            url = reverse("reports:favourite_folder_list_view")
+            self.filterset_class = ReportFolderFilter
+        else:
+            url = reverse("reports:reports_list_view")
+        self.search_url = url
+        self.main_url = url
 
     def get_context_data(self, **kwargs):
         """Add navigation title from query params into the context."""
@@ -89,7 +148,7 @@ class ReportNavbar(LoginRequiredMixin, HorillaNavView):
         ) or self.request.user.has_perm("reports.add_own_report"):
             return {
                 "title": _("New Report"),
-                "url": f"""{ reverse_lazy('reports:create_report')}""",
+                "url": f"""{reverse_lazy("reports:create_report")}""",
                 "attrs": {"id": "report-create"},
             }
         return None
@@ -105,7 +164,7 @@ class ReportNavbar(LoginRequiredMixin, HorillaNavView):
                     "action": _("Load Default Reports"),
                     "attrs": f"""
                             id="reports-load"
-                            hx-get="{reverse_lazy('reports:load_default_reports')}"
+                            hx-get="{reverse_lazy("reports:load_default_reports")}"
                             hx-on:click="openModal();"
                             hx-target="#modalBox"
                             hx-swap="innerHTML"
@@ -118,11 +177,11 @@ class ReportNavbar(LoginRequiredMixin, HorillaNavView):
     def second_button(self):
         """Return the configuration for the 'New Folder' button when permitted."""
         if self.request.user.has_perm(
-            "reports.add_reportfolder"
-        ) or self.request.user.has_perm("reports.add_own_reportfolder"):
+            "reports.add_report"
+        ) or self.request.user.has_perm("reports.add_own_report"):
             return {
                 "title": _("New Folder"),
-                "url": f"""{ reverse_lazy('reports:create_folder')}?pk={self.request.GET.get('pk', '')}""",
+                "url": f"""{reverse_lazy("reports:create_folder")}?pk={self.request.GET.get("pk", "")}""",
                 "attrs": {"id": "report-folder-create"},
             }
         return None
@@ -141,14 +200,19 @@ class ReportsListView(LoginRequiredMixin, HorillaListView):
     filterset_class = ReportFilter
     search_url = reverse_lazy("reports:reports_list_view")
     main_url = reverse_lazy("reports:reports_list_view")
-    table_width = False
     max_visible_actions = 5
     sorting_target = f"#tableview-{view_id}"
+
+    def get_queryset(self):
+        """Load report modules with each row to avoid ContentType N+1 queries."""
+        queryset = super().get_queryset().select_related("module")
+        return limit_reports_to_viewable_modules(queryset, self.request.user)
 
     def get_context_data(self, **kwargs):
         """Add page title to the template context."""
         context = super().get_context_data(**kwargs)
         context["title"] = "Reports"
+        context["sidebar_active"] = "all_reports"
         return context
 
     def no_record_add_button(self):
@@ -157,23 +221,18 @@ class ReportsListView(LoginRequiredMixin, HorillaListView):
             "reports.add_reports"
         ) or self.request.user.has_perm("reports.add_own_reports"):
             return {
-                "url": f"""{ reverse_lazy('reports:load_default_reports')}?new=true""",
+                "url": f"""{reverse_lazy("reports:load_default_reports")}?new=true""",
                 "attrs": 'id="reports-load"',
                 "title": _("Load Default Reports"),
             }
         return None
 
-    columns = ["name", (_("Module"), "module_verbose_name"), "folder"]
+    columns = ["name", ("module", "module_verbose_name"), "folder"]
 
     @cached_property
     def action_method(self):
         """Return the action method name when user has change/delete permissions."""
-        action_method = ""
-        if self.request.user.has_perm(
-            "reports.change_report"
-        ) or self.request.user.has_perm("reports.delete_report"):
-            action_method = "actions"
-        return action_method
+        return "actions" if self.request.user.has_any_perms(REPORT_ACTION_PERMS) else ""
 
     @cached_property
     def col_attrs(self):
@@ -212,37 +271,37 @@ class FavouriteReportsListView(LoginRequiredMixin, HorillaListView):
     """List view for displaying user's favourite reports."""
 
     model = Report
-    template_name = "favourite_report_list_view.html"
+    template_name = "report_list_view.html"
     view_id = "favourite-reports-list"
     filterset_class = ReportFilter
     search_url = reverse_lazy("reports:favourite_reports_list_view")
     main_url = reverse_lazy("reports:favourite_reports_list_view")
-    table_width = False
     sorting_target = f"#tableview-{view_id}"
+
+    def get_queryset(self):
+        """Load report modules with each row to avoid ContentType N+1 queries."""
+        queryset = super().get_queryset().select_related("module")
+        return limit_reports_to_viewable_modules(queryset, self.request.user)
 
     @cached_property
     def action_method(self):
         """Return the action method name when user has change/delete permissions for favourites."""
-        action_method = ""
-        if self.request.user.has_perm(
-            "reports.change_report"
-        ) or self.request.user.has_perm("reports.delete_report"):
-            action_method = "actions"
-        return action_method
+        return "actions" if self.request.user.has_any_perms(REPORT_ACTION_PERMS) else ""
 
     def get_context_data(self, **kwargs):
         """Set page title to 'Favourite Reports'."""
         context = super().get_context_data(**kwargs)
         context["title"] = "Favourite Reports"
+        context["sidebar_active"] = "reports"
         return context
 
     def get_queryset(self):
         """Return queryset filtered to favourite reports only."""
         queryset = super().get_queryset()
-        queryset = queryset.filter(is_favourite=True)
-        return queryset
+        queryset = queryset.filter(favourited_by=self.request.user)
+        return limit_reports_to_viewable_modules(queryset, self.request.user)
 
-    columns = ["name", (_("Module"), "module_verbose_name"), "folder"]
+    columns = ["name", ("module", "module_verbose_name"), "folder"]
 
     @cached_property
     def col_attrs(self):
@@ -283,6 +342,25 @@ class CreateFolderView(LoginRequiredMixin, HorillaSingleFormView):
     full_width_fields = ["name", "parent", "report_folder_owner"]
     hidden_fields = ["parent", "report_folder_owner"]
 
+    def has_permission(self):
+        """Folders follow the Report permissions (add / change, or their own variants)."""
+        user = self.request.user
+        if getattr(user, "is_superuser", False):
+            return True
+        pk = self.kwargs.get("pk")
+        if not pk:
+            return user.has_perm("reports.add_report") or user.has_perm(
+                "reports.add_own_report"
+            )
+        if user.has_perm("reports.change_report"):
+            return True
+        folder = ReportFolder.objects.filter(pk=pk).first()
+        return bool(
+            folder
+            and user.has_perm("reports.change_own_report")
+            and folder.report_folder_owner_id in get_allowed_user_ids(user)
+        )
+
     def get_form(self, form_class=None):
         """Limit form to name field when updating an existing folder (pk in URL)."""
         form = super().get_form(form_class)
@@ -308,25 +386,28 @@ class CreateFolderView(LoginRequiredMixin, HorillaSingleFormView):
 
 
 @method_decorator(
-    permission_required_or_denied(
-        ["reports.view_reportfolder", "reports.view_own_reportfolder"]
-    ),
+    permission_required_or_denied(["reports.view_report", "reports.view_own_report"]),
     name="dispatch",
 )
 class ReportFolderListView(LoginRequiredMixin, HorillaListView):
     """List view for displaying report folders."""
 
-    template_name = "report_folder_detail.html"
+    template_name = "report_list_view.html"
     model = ReportFolder
+    owner_filtration = False
     view_id = "folder-list-view"
-    table_width = False
+    filterset_class = ReportFolderFilter
+    search_url = reverse_lazy("reports:report_folder_list")
+    main_url = reverse_lazy("reports:report_folder_list")
     sorting_target = f"#tableview-{view_id}"
 
     columns = ["name"]
 
     def get_queryset(self):
         queryset = super().get_queryset()
-        queryset = queryset.filter(parent=None)
+        queryset = queryset.filter(
+            parent=None, pk__in=viewable_folders(self.request.user)
+        )
         return queryset
 
     @cached_property
@@ -338,8 +419,8 @@ class ReportFolderListView(LoginRequiredMixin, HorillaListView):
         query_string = urlencode(query_params)
         attrs = {}
         if self.request.user.has_perm(
-            "reports.view_reportfolder"
-        ) or self.request.user.has_perm("reports.view_own_reportfolder"):
+            "reports.view_report"
+        ) or self.request.user.has_perm("reports.view_own_report"):
             attrs = {
                 "hx-get": f"{{get_detail_view_url}}?{query_string}",
                 "hx-target": "#mainContent",
@@ -360,17 +441,18 @@ class ReportFolderListView(LoginRequiredMixin, HorillaListView):
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
         context["title"] = "Folders"
+        context["sidebar_active"] = "all_folders"
+        context["folder_page"] = True
         return context
 
     @cached_property
     def action_method(self):
         """Return the action method name based on user permissions."""
-        action_method = ""
-        if self.request.user.has_perm(
-            "reports.change_report"
-        ) or self.request.user.has_perm("reports.delete_report"):
-            action_method = "actions"
-        return action_method
+        return (
+            "actions"
+            if self.request.user.has_any_perms(REPORT_FOLDER_ACTION_PERMS)
+            else ""
+        )
 
 
 @method_decorator(
@@ -380,26 +462,33 @@ class ReportFolderListView(LoginRequiredMixin, HorillaListView):
 class FavouriteReportFolderListView(LoginRequiredMixin, HorillaListView):
     """List view for displaying user's favourite report folders."""
 
-    template_name = "favourite_folder_list.html"
+    template_name = "report_list_view.html"
     model = ReportFolder
-    table_width = False
+    owner_filtration = False
     view_id = "favourite-folder-list-view"
+    filterset_class = ReportFolderFilter
+    search_url = reverse_lazy("reports:favourite_folder_list_view")
+    main_url = reverse_lazy("reports:favourite_folder_list_view")
     sorting_target = f"#tableview-{view_id}"
 
+    @cached_property
     def action_method(self):
         """Return the action method name for favourite folder list view based on user permissions."""
-        action_method = ""
-        if self.request.user.has_perm(
-            "reports.change_report"
-        ) or self.request.user.has_perm("reports.delete_report"):
-            action_method = "actions"
-        return action_method
+        return (
+            "actions"
+            if self.request.user.has_any_perms(REPORT_FOLDER_ACTION_PERMS)
+            else ""
+        )
 
     columns = ["name"]
 
     def get_queryset(self):
         queryset = super().get_queryset()
-        queryset = queryset.filter(parent=None, is_favourite=True)
+        queryset = queryset.filter(
+            parent=None,
+            favourited_by=self.request.user,
+            pk__in=viewable_folders(self.request.user),
+        )
         return queryset
 
     @cached_property
@@ -411,8 +500,8 @@ class FavouriteReportFolderListView(LoginRequiredMixin, HorillaListView):
         query_string = urlencode(query_params)
         attrs = {}
         if self.request.user.has_perm(
-            "reports.view_reportfolder"
-        ) or self.request.user.has_perm("reports.view_own_reportfolder"):
+            "reports.view_report"
+        ) or self.request.user.has_perm("reports.view_own_report"):
             attrs = {
                 "hx-get": f"{{get_detail_view_url}}?{query_string}&source=favourites",
                 "hx-target": "#mainContent",
@@ -433,6 +522,8 @@ class FavouriteReportFolderListView(LoginRequiredMixin, HorillaListView):
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
         context["title"] = "Favourite Folders"
+        context["sidebar_active"] = "folders"
+        context["folder_page"] = True
         return context
 
 
@@ -443,37 +534,99 @@ class FavouriteReportFolderListView(LoginRequiredMixin, HorillaListView):
 class ReportFolderDetailView(LoginRequiredMixin, HorillaListView):
     """Detail view for displaying reports within a specific folder."""
 
-    template_name = "report_folder_detail.html"
+    template_name = "report_list_view.html"
     model = ReportFolder
-    table_width = False
+    owner_filtration = False
     view_id = "report-folder-detail-view"
+    filterset_class = ReportFolderFilter
     bulk_select_option = False
     sorting_target = f"#tableview-{view_id}"
 
     columns = [
-        (_("Name"), "name"),
+        "name",
         (_("Type"), "get_item_type"),
     ]
 
+    @cached_property
     def action_method(self):
         """Return the action method name for folder detail view based on user permissions."""
-        action_method = ""
-        if self.request.user.has_perm(
-            "reports.change_reportfolder"
-        ) or self.request.user.has_perm("reports.delete_report"):
-            action_method = "actions_detail"
-        return action_method
+        return (
+            "actions_detail"
+            if self.request.user.has_any_perms(
+                REPORT_FOLDER_ACTION_PERMS + REPORT_ACTION_PERMS
+            )
+            else ""
+        )
+
+    def _viewable_folders(self, folder_id):
+        """The folder's sub-folders the user may view (all, or their own)."""
+        return viewable_folders(self.request.user).filter(parent__id=folder_id)
+
+    def _viewable_reports(self, folder_id):
+        """The folder's reports the user may view: by record (all or own) and module."""
+        reports = get_viewable_queryset(self.request.user, Report).filter(
+            folder__id=folder_id
+        )
+        return limit_reports_to_viewable_modules(reports, self.request.user)
+
+    @staticmethod
+    def _has_row_action(user, obj):
+        """Whether any change or delete action shows on this row for ``user``."""
+        if isinstance(obj, ReportFolder):
+            plain = ("reports.change_report", "reports.delete_report")
+            own = ("reports.change_own_report", "reports.delete_own_report")
+            owner = obj.report_folder_owner_id
+        else:
+            plain = ("reports.change_report", "reports.delete_report")
+            own = ("reports.change_own_report", "reports.delete_own_report")
+            owner = obj.report_owner_id
+        return any(user.has_perm(p) for p in plain) or (
+            owner == user.pk and any(user.has_perm(p) for p in own)
+        )
 
     def get_queryset(self):
         folder_id = self.kwargs.get("pk")
 
-        folders = ReportFolder.objects.filter(parent__id=folder_id).annotate(
+        folders = self._viewable_folders(folder_id).annotate(
             content_type=models.Value("folder", output_field=models.CharField())
         )
-        _reports = Report.objects.filter(folder__id=folder_id).annotate(
-            content_type=models.Value("report", output_field=models.CharField())
+        self.filterset = ReportFolderFilter(
+            self.request.GET, queryset=folders, request=self.request
         )
-        return folders
+        return self.filterset.qs
+
+    def render_search_suggest(self, request):
+        """Search dropdown whose counts cover both sub-folders and reports."""
+        text = request.GET.get("search_suggest", "").strip()
+        folder_id = self.kwargs.get("pk")
+        folder_set = self.filterset
+        report_set = ReportFilter(
+            request.GET,
+            queryset=self._viewable_reports(folder_id),
+            request=request,
+        )
+        folders = self._viewable_folders(folder_id)
+        reports = self._viewable_reports(folder_id)
+        rows = []
+        if text:
+            labels = folder_set.get_search_field_labels()
+            for lookup, label in labels.items():
+                count = (
+                    folders.filter(folder_set.build_field_q(lookup, text)).count()
+                    + reports.filter(report_set.build_field_q(lookup, text)).count()
+                )
+                rows.append({"field": lookup, "label": label, "count": count})
+        return render(
+            request,
+            "partials/list_search_suggest.html",
+            {
+                "text": text,
+                "field_rows": rows,
+                "filter_rows": [],
+                "show_fields": False,
+                "has_matches": any(r["count"] for r in rows[:1]),
+            },
+        )
 
     def get(self, request, *args, **kwargs):
         folder_id = self.kwargs.get("pk")
@@ -487,19 +640,25 @@ class ReportFolderDetailView(LoginRequiredMixin, HorillaListView):
             if request.headers.get("HX-Request") == "true":
                 messages.error(self.request, e)
                 return RefreshResponse(request)
-            raise HttpNotFound(e)
+            raise HttpNotFound(e) from e
 
         return super().get(request, *args, **kwargs)
 
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
         folder_id = self.kwargs.get("pk")
-        reports = Report.objects.filter(folder__id=folder_id)
+        reports = ReportFilter(
+            self.request.GET,
+            queryset=self._viewable_reports(folder_id),
+            request=self.request,
+        ).qs
         folders = list(context["object_list"])
         reports_list = list(reports)
         title = ReportFolder.objects.filter(id=folder_id).first()
         context["title"] = title.name if title else "All Folders"
         context["pk"] = folder_id
+        context["sidebar_active"] = "all_folders"
+        context["folder_page"] = True
 
         for folder in folders:
             folder.item_type = "Folder"
@@ -516,6 +675,12 @@ class ReportFolderDetailView(LoginRequiredMixin, HorillaListView):
         combined.sort(key=lambda x: x.name.lower())
         context["object_list"] = combined
         context["queryset"] = combined
+        # Show the Actions column only when some row actually has an action
+        context["action_method"] = (
+            "actions_detail"
+            if any(self._has_row_action(self.request.user, o) for o in combined)
+            else ""
+        )
 
         query_params = QueryDict(mutable=True)
         if "section" in self.request.GET:
@@ -580,7 +745,7 @@ class ReportFolderDetailView(LoginRequiredMixin, HorillaListView):
 
 @method_decorator(htmx_required, name="dispatch")
 @method_decorator(
-    permission_required_or_denied("reports.view_reportfolder"),
+    permission_required_or_denied(["reports.view_report", "reports.view_own_report"]),
     name="dispatch",
 )
 class MarkFolderAsFavouriteView(LoginRequiredMixin, View):
@@ -597,14 +762,17 @@ class MarkFolderAsFavouriteView(LoginRequiredMixin, View):
             folder = get_object_or_404(ReportFolder, pk=pk)
         except Exception as e:
             messages.error(request, str(e))
-            return HttpResponse("<script>$('#reloadButton').click();</script>")
+            return ScriptResponse(reload=True)
 
+        # A favourite is personal, so any user who can view the folder may star it.
         user = request.user
-        if user.has_perm("reports.change_report") or folder.report_folder_owner == user:
-            folder.is_favourite = not folder.is_favourite
-            folder.save(update_fields=["is_favourite"])
+        if user in folder.favourited_by.all():
+            folder.favourited_by.remove(user)
+        else:
+            folder.favourited_by.add(user)
 
-        return HttpResponse("<script>$('#reloadButton').click();</script>")
+        # The star is toggled in the browser; no need to reload the table.
+        return HttpResponse("")
 
     def get(self, request, *args, **kwargs):
         """Return 403 error page for GET requests."""
@@ -613,7 +781,7 @@ class MarkFolderAsFavouriteView(LoginRequiredMixin, View):
 
 @method_decorator(htmx_required, name="dispatch")
 @method_decorator(
-    permission_required_or_denied("reports.view_report"),
+    permission_required_or_denied(["reports.view_report", "reports.view_own_report"]),
     name="dispatch",
 )
 class MarkReportAsFavouriteView(LoginRequiredMixin, View):
@@ -627,17 +795,20 @@ class MarkReportAsFavouriteView(LoginRequiredMixin, View):
     def post(self, request, pk):
         """Handle POST request to toggle report favourite status."""
         try:
-            report = get_object_or_404(Report, pk=pk)
+            report = get_accessible_report_or_404(request, pk)
         except Exception as e:
             messages.error(request, str(e))
-            return HttpResponse("<script>$('#reloadButton').click();</script>")
+            return ScriptResponse(reload=True)
 
+        # A favourite is personal, so any user who can view the report may star it.
         user = request.user
-        if user.has_perm("reports.change_report") or report.report_owner == user:
-            report.is_favourite = not report.is_favourite
-            report.save(update_fields=["is_favourite"])
+        if user in report.favourited_by.all():
+            report.favourited_by.remove(user)
+        else:
+            report.favourited_by.add(user)
 
-        return HttpResponse("<script>$('#reloadButton').click();</script>")
+        # The star is toggled in the browser; no need to reload the table.
+        return HttpResponse("")
 
     def get(self, request, *args, **kwargs):
         """Return 403 error page for GET requests."""
@@ -645,38 +816,47 @@ class MarkReportAsFavouriteView(LoginRequiredMixin, View):
 
 
 @method_decorator(htmx_required, name="dispatch")
-@method_decorator(
-    permission_required_or_denied("reports.delete_report", modal=True),
-    name="dispatch",
-)
 class ReportDeleteView(LoginRequiredMixin, HorillaSingleDeleteView):
     """View for deleting reports."""
 
     model = Report
 
     def get_post_delete_response(self):
-        return HttpResponse("<script>htmx.trigger('#reloadButton','click');</script>")
+        return HxTriggerResponse()
 
 
 @method_decorator(htmx_required, name="dispatch")
-@method_decorator(
-    permission_required_or_denied("reports.delete_reportfolder", modal=True),
-    name="dispatch",
-)
 class FolderDeleteView(LoginRequiredMixin, HorillaSingleDeleteView):
     """View for deleting report folders."""
 
     model = ReportFolder
+    # Folders follow the Report permissions, checked in get_object below.
+    check_delete_permission = False
+
+    def get_object(self, queryset=None):
+        """Allow delete_report, or delete_own_report on a folder the user owns."""
+        obj = super().get_object(queryset)
+        user = self.request.user
+        if (
+            getattr(user, "is_superuser", False)
+            or user.has_perm("reports.delete_report")
+            or (
+                user.has_perm("reports.delete_own_report")
+                and obj.report_folder_owner_id in get_allowed_user_ids(user)
+            )
+        ):
+            return obj
+        raise PermissionDenied(_("You don't have permission to delete this folder."))
 
     def get_post_delete_response(self):
-        return HttpResponse("<script>htmx.trigger('#reloadButton','click');</script>")
+        return HxTriggerResponse()
 
 
 @method_decorator(
     permission_required_or_denied(["reports.view_report", "reports.view_own_report"]),
     name="dispatch",
 )
-class SearchAvailableFieldsView(LoginRequiredMixin, DetailView):
+class SearchAvailableFieldsView(DetailView):
     """View for searching and selecting available fields for report configuration."""
 
     model = Report
@@ -684,14 +864,14 @@ class SearchAvailableFieldsView(LoginRequiredMixin, DetailView):
     def dispatch(self, request, *args, **kwargs):
         """Ensure user is authenticated and report exists before dispatching."""
         if not request.user.is_authenticated:
-            return redirect_to_login(request.get_full_path())
+            return login_redirect(request)
         try:
             self.object = self.get_object()
         except Exception as e:
             if request.headers.get("HX-Request") == "true":
                 messages.error(self.request, e)
                 return RefreshResponse(request)
-            raise HttpNotFound(e)
+            raise HttpNotFound(e) from e
         return super().dispatch(request, *args, **kwargs)
 
     def get(self, request, *args, **kwargs):
@@ -702,22 +882,35 @@ class SearchAvailableFieldsView(LoginRequiredMixin, DetailView):
         search_filter = request.GET.get("search_filter", "").strip().lower()
         field_type = request.GET.get("field_type", "columns")
 
-        # Get all available fields
+        # Get all available fields. Grouping/Filter tabs may also pick one
+        # level of related-field paths (e.g. "relation__field"); the
+        # Columns tab stays direct-fields-only.
         model_class = report.model_class
-        available_fields = []
-        for field in model_class._meta.get_fields():
-            if not field.many_to_many and not field.one_to_many:
-                if field.name in ("id", "pk"):
-                    continue
-                if not getattr(field, "editable", True):
-                    continue
-                available_fields.append(
-                    {
-                        "name": field.name,
-                        "verbose_name": field.verbose_name,
-                        "field_type": field.__class__.__name__,
-                    }
-                )
+        if field_type in ("grouping", "filter"):
+            available_fields = [
+                {
+                    "name": info["name"],
+                    "verbose_name": info["verbose_name"],
+                    "field_type": info["type"],
+                }
+                for info in report.get_available_grouping_fields()
+            ]
+        else:
+            available_fields = []
+            for field in model_class._meta.get_fields():
+                if not field.many_to_many and not field.one_to_many:
+                    if field.name in ("id", "pk"):
+                        continue
+                    if not getattr(field, "editable", True):
+                        continue
+                    available_fields.append(
+                        {
+                            "name": field.name,
+                            "verbose_name": field.verbose_name,
+                            "field_type": field.__class__.__name__,
+                        }
+                    )
+            available_fields.extend(detail_virtual_fields(model_class))
 
         # Get the appropriate search query based on field type
         search_term = ""

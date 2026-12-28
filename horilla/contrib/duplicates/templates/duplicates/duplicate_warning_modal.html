@@ -1,16 +1,5 @@
-{% load static i18n %}
-
 <div class="p-6">
-    <div class="flex justify-between items-center mb-4">
-        <h3 class="text-lg font-semibold text-gray-900">{{ alert_title }}</h3>
-        <button
-            type="button"
-            onclick="closeDynamicModal()"
-            class="text-gray-500 hover:text-red-500 text-xl cursor-pointer"
-        >
-            <img src="{% static 'assets/icons/close.svg' %}" alt="{% trans 'Close' %}">
-        </button>
-    </div>
+    <h2 class="text-md font-semibold mb-2">{{ alert_title }}</h2>
 
     <div class="mb-4">
         <p class="text-sm text-gray-700">{{ alert_message }}</p>
@@ -55,27 +44,15 @@
 
     <div class="flex justify-end gap-3">
         {% if action == "block" %}
-            <button
-                type="button"
-                onclick="closeDynamicModal()"
-                class="px-4 py-2 border border-primary-600 text-primary-600 text-sm font-medium rounded-md hover:bg-primary-600 hover:text-white transition duration-300"
-            >
-                {% trans "Cancel" %}
-            </button>
+            {% btn _("OK") sizing="text-sm px-6 py-2" type="button" onclick="closeDynamicModal()" %}
         {% else %}
+            {% btn _("Cancel") variant="outline" sizing="text-sm px-6 py-2" type="button" onclick="closeDynamicModal()" %}
             <button
                 type="button"
                 onclick="(function() { var form = document.querySelector('#modalBox form') || document.querySelector('#dbmodal form') || document.querySelector('form[hx-post]'); if(form) { var skipInput = form.querySelector('input[name=\'skip_duplicate_check\']'); if(!skipInput) { skipInput = document.createElement('input'); skipInput.type = 'hidden'; skipInput.name = 'skip_duplicate_check'; skipInput.value = 'true'; form.appendChild(skipInput); } var saveAndNewInput = form.querySelector('input[name=\'save_and_new\']'); {% if save_and_new_value %}if(!saveAndNewInput) { saveAndNewInput = document.createElement('input'); saveAndNewInput.type = 'hidden'; saveAndNewInput.name = 'save_and_new'; form.appendChild(saveAndNewInput); } saveAndNewInput.value = '{{ save_and_new_value|escapejs }}'; setTimeout(function() { var submitBtn = form.querySelector('button[name=\'save_and_new\']'); if(submitBtn) { submitBtn.click(); } else { htmx.trigger(form, 'submit'); } }, 100);{% else %}if(saveAndNewInput) { saveAndNewInput.remove(); } setTimeout(function() { var submitBtn = form.querySelector('button[type=\'submit\']:not([name=\'save_and_new\'])'); if(submitBtn) { submitBtn.click(); } else { htmx.trigger(form, 'submit'); } }, 100);{% endif %} closeDynamicModal(); } })()"
                 class="px-4 py-2 bg-primary-600 text-white text-sm font-medium rounded-md hover:bg-primary-700 transition duration-300"
             >
                 {% trans "Continue" %}
-            </button>
-            <button
-                type="button"
-                onclick="closeDynamicModal()"
-                class="px-4 py-2 border border-primary-600 text-primary-600 text-sm font-medium rounded-md hover:bg-primary-600 hover:text-white transition duration-300"
-            >
-                {% trans "Cancel" %}
             </button>
         {% endif %}
     </div>

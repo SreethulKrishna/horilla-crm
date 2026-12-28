@@ -24,11 +24,25 @@ class ActivityConfig(AppLauncher):
     auto_import_modules = [
         "registration",
         "methods",
+        "dashboard",
         "menu",
         "signals",
+        "tour",
     ]
 
     celery_schedule_module = "celery_schedules"
+
+    report_files = [
+        "report_data/reports.json",
+    ]
+
+    demo_data = {
+        "files": [
+            (32, "load_data/activity.json"),
+        ],
+        "order": 7,
+        "configurable": False,
+    }
 
     def get_api_paths(self):
         """

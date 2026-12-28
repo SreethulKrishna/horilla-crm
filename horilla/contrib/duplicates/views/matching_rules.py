@@ -1,29 +1,26 @@
-﻿"""Views for matching-rule workflows."""
+"""Views for matching-rule workflows."""
 
 # Standard library imports
 import json
 from functools import cached_property
-from urllib.parse import urlencode
 
-# Third-party imports (Django)
-from django.contrib.auth.mixins import LoginRequiredMixin
-from django.utils.html import escape
-from django.views import View
+from django.template.loader import render_to_string
+from django.utils.safestring import mark_safe
 
 # First party imports (Horilla)
-from horilla.apps import apps
+from horilla.auth.mixins import LoginRequiredMixin
 
 # First party imports (Horilla)
 from horilla.contrib.core.models import HorillaContentType
+from horilla.contrib.generics.forms.condition_fields import get_model_field_choices
+from horilla.contrib.generics.templatetags.horilla_tags.components import error_box
 from horilla.contrib.generics.views import (
     HorillaNavView,
     HorillaSingleDeleteView,
     HorillaSingleFormView,
     HorillaView,
 )
-from horilla.db import models
 from horilla.db.models import Prefetch
-from horilla.http import HttpResponse
 from horilla.shortcuts import render
 from horilla.urls import reverse_lazy
 from horilla.utils.decorators import (
@@ -32,16 +29,21 @@ from horilla.utils.decorators import (
     permission_required,
     permission_required_or_denied,
 )
+from horilla.utils.html import escape
 from horilla.utils.translation import gettext_lazy as _
+from horilla.views.generic import View
+from horilla.web import HttpResponse, ScriptResponse
 
 # Local imports
 from ..filters import MatchingRuleFilter
 from ..forms import MatchingRuleForm
-from ..models import MatchingRule, MatchingRuleCriteria
+from ..models import DuplicateRuleCondition, MatchingRule, MatchingRuleCriteria
 
 
 @method_decorator(
-    permission_required_or_denied("duplicates.view_matchingrule"),
+    permission_required_or_denied(
+        "duplicates.view_matchingrule", wrapper_id="matching-rule-view"
+    ),
     name="dispatch",
 )
 class MatchingRuleView(LoginRequiredMixin, HorillaView):
@@ -49,7 +51,8 @@ class MatchingRuleView(LoginRequiredMixin, HorillaView):
     Main view for matching rules page
     """
 
-    template_name = "duplicates/matching_rule_view.html"
+    template_name = "settings/settings_list_shell.html"
+    view_id = "matching-rule-view"
     nav_url = reverse_lazy("duplicates:matching_rule_nav_view")
     list_url = reverse_lazy("duplicates:matching_rule_list_view")
 
@@ -61,13 +64,13 @@ class MatchingRuleNavView(LoginRequiredMixin, HorillaNavView):
     Navbar view for Matching Rules
     """
 
+    nav_description = _("Define which fields are compared to detect matching records.")
     search_url = reverse_lazy("duplicates:matching_rule_list_view")
     main_url = reverse_lazy("duplicates:matching_rule_view")
     model_name = "MatchingRule"
     model_app_label = "duplicates"
     filterset_class = MatchingRuleFilter
     nav_width = False
-    gap_enabled = False
     all_view_types = False
     filter_option = False
     reload_option = False
@@ -78,7 +81,7 @@ class MatchingRuleNavView(LoginRequiredMixin, HorillaNavView):
         """New button configuration for the navbar."""
         if self.request.user.has_perm("duplicates.add_matchingrule"):
             return {
-                "url": f"""{reverse_lazy('duplicates:matching_rule_create_view')}?new=true""",
+                "url": f"""{reverse_lazy("duplicates:matching_rule_create_view")}?new=true""",
                 "attrs": {"id": "matching-rule-create"},
             }
         return None
@@ -130,7 +133,9 @@ class MatchingRuleFormView(LoginRequiredMixin, HorillaSingleFormView):
     full_width_fields = ["description"]
     condition_fields = ["field_name", "matching_method", "match_blank_fields"]
     condition_model = MatchingRuleCriteria
-    condition_field_title = _("Matching Criteria")
+    condition_field_title = mark_safe(
+        f'{_("Matching Criteria")} <span class="text-red-500">*</span>'
+    )
     condition_related_name = "criteria"
     condition_order_by = ["order", "created_at"]
     content_type_field = "content_type"  # Enable automatic model_name extraction
@@ -164,15 +169,17 @@ class MatchingRuleDeleteView(LoginRequiredMixin, HorillaSingleDeleteView):
 
     def get_post_delete_response(self):
         """Return response after successful deletion"""
-        return HttpResponse("<script>$('#reloadButton').click();</script>")
+        return ScriptResponse(reload=True)
 
 
 @method_decorator(htmx_required, name="dispatch")
 @method_decorator(
+    # Only the Duplicate Rule form calls this (when its Module changes), so it is
+    # guarded by the duplicate rule permissions, not the matching rule ones.
     permission_required_or_denied(
         [
-            "duplicates.add_matchingrule",
-            "duplicates.change_matchingrule",
+            "duplicates.add_duplicaterule",
+            "duplicates.change_duplicaterule",
         ]
     ),
     name="dispatch",
@@ -189,14 +196,14 @@ class MatchingRuleCriteriaFieldChoicesView(LoginRequiredMixin, View):
 
         if not content_type_id:
             return HttpResponse(
-                '<select name="matching_rule" id="id_matching_rule" class="js-example-basic-single headselect w-full"><option value="">---------</option></select>'
+                '<select name="matching_rule" id="id_matching_rule" class="js-example-basic-single headselect w-full" data-placeholder="Select Matching Rule" required><option value="" data-hide-in-list="">---------</option></select>'
             )
 
         try:
             content_type = HorillaContentType.objects.get(pk=content_type_id)
             matching_rules = MatchingRule.objects.filter(content_type=content_type)
 
-            options = '<option value="">---------</option>'
+            options = '<option value="" data-hide-in-list="">---------</option>'
             for rule in matching_rules:
                 options += (
                     f'<option value="{escape(str(rule.pk))}">'
@@ -207,67 +214,33 @@ class MatchingRuleCriteriaFieldChoicesView(LoginRequiredMixin, View):
             select_html = (
                 '<select name="matching_rule" id="id_matching_rule" '
                 'class="js-example-basic-single headselect w-full" '
+                'data-placeholder="Select Matching Rule" required '
                 "hx-on::load=\"if(window.jQuery){var $el=jQuery(this);try{if($el.data('select2')){$el.select2('destroy');}}catch(e){} "
                 "var next=$el.next(); if(next && next.hasClass && next.hasClass('select2')){next.remove();} "
-                'if(jQuery.fn.select2){$el.select2();}}">'
+                'if(jQuery.fn.select2){$el.select2({placeholder:$el.attr(&quot;data-placeholder&quot;)});}}">'
                 f"{options}"
                 "</select>"
             )
 
             # Additionally, update DuplicateRule Condition row-0 field choices OOB so conditions reflect module
             model_name = content_type.model
-            # Build field choices for conditions (include ForeignKey fields; skip reverse relations)
-            field_options = '<option value="">---------</option>'
-            try:
-                model_class = None
-                for app_config in apps.get_app_configs():
-                    try:
-                        model_class = apps.get_model(
-                            app_config.label, model_name.lower()
-                        )
-                        break
-                    except (LookupError, ValueError):
-                        continue
-                if model_class:
-                    for field in model_class._meta.get_fields():
-                        # Skip reverse relations / auto-created non-concrete fields
-                        if not hasattr(field, "name"):
-                            continue
-                        if getattr(field, "auto_created", False) and not getattr(
-                            field, "concrete", False
-                        ):
-                            continue
-                        # Skip M2M (usually not meaningful for simple rule conditions)
-                        if getattr(field, "many_to_many", False):
-                            continue
-                        if field.name in [
-                            "id",
-                            "pk",
-                            "created_at",
-                            "updated_at",
-                            "created_by",
-                            "updated_by",
-                            "company",
-                            "additional_info",
-                        ]:
+            # Same field list as every other condition builder (editable fields
+            # plus the related ones such as owner department/role/company).
+            field_options = "".join(
+                f'<option value="{escape(value)}">{escape(str(label))}</option>'
+                for value, label in get_model_field_choices(None, model_name)
+            )
 
-                            continue
-                        # Allow normal fields + ForeignKey/OneToOne
-                        if getattr(field, "concrete", False) or isinstance(
-                            field, (models.ForeignKey, models.OneToOneField)
-                        ):
-                            verbose_name = (
-                                getattr(field, "verbose_name", None)
-                                or field.name.replace("_", " ").title()
-                            )
-                            field_options += (
-                                f'<option value="{escape(field.name)}">'
-                                f"{escape(str(verbose_name))}</option>"
-                            )
-            except Exception:
-                pass
-
-            hx_vals_json = json.dumps({"model_name": model_name, "row_id": "0"})
+            hx_vals_json = json.dumps(
+                {
+                    "model_name": model_name,
+                    "row_id": "0",
+                    "condition_model": (
+                        f"{DuplicateRuleCondition._meta.app_label}."
+                        f"{DuplicateRuleCondition._meta.model_name}"
+                    ),
+                }
+            )
             field_select_html = (
                 '<select name="field_0" id="id_field_0" class="js-example-basic-single headselect w-full" '
                 f'hx-get="{reverse_lazy("generics:get_field_value_widget")}" '
@@ -299,7 +272,7 @@ class MatchingRuleCriteriaFieldChoicesView(LoginRequiredMixin, View):
                 next.remove();
                 }
                 if (jQuery.fn.select2) {
-                $el.select2();
+                $el.select2({ placeholder: $el.data('placeholder') || undefined });
                 }
             }
             rebuildSelect2('#id_matching_rule');
@@ -309,7 +282,15 @@ class MatchingRuleCriteriaFieldChoicesView(LoginRequiredMixin, View):
             """
 
             return HttpResponse(select_html + oob_container + reinit_script)
-        except HorillaContentType.DoesNotExist:
+        except (HorillaContentType.DoesNotExist, ValueError, TypeError):
+            error_html = render_to_string(
+                "components/_error_box.html",
+                error_box(
+                    _('The selected module "%(module)s" is invalid.')
+                    % {"module": str(content_type_id)[:50]}
+                ),
+            )
             return HttpResponse(
-                '<select name="matching_rule" id="id_matching_rule" class="js-example-basic-single headselect"><option value="">---------</option></select>'
+                '<select name="matching_rule" id="id_matching_rule" class="js-example-basic-single headselect w-full" data-placeholder="Select Matching Rule" required><option value="" data-hide-in-list="">---------</option></select>'
+                + error_html
             )

@@ -1,0 +1,29 @@
+<form
+    hx-post="{% url 'calls:user_settings' %}"
+    hx-target="#calls-user-settings-view"
+    hx-select="#calls-user-settings-view"
+    hx-swap="outerHTML"
+>
+    {% csrf_token %}
+    <input type="hidden" name="provider_id" value="{{ card.provider.pk }}">
+    <input type="hidden" name="action" value="save">
+
+    <div class="mb-4">
+        <label for="caller-id-{{ card.provider.pk }}" class="text-xs font-semibold text-color-600">
+            {% trans "Caller ID" %}
+            <span class="text-red-500">*</span>
+        </label>
+        <div class="flex flex-wrap items-center gap-3 mt-1">
+            <input
+                type="text"
+                id="caller-id-{{ card.provider.pk }}"
+                name="agent_id"
+                value="{{ card.agent_id }}"
+                required
+                placeholder="{% trans 'Your phone number (e.g. +919XXXXXXXXX)' %}"
+                class="block w-full max-w-sm min-w-0 border border-dark-50 rounded-md px-3 py-1.5 text-sm focus:outline-none focus:border-primary-500"
+            >
+            {% btn type="submit" %}
+        </div>
+    </div>
+</form>

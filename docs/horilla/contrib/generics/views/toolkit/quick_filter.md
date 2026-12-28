@@ -175,10 +175,8 @@ Flow:
    - set HTMX retarget/rewap/reselect headers to keep modal content stable,
 3. compute existing filter count and existing names,
 4. `bulk_create` missing `QuickFilter` rows with sequential `display_order`,
-5. rebuild:
-   - quick filter bar partial
-   - list view partial
-6. return combined partial response (`partials/quick_filter_response.html`).
+5. re-render the main list template (`view.template_name`), which includes the quick filter bar,
+6. return it with `HX-Retarget`/`HX-Reselect` set to `#<view_id>` and `HX-Reswap: outerHTML`.
 
 ### Action: `remove_quick_filter`
 
@@ -221,8 +219,10 @@ Behavior:
 
 1. computes available quick-filter fields,
 2. removes fields already active in existing `QuickFilter` rows,
-3. renders `partials/add_quick_filter_form.html`.
+3. takes the filters and search currently applied from the page URL htmx reports (`HX-Current-URL`; the nav link's own query string is the fallback, since the nav is not re-rendered when a search is applied), without `show_add_quick_filter`, `page`, `remove_filter` and `clear_all_filters`, and passes them to the form as `search_params`,
+4. renders `partials/add_quick_filter_form.html` with `HX-Push-Url: false`, so the modal never changes the browser URL.
 
+`HorillaListView.get()` calls this handler for HTMX requests before any filter or search handling, so leftover params such as `remove_filter` cannot turn the request into a list render. The navbar's Add Quick Filter link drops `remove_filter` and `clear_all_filters` from its query and sets `hx-push-url="false"`.
 If trigger absent, returns `None`.
 
 ---
@@ -255,14 +255,27 @@ This height value is used by list/split layouts to keep content panel height ali
 
 ---
 
+## Extension hooks
+
+`get_available_quick_filter_fields(view)`, `get_quick_filter_choices(view, field_name)` and `apply_quick_filters(queryset, view)` give the view a chance to supply fields that aren't model columns, through three default-no-op methods on `HorillaListView` (see [list.md](../list.md#extension-hooks-for-fields-that-arent-model-columns)):
+
+| Function | Calls | Effect |
+|----------|-------|--------|
+| `get_available_quick_filter_fields` | `view.get_extra_quick_filter_fields()` | Entries are appended to the available-fields list |
+| `get_quick_filter_choices` | `view.get_extra_quick_filter_choices(field_name)` | A non-`None` result is returned instead of resolving a model field |
+| `apply_quick_filters` | `view.apply_extra_quick_filter(queryset, field_name, value)` | A non-`None` queryset replaces the model-column filtering for that quick filter |
+
+Adding, removing and rendering quick filters need no other change: they only look at the field name and the choices.
+
+---
+
 ## Templates involved
 
 Quick-filter helper functions render or compose:
 
 - `partials/add_quick_filter_form.html`
 - `partials/quick_filters_bar.html`
-- `partials/quick_filter_response.html`
-- main list template (`view.template_name`) for refreshed list body
+- main list template (`view.template_name`) for the refreshed list body, which includes the filter bar
 
 This design allows one action to refresh both filter bar and list table in a single HTMX response.
 
@@ -364,7 +377,7 @@ The module prioritizes non-breaking UI behavior over hard errors.
 - ForeignKey choices are capped at 200 values; large related tables may need search-based UX for scalability.
 - Quick filters are only applied for `view_type=all`; users may expect same behavior in saved/custom views unless documented.
 - Removal flow temporarily mutates `request.GET` and restores it in `finally`; this is safe in current sync request lifecycle.
-- Field detection relies on model field classes and metadata, so custom virtual fields are not auto-discoverable unless represented as supported model fields.
+- Field detection relies on model field classes and metadata. Fields that aren't model columns are added through the view hooks described in [Extension hooks](#extension-hooks) below.
 
 ---
 

@@ -59,6 +59,11 @@ urlpatterns = [
         name="toggle_cancel_cutoff",
     ),
     path(
+        "booking-toggle-team-fields/",
+        views.BookingToggleTeamFieldsView.as_view(),
+        name="toggle_team_fields",
+    ),
+    path(
         "booking-availability/<int:pk>/",
         views.BookingAvailabilityView.as_view(),
         name="booking_availability",
@@ -91,12 +96,27 @@ urlpatterns = [
         views.BookingStatusUpdateView.as_view(),
         name="booking_status",
     ),
+    path(
+        "booking-assign/<int:pk>/",
+        views.BookingAssignView.as_view(),
+        name="booking_assign",
+    ),
+    path(
+        "booking-detail-modal/<int:pk>/",
+        views.BookingDetailModalView.as_view(),
+        name="booking_detail_modal",
+    ),
     # Public booking pages (no login required)
     path("book/<slug:slug>/", views.PublicBookingView.as_view(), name="public_booking"),
     path(
         "book/<slug:slug>/slots/",
         views.AvailableSlotView.as_view(),
         name="available_slots",
+    ),
+    path(
+        "book/confirmed/<uuid:token>/",
+        views.PublicBookingConfirmedView.as_view(),
+        name="booking_confirmed",
     ),
     path(
         "book/cancel/<uuid:token>/",

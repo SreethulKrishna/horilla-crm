@@ -4,14 +4,14 @@
 from urllib.parse import urlencode
 
 # Third-party imports (Django)
-from django.contrib.auth.mixins import LoginRequiredMixin
 from django.template.loader import render_to_string
-from django.views import View
 
-# First-party / Horilla imports
-from horilla.contrib.core.models import FiscalYearInstance, Period
+# First party imports (Horilla)
+from horilla.auth.mixins import LoginRequiredMixin
+from horilla.auth.models import User
+from horilla.contrib.core.models import FiscalYearInstance, Period, Role
 from horilla.contrib.generics.views import HorillaListView
-from horilla.http import HttpNotFound
+from horilla.contrib.utils.middlewares import get_active_company
 from horilla.shortcuts import get_object_or_404, render
 from horilla.urls import reverse_lazy
 from horilla.utils.decorators import (
@@ -20,9 +20,12 @@ from horilla.utils.decorators import (
     permission_required_or_denied,
 )
 from horilla.utils.translation import gettext_lazy as _
+from horilla.views.generic import View
+from horilla.web import HttpNotFound
 
-# First-party / Horilla apps
+# Local imports
 from horilla_crm.forecast.models import Forecast, ForecastType
+from horilla_crm.forecast.utils import get_forecast_owner_scope, resolve_forecast_scope
 from horilla_crm.opportunities.models import Opportunity
 
 
@@ -72,15 +75,13 @@ class ForecastOpportunitiesView(LoginRequiredMixin, View):
         Handle GET requests to display opportunities modal content with categorized
         opportunities and list views.
         """
-        user_id = request.GET.get("user_id")
+        owner_ids, user_id, allowed = resolve_forecast_scope(
+            request.user, request.GET.get("user_id")
+        )
+        if not allowed:
+            return render(request, "403.html")
         has_view_all = request.user.has_perm("opportunities.view_opportunity")
         has_view_own = request.user.has_perm("opportunities.view_own_opportunity")
-
-        if has_view_own and not has_view_all:
-            if user_id and user_id != str(request.user.pk):
-                return render(request, "403.html")
-            if not user_id:
-                user_id = str(request.user.pk)
         try:
             if forecast_id == "total":
                 fiscal_year_id = request.GET.get("fiscal_year_id")
@@ -106,20 +107,20 @@ class ForecastOpportunitiesView(LoginRequiredMixin, View):
             else:
                 forecast = self.get_forecast_object(forecast_id)
 
-                # Additional check: if user has view_own only, verify they own this forecast
-                if has_view_own and not has_view_all:
+                # view_own users may open forecasts owned by themselves or subordinates
+                if owner_ids is not None:
                     if hasattr(forecast, "owner") and forecast.owner:
-                        if forecast.owner.id != request.user.pk:
+                        if forecast.owner.id not in owner_ids:
                             return render(request, "403.html")
 
-            company = request.active_company
+            company = get_active_company(request)
             currency_symbol = company.currency if company else "USD"
 
             opportunity_types = [
-                {"key": "closed", "display_name": "Closed"},
-                {"key": "committed", "display_name": "Committed"},
-                {"key": "best_case", "display_name": "Best Case"},
-                {"key": "open_pipeline", "display_name": "Open Pipeline"},
+                {"key": "closed", "display_name": _("Closed")},
+                {"key": "committed", "display_name": _("Committed")},
+                {"key": "best_case", "display_name": _("Best Case")},
+                {"key": "open_pipeline", "display_name": _("Open Pipeline")},
             ]
 
             page = request.GET.get("page")
@@ -131,23 +132,23 @@ class ForecastOpportunitiesView(LoginRequiredMixin, View):
                 type_info["opportunities"] = self.get_opportunities_by_type(
                     forecast, type_info["key"], user_id
                 )
-                columns = [("Opportunity Name", "name")]
+                columns = ["name"]
                 if (
                     hasattr(forecast, "forecast_type")
                     and forecast.forecast_type
                     and forecast.forecast_type.is_quantity_based
                 ):
-                    columns.append(("Quantity", "quantity"))
+                    columns.append("quantity")
                 else:
-                    columns.append(("Amount", "amount"))
+                    columns.append("amount")
                 columns.extend(
                     [
-                        ("Close Date", "close_date"),
+                        "close_date",
                         ("Stage", "stage__name"),
                     ]
                 )
                 if type_info["key"] != "closed":
-                    columns.append(("Probability", "probability"))
+                    columns.append("probability")
 
                 list_view = HorillaListView(
                     model=Opportunity,
@@ -192,7 +193,7 @@ class ForecastOpportunitiesView(LoginRequiredMixin, View):
                 list_context = list_view.get_context_data()
 
                 if page and type_info["key"] == opportunity_type:
-                    return render(request, "partials/list_view_rows.html", list_context)
+                    return render(request, "list_view.html", list_context)
 
                 type_info["list_view_html"] = render_to_string(
                     "list_view.html", list_context, request=request
@@ -201,13 +202,10 @@ class ForecastOpportunitiesView(LoginRequiredMixin, View):
             opportunities = self.get_opportunities_by_type(
                 forecast, opportunity_type, user_id
             )
-            display_type = opportunity_type.replace("_", " ").title()
-            if opportunity_type == "best_case":
-                display_type = "Best Case"
 
             context = {
                 "opportunities": opportunities,
-                "opportunity_type": display_type,
+                "opportunity_type": opportunity_type,
                 "opportunity_types": opportunity_types,
                 "forecast": forecast,
                 "currency_symbol": currency_symbol,
@@ -232,19 +230,10 @@ class ForecastOpportunitiesView(LoginRequiredMixin, View):
         Generate tab configuration for each active forecast type in the company.
         Returns list of tab dictionaries with title, URL, target, and ID.
         """
-        fiscal_year_id = self.request.GET.get("fiscal_year_id")
-        fiscal_year = (
-            FiscalYearInstance.objects.get(id=fiscal_year_id)
-            if fiscal_year_id
-            and FiscalYearInstance.objects.filter(id=fiscal_year_id).exists()
-            else FiscalYearInstance.objects.filter(is_current=True).first()
-        )
-
         if forecast_id.startswith("period_"):
             period_id = forecast_id.replace("period_", "")
-            period = get_object_or_404(
-                Period, id=period_id, quarter__fiscal_year=fiscal_year
-            )
+            # the period's own fiscal year, not the current one: the range can run past it
+            period = get_object_or_404(Period, id=period_id)
 
             class ForecastObject:
                 """Pseudo-forecast constructed from a period for aggregated views."""
@@ -263,9 +252,7 @@ class ForecastOpportunitiesView(LoginRequiredMixin, View):
             return ForecastObject(period)
 
         try:
-            forecast = get_object_or_404(
-                Forecast, id=forecast_id, fiscal_year=fiscal_year
-            )
+            forecast = get_object_or_404(Forecast, id=forecast_id)
         except Exception as e:
             raise HttpNotFound(e) from e
 
@@ -288,8 +275,10 @@ class ForecastOpportunitiesView(LoginRequiredMixin, View):
             ).select_related("account", "stage")
 
         if opportunity_type == "best_case":
+            # Its own category, like the Best Case column: Commit deals are listed
+            # under Committed, so the two lists never overlap.
             return base_queryset.filter(
-                forecast_category__in=["best_case", "commit"], stage__stage_type="open"
+                forecast_category="best_case", stage__stage_type="open"
             ).select_related("account", "stage")
 
         if opportunity_type == "open_pipeline":
@@ -299,13 +288,33 @@ class ForecastOpportunitiesView(LoginRequiredMixin, View):
 
         return base_queryset.none()
 
+    def get_role_owner_ids(self, role_id):
+        """Ids of the users in a role and in every role below it ("none": no role)."""
+        if role_id == "none":
+            return User.objects.filter(is_active=True, role__isnull=True).values_list(
+                "pk", flat=True
+            )
+        if not str(role_id).isdigit():
+            return User.objects.none().values_list("pk", flat=True)
+        children = {}
+        for child_id, parent_id in Role.objects.values_list("id", "parent_role_id"):
+            children.setdefault(parent_id, []).append(child_id)
+        role_ids, stack = set(), [int(role_id)]
+        while stack:
+            current = stack.pop()
+            if current in role_ids:
+                continue
+            role_ids.add(current)
+            stack.extend(children.get(current, []))
+        return User.objects.filter(is_active=True, role_id__in=role_ids).values_list(
+            "pk", flat=True
+        )
+
     def get_base_opportunity_queryset(self, forecast, user_id=None):
         """
         Get base queryset for opportunities in this forecast period or all periods for 'total'
         """
-        # Additional permission check in queryset
-        has_view_all = self.request.user.has_perm("opportunities.view_opportunity")
-        has_view_own = self.request.user.has_perm("opportunities.view_own_opportunity")
+        owner_ids = get_forecast_owner_scope(self.request.user)
 
         if forecast.id == "total":
             # For total, include all opportunities in the fiscal year
@@ -319,11 +328,17 @@ class ForecastOpportunitiesView(LoginRequiredMixin, View):
                 close_date__lte=forecast.period.end_date,
             )
 
-        # Enforce view_own permission
-        if has_view_own and not has_view_all:
-            queryset = queryset.filter(owner_id=self.request.user.pk)
-        elif user_id:
+        # Enforce view_own scope (self plus subordinates), then the chosen user
+        if owner_ids is not None:
+            queryset = queryset.filter(owner_id__in=owner_ids)
+        if user_id:
             queryset = queryset.filter(owner_id=user_id)
+
+        # A role row of the forecast table: the deals of everyone in that role and in
+        # the roles below it, which is what the row's figures add up.
+        role_id = self.request.GET.get("role_id")
+        if role_id:
+            queryset = queryset.filter(owner_id__in=self.get_role_owner_ids(role_id))
 
         if (
             hasattr(forecast, "id")

@@ -4,6 +4,7 @@ Opportunity core views package.
 Submodules: base (list, navbar, kanban, group_by, delete), forms, detail, detail_sections.
 """
 
+# Local imports
 from horilla_crm.opportunities.views.core.base import (
     OpportunityChartView,
     OpportunityDeleteView,
@@ -35,6 +36,8 @@ from horilla_crm.opportunities.views.core.forms import (
     OpportunityMultiStepFormView,
     OpportunitySingleFormView,
     RelatedOpportunityFormView,
+    RelatedOpportunitySingleFormView,
+    StageProbabilityFieldView,
 )
 
 __all__ = [
@@ -51,6 +54,8 @@ __all__ = [
     "OpportunityMultiStepFormView",
     "OpportunitySingleFormView",
     "RelatedOpportunityFormView",
+    "RelatedOpportunitySingleFormView",
+    "StageProbabilityFieldView",
     "OpportunityChangeOwnerForm",
     "OpportunityDetailView",
     "OpportunityDetailViewTabView",

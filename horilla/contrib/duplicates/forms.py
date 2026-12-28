@@ -5,10 +5,17 @@ Forms for the duplicates app
 # Standard library imports
 import logging
 
+# Third-party imports (Django)
+from django import forms
+from django.utils.html import format_html
+from django.utils.safestring import mark_safe
+
 # First party imports (Horilla)
 from horilla.apps import apps
 from horilla.contrib.core.models import HorillaContentType
-from horilla.contrib.generics.forms import HorillaModelForm
+from horilla.contrib.generics.forms import SELECT2_CLASS, HorillaModelForm
+from horilla.contrib.generics.forms.condition_fields import get_condition_model_fields
+from horilla.contrib.generics.forms.form_class_mixin import WIDGET_INPUT_CSS_CLASS
 from horilla.db import models
 from horilla.urls import reverse_lazy
 from horilla.utils.translation import gettext_lazy as _
@@ -26,13 +33,25 @@ logger = logging.getLogger(__name__)
 
 class MatchingRuleForm(HorillaModelForm):
     """
-    Form for MatchingRule with condition fields for criteria (like Salesforce)
+    Form for MatchingRule with condition fields for criteria
     """
 
     htmx_field_filter = {
         "only_text_fields": True,
         "exclude_choice_fields": True,
     }
+
+    field_order = [
+        "name",
+        "content_type",
+        "description",
+    ]
+
+    class Meta:
+        """Meta options for MatchingRuleForm."""
+
+        model = MatchingRule
+        fields = "__all__"
 
     def __init__(self, *args, **kwargs):
         self.row_id = kwargs.pop("row_id", "0")
@@ -94,21 +113,10 @@ class MatchingRuleForm(HorillaModelForm):
 
     def _extract_field_choices(self, model_class):
         """Extract field choices from model class."""
-        excluded_fields = [
-            "id",
-            "pk",
-            "created_at",
-            "updated_at",
-            "created_by",
-            "updated_by",
-            "company",
-            "additional_info",
-        ]
         field_choices = []
 
-        for field in model_class._meta.get_fields():
-            if not hasattr(field, "name") or field.name in excluded_fields:
-                continue
+        # Same field list the "add" form gets from the HTMX endpoint
+        for field in get_condition_model_fields(model_class):
             if not isinstance(
                 field, (models.CharField, models.TextField, models.EmailField)
             ):
@@ -120,19 +128,9 @@ class MatchingRuleForm(HorillaModelForm):
                 getattr(field, "verbose_name", None)
                 or field.name.replace("_", " ").title()
             )
-            field_choices.append((field.name, str(verbose_name).title()))
+            field_choices.append((field.name, str(verbose_name)))
 
         return field_choices
-
-    class Meta:
-        """Meta options for MatchingRuleForm."""
-
-        model = MatchingRule
-        fields = [
-            "name",
-            "content_type",
-            "description",
-        ]
 
     def clean(self):
         """
@@ -216,11 +214,134 @@ class DuplicateRuleForm(HorillaModelForm):
     Form for DuplicateRule with optional conditions
     """
 
+    SEPARATE_MESSAGE_FIELDS = (
+        "alert_message_on_create",
+        "alert_message_on_edit",
+    )
+
+    use_separate_alert_messages = forms.BooleanField(
+        required=False,
+        label=_("Customize Message Per Action"),
+        help_text=_(
+            "Show distinct alert message for create and edit instead of one shared message"
+        ),
+        widget=forms.CheckboxInput(
+            attrs={
+                "hx-on:change": (
+                    "['alert_message_on_create','alert_message_on_edit'].forEach("
+                    "n=>{var c=document.getElementById(n+'_container');"
+                    "if(c){c.style.display=this.checked?'':'none';}});"
+                    "var m=document.getElementById('alert_message_container');"
+                    "if(m){m.style.display=this.checked?'none':'';}"
+                    "document.querySelectorAll('.alert-msg-star').forEach("
+                    "s=>{s.style.display=this.checked?'':'none';});"
+                    "document.querySelectorAll('.alert-msg-shared-star').forEach("
+                    "s=>{s.style.display=this.checked?'none':'';});"
+                    "var a=document.getElementById('id_alert_message');"
+                    "if(a){a.required=!this.checked;}"
+                )
+            }
+        ),
+    )
+    use_separate_alert_messages.is_custom_field = True
+    alert_message_on_create = forms.CharField(
+        required=False,
+        label=_("Alert Message (Create)"),
+        widget=forms.Textarea(
+            attrs={"rows": 4, "placeholder": _("Enter Alert Message (Create) Here...")}
+        ),
+    )
+    alert_message_on_create.is_custom_field = True
+    alert_message_on_edit = forms.CharField(
+        required=False,
+        label=_("Alert Message (Edit)"),
+        widget=forms.Textarea(
+            attrs={"rows": 4, "placeholder": _("Enter Alert Message (Edit) Here...")}
+        ),
+    )
+    alert_message_on_edit.is_custom_field = True
+
+    field_order = [
+        "name",
+        "content_type",
+        "description",
+        "matching_rule",
+        "action_on_create",
+        "action_on_edit",
+        "alert_title",
+        "use_separate_alert_messages",
+        "alert_message",
+        "alert_message_on_create",
+        "alert_message_on_edit",
+        "show_duplicate_records",
+        "is_active",
+    ]
+
+    class Meta:
+        """Meta options for DuplicateRuleForm."""
+
+        model = DuplicateRule
+        fields = "__all__"
+        keep_on_form = ["is_active"]
+
     def __init__(self, *args, **kwargs):
         self.row_id = kwargs.pop("row_id", "0")
         kwargs["condition_model"] = DuplicateRuleCondition
         self.instance_obj = kwargs.get("instance")
         super().__init__(*args, **kwargs)
+
+        toggle_fields = ("use_separate_alert_messages",) + self.SEPARATE_MESSAGE_FIELDS
+        for field_name in toggle_fields:
+            self.fields[field_name].widget.attrs.setdefault(
+                "class",
+                (
+                    "sr-only peer"
+                    if field_name == "use_separate_alert_messages"
+                    else WIDGET_INPUT_CSS_CLASS
+                ),
+            )
+
+        info = (self.instance_obj.additional_info if self.instance_obj else None) or {}
+        use_separate = bool(info.get("use_separate_alert_messages"))
+        if self.is_bound:
+            use_separate = bool(self.data.get("use_separate_alert_messages"))
+        else:
+            self.fields["use_separate_alert_messages"].initial = use_separate
+            self.fields["alert_message_on_create"].initial = info.get(
+                "alert_message_on_create", ""
+            )
+            self.fields["alert_message_on_edit"].initial = info.get(
+                "alert_message_on_edit", ""
+            )
+
+        for field_name, text in (
+            ("alert_message_on_create", _("Alert Message (Create)")),
+            ("alert_message_on_edit", _("Alert Message (Edit)")),
+        ):
+            self.fields[field_name].label = format_html(
+                '{} <span class="alert-msg-star text-red-500"{}>*</span>',
+                text,
+                "" if use_separate else mark_safe(' style="display:none"'),
+            )
+
+        if use_separate and "alert_message" in self.fields:
+            # Field is not required while hidden, so the template draws no star;
+            # add one that appears when the user switches back to a shared message.
+            self.fields["alert_message"].label = format_html(
+                '{} <span class="alert-msg-shared-star text-red-500"'
+                ' style="display:none">*</span>',
+                _("Alert Message"),
+            )
+
+        if use_separate:
+            if "alert_message" in self.fields:
+                self.fields["alert_message"].required = False
+                self.fields["alert_message"].widget.attrs[
+                    "container_style"
+                ] = "display:none"
+        else:
+            for field_name in self.SEPARATE_MESSAGE_FIELDS:
+                self.fields[field_name].widget.attrs["container_style"] = "display:none"
 
         # Limit content_type choices to models registered for duplicates feature
         if "content_type" in self.fields:
@@ -233,7 +354,7 @@ class DuplicateRuleForm(HorillaModelForm):
 
             self.fields["content_type"].widget.attrs.update(
                 {
-                    "class": "js-example-basic-single headselect",
+                    "class": SELECT2_CLASS,
                     "hx-get": reverse_lazy("duplicates:matching_rule_choices_view"),
                     "hx-target": "#id_matching_rule",
                     "hx-swap": "outerHTML",
@@ -321,20 +442,43 @@ class DuplicateRuleForm(HorillaModelForm):
                     ),
                 )
 
+        if cleaned_data.get("use_separate_alert_messages"):
+            for field_name in self.SEPARATE_MESSAGE_FIELDS:
+                if not (cleaned_data.get(field_name) or "").strip():
+                    self.add_error(field_name, _("This field is required."))
+
         return cleaned_data
 
-    class Meta:
-        """Meta options for DuplicateRuleForm."""
+    def save(self, commit=True):
+        """Persist the per-context alert messages into additional_info."""
+        instance = super().save(commit=False)
 
-        model = DuplicateRule
-        fields = [
-            "name",
-            "content_type",
-            "description",
-            "matching_rule",
-            "action_on_create",
-            "action_on_edit",
-            "alert_title",
-            "alert_message",
-            "show_duplicate_records",
-        ]
+        use_separate = bool(self.cleaned_data.get("use_separate_alert_messages"))
+        if use_separate and not instance.alert_message:
+            # The shared field is hidden/optional while separate messages are
+            # enabled; keep the previous or model-default value instead of
+            # persisting an empty string.
+            instance.alert_message = (
+                self.instance_obj.alert_message
+                if self.instance_obj and self.instance_obj.alert_message
+                else DuplicateRule._meta.get_field("alert_message").get_default()
+            )
+
+        info = dict(instance.additional_info or {})
+        if use_separate:
+            info["use_separate_alert_messages"] = True
+            info["alert_message_on_create"] = self.cleaned_data.get(
+                "alert_message_on_create", ""
+            ).strip()
+            info["alert_message_on_edit"] = self.cleaned_data.get(
+                "alert_message_on_edit", ""
+            ).strip()
+        else:
+            info.pop("use_separate_alert_messages", None)
+            info.pop("alert_message_on_create", None)
+            info.pop("alert_message_on_edit", None)
+        instance.additional_info = info
+
+        if commit:
+            instance.save()
+        return instance

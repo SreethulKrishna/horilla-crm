@@ -1,7 +1,14 @@
-{% load static i18n horilla_tags %}
 <style>
-    #single-form-save-spinner.htmx-request {
+    #single-form-save-spinner.htmx-request,
+    #single-form-save-and-new-spinner.htmx-request {
         display: inline-flex !important;
+    }
+    /* Collapse a condition-row value cell when its operator needs no value
+       (e.g. "Today", "Is empty") instead of leaving a blank gap. display:none
+       (not just zero width) so the flex row's `gap` doesn't reserve space
+       around it either. */
+    #condition-fields-container div[id$="_cell"]:has(> div > input.no-value-input) {
+        display: none;
     }
 </style>
 <div id="{{ view_id|safe }}-container" class="relative bg-white rounded-lg shadow-sm">
@@ -17,51 +24,26 @@
 
         <div class="{% if header %}p-5{% endif %}">
             {% if header %}
-                <div class="flex justify-between items-center mb-2">
-                    <h2 class="text-md font-semibold">{{ form_title|escape }}</h2>
-                    <button
-                        type="button"
-                        onclick="closeModal()"
-                        class="text-gray-500 hover:text-red-500 text-xl cursor-pointer"
-                    >
-                        <img src="{% static 'assets/icons/close.svg' %}" alt="{% trans 'Close' %}">
-                    </button>
-                </div>
-                {% if multi_step_url and not duplicate_mode %}
+                {% modal_header form_title|escape %}
+                {% if form_mode and form_mode|length > 1 and not duplicate_mode %}
                     <div class="pt-0 mb-2">
                         <ul class="flex gap-2 text-sm font-normal text-gray-500">
-                            <li>
-                                <a
-                                    href="{{ multi_step_url }}"
-                                    class="inline-flex items-center px-3 py-1 rounded-sm w-full text-xs bg-primary-200 text-primary-600 cursor-pointer"
-                                    hx-get="{{ multi_step_url }}"
-                                    hx-target="#modalBox"
-                                    hx-swap="innerHTML"
-                                >
-                                    {% trans "Multi-Step Form" %}
-                                </a>
-                            </li>
-                            <li>
-                                <a
-                                    href="{{ form_url }}"
-                                    class="inline-flex items-center px-3 py-1 rounded-sm w-full text-xs text-white bg-primary-600 cursor-pointer"
-                                    hx-get="{{ form_url }}"
-                                    hx-target="#modalBox"
-                                    hx-swap="innerHTML"
-                                >
-                                    {% trans "Single-Step Form" %}
-                                </a>
-                            </li>
+                            {% for mode in form_mode %}
+                                <li>
+                                    <a
+                                        href="{{ mode.hx_get }}"
+                                        class="inline-flex items-center px-3 py-1 rounded-sm w-full text-xs cursor-pointer {% if mode.active %}text-white bg-primary-600{% else %}bg-primary-200 text-primary-600{% endif %}"
+                                        hx-get="{{ mode.hx_get }}"
+                                        hx-target="{{ mode.hx_target }}"
+                                        hx-swap="{{ mode.hx_swap }}"
+                                    >
+                                        {{ mode.title }}
+                                    </a>
+                                </li>
+                            {% endfor %}
                         </ul>
                     </div>
                 {% endif %}
-            {% endif %}
-            {% if form.non_field_errors %}
-                <div class="bg-red-50 text-red-500 px-4 py-3 rounded-lg text-sm mb-4">
-                    {% for error in form.non_field_errors %}
-                        {{ error }}<br>
-                    {% endfor %}
-                </div>
             {% endif %}
             <!-- Render all hidden fields -->
             {% for field in form %}
@@ -72,7 +54,7 @@
             <!-- Display errors for hidden fields -->
             {% for field in form %}
                 {% if field.is_hidden and field.errors %}
-                    <div class="flex gap-1 bg-red-50 text-red-500 px-4 py-3 rounded-lg text-sm mb-4">
+                    <div class="bg-red-50 text-red-500 rounded px-4 py-3 text-sm mb-4 flex gap-1">
                         <strong>
                             {% if field.label %}
                                 {{ field.label }}
@@ -86,7 +68,10 @@
                     </div>
                 {% endif %}
             {% endfor %}
-            <div class="{% if modal_height %}h-[500px]{% elif modal_height_class %}{{ modal_height_class }}{% endif %} overflow-hidden overflow-y-auto pe-2 custom-scroll">
+            {% error_box form.non_field_errors size="sm" extra_class="me-2" extra_attr="data-form-error" %}
+            {% include "partials/form_error_summary.html" %}
+            <div class="{% if modal_height %}max-h-[620px]{% elif modal_height_class %}{{ modal_height_class }}{% endif %} overflow-hidden overflow-y-auto pe-2 custom-scroll">
+                {% block form_fields %}
                 <div class="grid grid-cols-1 md:grid-cols-2 gap-4 mb-3">
                     {% for field in form %}
                         {% with field_perm=field_permissions|get_item:field.name|default:"readwrite" %}
@@ -94,25 +79,75 @@
                                 {% if field_perm != "hidden" or duplicate_mode and field.field.required or not form.instance.pk and field.field.required %}
                                     <div
                                         id="{{ field.name }}_container"
-                                        class="{% if field.name in full_width_fields %}col-span-2{% else %}{% if field.field.widget.input_type == 'checkbox' %}text-sm flex items-center gap-2 relative{% else %}flex flex-col{% endif %}{% endif %}"
-                                        {% if field.field.widget.attrs.container_style %}style="{{ field.field.widget.attrs.container_style }}"{% endif %}
+                                        class="{% if field.errors %}[&_input]:!border-red-600 [&_select]:!border-red-600 [&_textarea]:!border-red-600 [&_.select2-selection]:!border-red-600 {% endif %}{% if field.name in full_width_fields %}col-span-2{% else %}{% if field.field.widget.input_type == 'checkbox' %}text-sm flex flex-col gap-2 relative{% else %}flex flex-col{% endif %}{% endif %}"
+                                        {% if field.field.widget.attrs.container_style %}
+                                            style="{{ field.field.widget.attrs.container_style }}"
+                                        {% endif %}
                                     >
-                                        {% if field.field.widget.input_type == 'checkbox' %}
-                                            <label class="inline-flex items-center cursor-pointer mt-5">
-                                                <span class="me-3 text-xs text-color-600">
-                                                    {{ field.label }}
-                                                    {% if field.field.required %}<span class="text-red-500"
-                                                        >*</span>{% endif %}
-                                                </span>
-                                                {{ field }}
-                                                <div class="relative w-10 h-5 bg-gray-200 rounded-full peer peer-checked:bg-primary-600 after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:after:translate-x-5">
-                                                </div>
+                                        {% if field.field.widget.input_type == 'file' and field.field|is_image_field %}
+                                            <label class="text-xs font-semibold text-color-600 mb-1">
+                                                {{ field.label }}
+                                                {% if field.field.required and not field.field.widget.keep_existing %}<span class="text-red-500">*</span>{% endif %}
                                             </label>
+                                            <div class="flex items-center gap-3">
+                                                <div
+                                                    id="{{ field.id_for_label }}-dropzone"
+                                                    class="relative w-16 h-16 flex-shrink-0 cursor-pointer"
+                                                    onclick="document.getElementById('{{ field.id_for_label }}').click()"
+                                                >
+                                                    {% with reuploaded_preview=reuploaded_image_previews|get_item:field.name %}
+                                                    <div class="relative w-16 h-16 rounded-full overflow-hidden bg-gray-100 border border-dark-50 shadow-sm transition hover:shadow-md flex items-center justify-center">
+                                                        <img
+                                                            id="{{ field.id_for_label }}-preview"
+                                                            src="{% if reuploaded_preview %}{{ reuploaded_preview }}{% elif field.value %}{{ field.value.url }}{% endif %}"
+                                                            alt=""
+                                                            class="absolute top-0 start-0 w-16 h-16 object-cover"
+                                                            style="{% if not reuploaded_preview and not field.value %}display:none;{% endif %}"
+                                                            onload="this.style.removeProperty('display'); this.nextElementSibling.style.display='none';"
+                                                            onerror="this.style.display='none';"
+                                                        >
+                                                        <div
+                                                            id="{{ field.id_for_label }}-placeholder"
+                                                            class="flex items-center justify-center pointer-events-none"
+                                                            style="{% if reuploaded_preview or field.value %}display:none;{% endif %}"
+                                                        >
+                                                            <i class="fa-solid fa-image text-lg text-gray-400"></i>
+                                                        </div>
+                                                    </div>
+                                                    <span
+                                                        class="absolute bottom-0 end-0 flex items-center justify-center w-5 h-5 rounded-full bg-primary-600 text-white border-2 border-white shadow-sm pointer-events-none"
+                                                    >
+                                                        <i class="fa-solid fa-camera text-[9px]"></i>
+                                                    </span>
+                                                </div>
+                                                <div class="flex flex-col">
+                                                    <p class="text-[11px] text-gray-500">{% trans "JPG or PNG" %}</p>
+                                                    <button
+                                                        type="button"
+                                                        id="{{ field.id_for_label }}-clear"
+                                                        class="text-xs text-primary-600 hover:text-primary-700 font-medium transition-colors text-start"
+                                                        style="{% if reuploaded_preview or field.value %}display:block;{% else %}display:none;{% endif %}"
+                                                    >
+                                                        {% trans "Remove photo" %}
+                                                    </button>
+                                                </div>
+                                            </div>
+                                            {% endwith %}
+                                            <div style="display: none">{{ field }}</div>
+                                            <input
+                                                type="hidden"
+                                                name="id_{{ field.name }}_clear"
+                                                id="{{ field.id_for_label }}_clear_input"
+                                                value="{{ field.field.widget.attrs.data_cleared|default:'false' }}"
+                                            >
+
+                                        {% elif field.field.widget.input_type == 'checkbox' %}
+                                            {% include "partials/boolean_segmented.html" with field=field %}
                                         {% elif field.field.widget.input_type == 'file' %}
                                             <label class="inline-flex items-center cursor-pointer">
-                                                <span class="me-3 text-xs text-color-600">
+                                                <span class="me-3 text-xs font-semibold text-color-600">
                                                     {{ field.label }}
-                                                    {% if field.field.required %}<span class="text-red-500"
+                                                    {% if field.field.required and not field.field.widget.keep_existing %}<span class="text-red-500"
                                                         >*</span>{% endif %}
                                                 </span>
                                             </label>
@@ -124,7 +159,7 @@
                                                     <span
                                                         class="inline-flex items-center px-3 py-1 bg-primary-600 text-white text-xs font-medium rounded-md hover:bg-primary-700 transition"
                                                     >
-                                                        {% trans 'Choose File' %}
+                                                        {% trans "Choose File" %}
                                                     </span>
                                                     <span
                                                         id="{{ field.id_for_label }}-name"
@@ -133,7 +168,7 @@
                                                         data-uploaded="{{ field.field.widget.attrs.data_uploaded_filename|default:'' }}"
                                                         data-existing="{{ field.value|default:'' }}"
                                                     >
-                                                        {% trans 'No file chosen' %}
+                                                        {% trans "No file chosen" %}
                                                     </span>
                                                 </label>
 
@@ -151,94 +186,25 @@
                                                         class="mt-2 text-xs text-primary-600 hover:text-parimary-700 font-medium transition-colors"
                                                         style="{% if field.field.widget.attrs.data_uploaded_filename or field.field.widget.attrs.data_existing_filename %}display:block;{% else %}display:none;{% endif %}"
                                                     >
-                                                        {% trans 'Clear' %}
+                                                        {% trans "Clear" %}
                                                     </button>
                                                 </div>
                                             </div>
 
-                                            <script>
-                                                function initFileInput(input) {
-                                                    const fileName = document.getElementById(input.id + '-name');
-                                                    const clearBtn = document.getElementById(input.id + '-clear');
-                                                    const clearInput = document.getElementById(input.id + '_clear_input');
-
-                                                    if (!fileName || !clearBtn || !clearInput) return;
-                                                    if (input.dataset.fileInit === "true") return;
-                                                    input.dataset.fileInit = "true";
-
-                                                    const wasCleared = fileName.getAttribute('data-cleared') === 'true';
-                                                    const uploadedFilename = fileName.getAttribute('data-uploaded') || '';
-                                                    const existingFilename = fileName.getAttribute('data-existing') || '';
-
-                                                    let currentFilename = '';
-                                                    let hasFile = false;
-
-                                                    if (wasCleared) {
-                                                        clearInput.value = 'true';
-                                                    } else if (uploadedFilename) {
-                                                        currentFilename = uploadedFilename;
-                                                        clearInput.value = 'false';
-                                                        hasFile = true;
-                                                    } else if (existingFilename) {
-                                                        currentFilename = existingFilename.split('/').pop();
-                                                        clearInput.value = 'false';
-                                                        hasFile = true;
-                                                    }
-
-                                                    if (hasFile && currentFilename) {
-                                                        fileName.textContent = currentFilename;
-                                                        clearBtn.style.removeProperty('display');
-                                                    } else {
-                                                        fileName.textContent = 'No file chosen';
-                                                        clearBtn.style.display = 'none';
-                                                    }
-
-                                                    input.addEventListener('change', function() {
-                                                        if (input.files.length > 0) {
-                                                            fileName.textContent = input.files[0].name;
-                                                            clearBtn.style.removeProperty('display');
-                                                            clearInput.value = 'false';
-                                                        } else {
-                                                            fileName.textContent = 'No file chosen';
-                                                            clearBtn.style.display = 'none';
-                                                            clearInput.value = 'true';
-                                                        }
-                                                    });
-
-                                                    clearBtn.addEventListener('click', function() {
-                                                        input.value = '';
-                                                        fileName.textContent = 'No file chosen';
-                                                        clearBtn.style.display = 'none';
-                                                        clearInput.value = 'true';
-                                                    });
-                                                }
-
-                                                function initAllFileInputs(root=document) {
-                                                    root.querySelectorAll('input[type="file"]').forEach(initFileInput);
-                                                }
-
-                                                document.addEventListener('DOMContentLoaded', function() {
-                                                    initAllFileInputs();
-                                                });
-
-                                                document.body.addEventListener('htmx:afterSwap', function(evt) {
-                                                    if (evt.target.querySelectorAll) {
-                                                        initAllFileInputs(evt.target);
-                                                    }
-                                                });
-                                            </script>
                                         {% else %}
                                             <div class="flex justify-between items-center {% if 'select' in field.field.widget.attrs.class|lower or field.field.widget.input_type == 'select' %}mb-2{% else %}mb-1{% endif %}">
                                                 <label
                                                     for="{{ field.id_for_label }}"
-                                                    class="text-xs text-color-600 flex-1 min-w-0"
+                                                    class="text-xs font-semibold text-color-600 flex-1 min-w-0"
                                                 >
                                                     {{ field.label }}
-                                                    {% if field.field.required %}<span class="text-red-500"
+                                                    {% if field.field.required and not field.field.widget.keep_existing %}<span class="text-red-500"
                                                         >*</span>{% endif %}
+                                                    {% comment %}A form can ask for a star on a field that is only sometimes needed (data_star "show" or "hide"). The star has an id, so a form can show or hide it later.{% endcomment %}
+                                                    {% if field.field.widget.attrs.data_star %}<span id="{{ field.name }}_star" class="text-red-500"{% if field.field.widget.attrs.data_star == "hide" %} style="display:none"{% endif %}>*</span>{% endif %}
                                                     {% if field.field.widget.attrs.readonly or field.field.widget.attrs.data_readonly or field.field.widget.attrs.disabled %}
-                                                        <span class="ml-2 text-xs text-gray-500 italic"
-                                                        >(Read Only)</span>
+                                                        <span class="ms-2 text-xs font-normal text-gray-500 italic"
+                                                        >({% trans "Read Only" %})</span>
                                                     {% endif %}
                                                 </label>
                                                 {% if field.name in dynamic_create_fields and field.name in related_models_info %}
@@ -246,7 +212,7 @@
                                                         <button
                                                             type="button"
                                                             class="whitespace-nowrap text-primary-600 hover:text-primary-800 text-xs font-semibold px-2 py-1 bg-primary-300 rounded border border-primary-200 transition-colors"
-                                                            hx-get="{% url 'generics:dynamic_create' related_models_info|get_item_form:field.name|get_item_form:'app_label' related_models_info|get_item_form:field.name|get_item_form:'model_name' %}?target_field={{ field.name }}&fields={{ dynamic_create_field_mapping|get_item_form:field.name|get_item_form:'fields'|join:',' }}&full_width_fields={{ dynamic_create_field_mapping|get_item_form:field.name|get_item_form:'full_width_fields'|join:',' }}{% if related_models_info|get_item_form:field.name|get_item_form:'permission' %}&permission={{ related_models_info|get_item_form:field.name|get_item_form:'permission' }}{% endif %}{% if initial_data %}{% for key, value in initial_data.items %}&initial_{{ key }}={{ value }}{% endfor %}{% endif %}"
+                                                            hx-get="{% url 'generics:dynamic_create' related_models_info|get_item_form:field.name|get_item_form:'app_label' related_models_info|get_item_form:field.name|get_item_form:'model_name' %}?target_field={{ field.name }}&fields={{ dynamic_create_field_mapping|get_item_form:field.name|get_item_form:'fields'|join:',' }}&full_width_fields={{ dynamic_create_field_mapping|get_item_form:field.name|get_item_form:'full_width_fields'|join:',' }}&rich_text_fields={{ dynamic_create_field_mapping|get_item_form:field.name|get_item_form:'rich_text_fields'|join:',' }}{% if related_models_info|get_item_form:field.name|get_item_form:'permission' %}&permission={{ related_models_info|get_item_form:field.name|get_item_form:'permission' }}{% endif %}{% if initial_data %}{% for key, value in initial_data.items %}&initial_{{ key }}={{ value }}{% endfor %}{% endif %}"
                                                             hx-target="#dynamicCreateModalBox"
                                                             hx-on:click="openDynamicModal();"
                                                             hx-swap="innerHTML"
@@ -258,26 +224,37 @@
                                                 {% endif %}
                                                 {% if field.field.widget.attrs.multiple and field.name in m2m_picker_info %}
                                                     {% with info=m2m_picker_info|get_item_form:field.name %}
-                                                    <button
-                                                        type="button"
-                                                        class="user-picker-btn whitespace-nowrap flex items-center gap-1 text-xs text-primary-600 hover:text-primary-800  bg-primary-300  px-2 py-1 rounded transition-colors"
-                                                        data-field-id="id_{{ field.name }}"
-                                                        hx-get="{% url 'generics:user_picker_modal' info.app_label info.model_name %}?field_id=id_{{ field.name }}&field_label={{ field.label|urlencode }}&form_class={{ info.form_class|urlencode }}&field_name={{ field.name|urlencode }}"
-                                                        hx-target="#horillaModalBox"
-                                                        hx-swap="innerHTML"
-                                                        hx-on:click="openhorillaModal()"
-                                                        hx-push-url="false"
-                                                    >
-                                                        <svg width="11" height="11" viewBox="0 0 20 20" fill="none" xmlns="http://www.w3.org/2000/svg">
-                                                            <path d="M3 5h14M6 10h8M9 15h2" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
-                                                        </svg>
-                                                        {% trans "Filter" %}
-                                                    </button>
+                                                        <button
+                                                            type="button"
+                                                            class="user-picker-btn whitespace-nowrap flex items-center gap-1 text-xs text-primary-600 hover:text-primary-800 bg-primary-300 px-2 py-1 rounded transition-colors"
+                                                            data-field-id="id_{{ field.name }}"
+                                                            hx-get="{% url 'generics:user_picker_modal' info.app_label info.model_name %}?field_id=id_{{ field.name }}&field_label={{ field.label|urlencode }}&form_class={{ info.form_class|urlencode }}&field_name={{ field.name|urlencode }}{% if info.object_id %}&object_id={{ info.object_id }}{% endif %}"
+                                                            hx-target="#horillaModalBox"
+                                                            hx-swap="innerHTML"
+                                                            hx-on:click="openhorillaModal()"
+                                                            hx-push-url="false"
+                                                        >
+                                                            <svg
+                                                                width="11"
+                                                                height="11"
+                                                                viewBox="0 0 20 20"
+                                                                fill="none"
+                                                                xmlns="http://www.w3.org/2000/svg"
+                                                            >
+                                                                <path
+                                                                    d="M3 5h14M6 10h8M9 15h2"
+                                                                    stroke="currentColor"
+                                                                    stroke-width="2"
+                                                                    stroke-linecap="round"
+                                                                />
+                                                            </svg>
+                                                            {% trans "Filter" %}
+                                                        </button>
                                                     {% endwith %}
                                                 {% endif %}
                                                 {% if field.help_text %}
                                                     <span
-                                                        class="ml-1 inline-flex cursor-pointer text-[#a19e9e] flex-shrink-0"
+                                                        class="ms-1 inline-flex cursor-pointer text-[#a19e9e] flex-shrink-0"
                                                         title="{{ field.help_text|striptags }}"
                                                         aria-label="{{ field.help_text|striptags }}"
                                                     >
@@ -303,12 +280,11 @@
                                                         class="htmx-indicator mt-1 inline-flex gap-1 items-center text-xs text-primary-600"
                                                     >
                                                         {{ field.field.widget.attrs.data_indicator_text|default:_("Loading...") }}
-                                                        <div class="animate-spin rounded-full h-3 w-3 border-t-2 border-b-2 border-primary-600">
-                                                        </div>
+                                                        {% spinner "xs" %}
                                                     </span>
                                                 {% endif %}
                                                 {% if field.field.widget.attrs.readonly or field.field.widget.attrs.data_readonly or field.field.widget.attrs.disabled or field.field.widget.attrs.data_disabled %}
-                                                    <div class="absolute right-3 pb-3 transform -translate-y-1/2 pointer-events-none">
+                                                    <div class="form-readonly-lock">
                                                         <svg
                                                             class="w-4 h-4 text-gray-400"
                                                             fill="none"
@@ -328,35 +304,35 @@
                                             </div>
                                         {% endif %}
 
-                                        {% if field.errors %}
-                                            <div class="bg-red-50 text-red-500 px-3 py-2 rounded text-xs mt-1">
-                                                {% for error in field.errors %}
-                                                    {{ error }}
-                                                {% endfor %}
-                                            </div>
-                                        {% endif %}
+                                        {% error_box field.errors extra_attr="data-field-error" %}
                                     </div>
                                 {% endif %}
                             {% endif %}
                         {% endwith %}
                     {% endfor %}
                 </div>
+                {% endblock form_fields %}
 
                 {% block extra_form_content %}{% endblock %}
 
+                {% block condition_section %}
                 <!-- Condition Fields Section -->
                 {% if condition_fields %}
                     <label class="text-xs font-semibold text-color-600 pb-2">{% if condition_fields_tiltle %}
                             {{ condition_fields_tiltle }}
                         {% else %}
-                            {% trans 'Conditions' %}
-                        {% endif %}</label>
+                            {% trans "Conditions" %}
+                        {% endif %}{% if condition_fields_required %}<span class="text-red-500">*</span>{% endif %}</label>
                     <div id="condition-fields-container">
                         <!-- First condition row (always present) -->
                         <div class="flex items-center gap-2 mb-2 condition-row" data-row-id="0" id="condition-row-0">
-                            <div class="grid grid-cols-{{ condition_fields|length }} gap-2 flex-1">
+                            {% if "logical_operator" in condition_fields %}
+                                <input type="hidden" name="logical_operator_0" value="{{ submitted_condition_data.0.logical_operator|default:'and' }}">
+                            {% endif %}
+                            <div class="flex gap-2 flex-1">
                                 {% for field_name in condition_fields %}
-                                    <div>
+                                    {% if field_name != "logical_operator" %}
+                                    <div id="id_{{ field_name }}_0_cell" class="flex-1 min-w-0">
                                         <div id="id_{{ field_name }}_0_container">
                                             {% if submitted_condition_data.0 and field_name in submitted_condition_data.0 %}
                                                 {% render_field_with_name form field_name "0" submitted_condition_data.0|get_item_form:field_name %}
@@ -365,6 +341,7 @@
                                             {% endif %}
                                         </div>
                                     </div>
+                                    {% endif %}
                                 {% endfor %}
                             </div>
                         </div>
@@ -378,13 +355,22 @@
                                         data-row-id="{{ row_id }}"
                                         id="condition-row-{{ row_id }}"
                                     >
-                                        <div class="grid grid-cols-{{ condition_fields|length }} gap-2 flex-1">
+                                        {% if "logical_operator" in condition_fields %}
+                                            <div id="id_logical_operator_{{ row_id }}_cell" class="w-20 shrink-0">
+                                                <div id="id_logical_operator_{{ row_id }}_container">
+                                                    {% render_field_with_name form "logical_operator" row_id row_data|get_item_form:"logical_operator" %}
+                                                </div>
+                                            </div>
+                                        {% endif %}
+                                        <div class="flex gap-2 flex-1">
                                             {% for field_name in condition_fields %}
-                                                <div>
+                                                {% if field_name != "logical_operator" %}
+                                                <div id="id_{{ field_name }}_{{ row_id }}_cell" class="flex-1 min-w-0">
                                                     <div id="id_{{ field_name }}_{{ row_id }}_container">
                                                         {% render_field_with_name form field_name row_id row_data|get_item_form:field_name %}
                                                     </div>
                                                 </div>
+                                                {% endif %}
                                             {% endfor %}
                                         </div>
                                         <button
@@ -411,9 +397,17 @@
                                         data-row-id="{{ forloop.counter }}"
                                         id="condition-row-{{ forloop.counter }}"
                                     >
-                                        <div class="grid grid-cols-{{ condition_fields|length }} gap-2 flex-1">
+                                        {% if "logical_operator" in condition_fields %}
+                                            <div id="id_logical_operator_{{ forloop.counter }}_cell" class="w-20 shrink-0">
+                                                <div id="id_logical_operator_{{ forloop.counter }}_container">
+                                                    {% render_field_with_name form "logical_operator" forloop.counter condition|getter:"logical_operator" %}
+                                                </div>
+                                            </div>
+                                        {% endif %}
+                                        <div class="flex gap-2 flex-1">
                                             {% for field_name in condition_fields %}
-                                                <div>
+                                                {% if field_name != "logical_operator" %}
+                                                <div id="id_{{ field_name }}_{{ forloop.parentloop.counter }}_cell" class="flex-1 min-w-0">
                                                     <div id="id_{{ field_name }}_{{ forloop.parentloop.counter }}_container">
                                                         {% if field_name == 'field' %}
                                                             {% with field_val=condition|getter:field_name value_val=condition|getter:value|default:"" operator_val=condition|getter:operator|default:"" %}
@@ -447,6 +441,7 @@
                                                         {% endif %}
                                                     </div>
                                                 </div>
+                                                {% endif %}
                                             {% endfor %}
                                         </div>
                                         <button
@@ -483,6 +478,7 @@
                         </button>
                     {% endif %}
                 {% endif %}
+                {% endblock condition_section %}
 
                 {% block extra_form_content_after_conditions %}{% endblock %}
             </div>
@@ -492,31 +488,12 @@
         {% else %}
             <div class="flex justify-end p-5 pt-0 gap-2">
                 {% if not form.instance.pk and not duplicate_mode  and save_and_new %}
-                    <button
-                        type="submit"
-                        name="save_and_new"
-                        value="save_and_new"
-                        class="text-sm px-4 py-2 border border-primary-600 rounded-md hover:bg-primary-600 hover:text-[white] transition duration-300 text-primary-600"
-                    >
-                        {% trans "Save & New" %}
-                    </button>
+                    {% btn _("Save & New") variant="outline" type="submit" name="save_and_new" value="save_and_new" hx_indicator="#single-form-save-and-new-spinner" loading_id="single-form-save-and-new-spinner" %}
                 {% endif %}
-                <button
-                    type="submit"
-                    class="text-sm px-4 py-2 bg-primary-600 rounded-md hover:bg-primary-800 transition duration-300 text-[white]"
-                >
-                    <span class="flex items-center gap-2">
-                        <span id="single-form-save-spinner" class="htmx-indicator" style="display: none">
-                            <img
-                                src="{% static 'assets/icons/spinner.svg' %}"
-                                alt="{% trans 'Loading...' %}"
-                                width="25"
-                            >
-                        </span>
-                        {% trans "Save" %}
-                    </span>
-                </button>
+                {% btn type="submit" hx_indicator="#single-form-save-spinner" loading_id="single-form-save-spinner" %}
             </div>
         {% endif %}
     </form>
 </div>
+
+<script src="{% static 'generics/js/file_fields.js' %}"></script>

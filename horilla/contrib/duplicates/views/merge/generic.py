@@ -2,22 +2,23 @@
 
 # Third-party imports (Django)
 from django.contrib import messages
-from django.contrib.auth.mixins import LoginRequiredMixin
-from django.views import View
+
+from horilla.apps import apps
 
 # First party imports (Horilla)
-from horilla.apps import apps
+from horilla.auth.mixins import LoginRequiredMixin
 
 # First party imports (Horilla)
 from horilla.contrib.core.models.base import HorillaContentType
 from horilla.contrib.generics.views import HorillaModalDetailView
 from horilla.db import models
 from horilla.db.models import QuerySet
-from horilla.http import HttpResponse, RedirectResponse
 from horilla.shortcuts import render
 from horilla.urls import reverse_lazy
 from horilla.utils.decorators import htmx_required, method_decorator
 from horilla.utils.translation import gettext_lazy as _
+from horilla.views.generic import View
+from horilla.web import HttpResponse, RedirectResponse
 
 
 @method_decorator(htmx_required, name="dispatch")
@@ -39,11 +40,14 @@ class GenericDuplicateDetailView(LoginRequiredMixin, HorillaModalDetailView):
 
     def dispatch(self, request, *args, **kwargs):
         """Set up model and object before dispatch"""
-        object_id = request.GET.get("object_id")
-        content_type_id = request.GET.get("content_type_id")
+        object_id = kwargs.get("pk") or request.GET.get("object_id")
+        content_type_id = kwargs.get("content_type_id") or request.GET.get(
+            "content_type_id"
+        )
 
         if content_type_id:
-            content_type_id = content_type_id.split("?")[0].split("&")[0]
+            if isinstance(content_type_id, str):
+                content_type_id = content_type_id.split("?")[0].split("&")[0]
             try:
                 content_type_id = int(content_type_id)
             except (ValueError, TypeError):

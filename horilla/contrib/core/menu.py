@@ -1,10 +1,9 @@
 """
-This module registers Floating, Settings, My Settings, and Main Section menus
-for the Horilla Core app.
+This module registers header, settings, and My Settings menus for the Horilla Core app.
 """
 
 from horilla.auth.models import User
-from horilla.menu import my_settings_menu, settings_menu
+from horilla.menu import header_menu, my_settings_menu, settings_menu
 
 # First party imports (Horilla)
 from horilla.urls import reverse_lazy
@@ -12,6 +11,24 @@ from horilla.utils.translation import gettext_lazy as _
 
 # Local imports
 from .models import CustomerRole, Department, PartnerRole, Role, TeamRole
+
+
+@header_menu.register
+class MySettingsLink:
+    """Header account-menu entry for My Settings."""
+
+    title = _("My Settings")
+    url = reverse_lazy("core:my_settings_view")
+    order = 10
+
+
+@header_menu.register
+class LogoutLink:
+    """Header account-menu entry for Logout."""
+
+    title = _("Logout")
+    url = reverse_lazy("core:logout")
+    order = -1
 
 
 @my_settings_menu.register
@@ -22,7 +39,7 @@ class MyProfileSettings:
     url = reverse_lazy("core:my_profile_view")
     hx_select_id = "#my-profile-view"
     active_urls = "core:my_profile_view"
-    permissions = ["core.can_view_profile"]
+    perm = "core.can_view_profile"
     attrs = {
         "hx-boost": "true",
         "hx-target": "#my-settings-content",
@@ -41,6 +58,7 @@ class RegionalFormattingSettings:
     url = reverse_lazy("core:regional_formating_view")
     active_urls = "core:regional_formating_view"
     order = 1
+    perm = "core.can_change_profile"
     attrs = {
         "hx-boost": "true",
         "hx-target": "#my-settings-content",
@@ -75,6 +93,7 @@ class LoginHistorySettings:
     url = reverse_lazy("core:user_login_history_view")
     active_urls = "core:user_login_history_view"
     order = 3
+    perm = ["login_history.view_loginhistory", "login_history.view_own_loginhistory"]
     attrs = {
         "hx-boost": "true",
         "hx-target": "#my-settings-content",
@@ -92,11 +111,30 @@ class HolidaySettings:
     url = reverse_lazy("core:user_holiday_view")
     active_urls = "core:user_holiday_view"
     order = 4
+    perm = ["core.view_holiday", "core.view_own_holiday"]
     attrs = {
         "hx-boost": "true",
         "hx-target": "#my-settings-content",
         "hx-push-url": "true",
         "hx-select": "#user-holiday-view",
+        "hx-select-oob": "#my-settings-sidebar",
+    }
+
+
+@my_settings_menu.register
+class ShiftHourSettings:
+    """My Settings Menu entry for the shift hours assigned to the user."""
+
+    title = _("Shift Hours")
+    url = reverse_lazy("core:user_shift_hour_view")
+    active_urls = "core:user_shift_hour_view"
+    order = 5
+    perm = ["core.view_shifthour", "core.view_own_shifthour"]
+    attrs = {
+        "hx-boost": "true",
+        "hx-target": "#my-settings-content",
+        "hx-push-url": "true",
+        "hx-select": "#user-shift-hour-view",
         "hx-select-oob": "#my-settings-sidebar",
     }
 
@@ -136,6 +174,13 @@ class GeneralSettings:
             "hx-push-url": "true",
             "hx-select": "#permission-view",
             "hx-select-oob": "#settings-sidebar",
+            # Same any-of list the role/permission views are guarded with
+            "perm": [
+                "auth.view_permission",
+                "auth.view_group",
+                "auth.change_permission",
+                "auth.change_group",
+            ],
             "order": 3,
         },
     ]
@@ -150,7 +195,7 @@ class BaseSettings:
     order = 2
     items = [
         {
-            "label": Department()._meta.verbose_name,
+            "label": Department()._meta.verbose_name_plural,
             "url": reverse_lazy("core:department_view"),
             "hx-target": "#settings-content",
             "hx-push-url": "true",
@@ -168,7 +213,7 @@ class BaseSettings:
             "perm": "core.view_company",
         },
         {
-            "label": Role()._meta.verbose_name,
+            "label": Role()._meta.verbose_name_plural,
             "url": reverse_lazy("core:roles_view"),
             "hx-target": "#settings-content",
             "hx-push-url": "true",
@@ -177,7 +222,7 @@ class BaseSettings:
             "perm": "core.view_role",
         },
         {
-            "label": TeamRole()._meta.verbose_name,
+            "label": TeamRole()._meta.verbose_name_plural,
             "url": reverse_lazy("core:team_role_view"),
             "hx-target": "#settings-content",
             "hx-push-url": "true",
@@ -186,7 +231,7 @@ class BaseSettings:
             "perm": "core.view_teamrole",
         },
         {
-            "label": CustomerRole()._meta.verbose_name,
+            "label": CustomerRole()._meta.verbose_name_plural,
             "url": reverse_lazy("core:customer_role_view"),
             "hx-target": "#settings-content",
             "hx-push-url": "true",
@@ -195,7 +240,7 @@ class BaseSettings:
             "perm": "core.view_customerrole",
         },
         {
-            "label": PartnerRole()._meta.verbose_name,
+            "label": PartnerRole()._meta.verbose_name_plural,
             "url": reverse_lazy("core:partner_role_view"),
             "hx-target": "#settings-content",
             "hx-push-url": "true",
@@ -259,7 +304,7 @@ class AboutSystemSettings:
             "hx-push-url": "true",
             "hx-select": "#version-info-view",
             "hx-select-oob": "#settings-sidebar",
-            "perm": "core.view_recyclebin",
+            "perm": "core.can_view_horilla_about_system",
         }
     ]
 

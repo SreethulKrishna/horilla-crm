@@ -5,18 +5,15 @@ from functools import cached_property
 
 # Third-party imports (Django)
 from django.contrib import messages
-from django.contrib.auth.mixins import LoginRequiredMixin
 from django.template.loader import render_to_string
-from django.views.generic import TemplateView
 
+# First party imports (Horilla)
+from horilla.auth.mixins import LoginRequiredMixin
 from horilla.contrib.generics.views import (
     HorillaSingleDeleteView,
     HorillaSingleFormView,
 )
 from horilla.contrib.mail.models import HorillaMailConfiguration
-
-# First party imports (Horilla)
-from horilla.http import Http404, HttpResponse
 from horilla.shortcuts import get_object_or_404
 from horilla.urls import reverse_lazy
 from horilla.utils.decorators import (
@@ -25,6 +22,8 @@ from horilla.utils.decorators import (
     permission_required_or_denied,
 )
 from horilla.utils.translation import gettext_lazy as _
+from horilla.views.generic import TemplateView
+from horilla.web import HttpResponse, ScriptResponse
 
 # Local imports
 from ..forms import CadenceFollowUpForm
@@ -32,9 +31,6 @@ from ..models import Cadence, CadenceFollowUp
 
 
 @method_decorator(htmx_required, name="dispatch")
-@method_decorator(
-    permission_required_or_denied(["cadences.add_cadence"]), name="dispatch"
-)
 class CadenceFollowUpCreateView(LoginRequiredMixin, HorillaSingleFormView):
     """Create follow-up item for a cadence."""
 
@@ -45,23 +41,31 @@ class CadenceFollowUpCreateView(LoginRequiredMixin, HorillaSingleFormView):
     view_id = "cadence-followup-form"
     hidden_fields = ["followup_number", "branch_from"]
 
+    @property
+    def permission_required(self):
+        """
+        CadenceFollowUp is permission-exempt, so the generic form's own check would
+        look for a follow-up permission that doesn't exist. Follow-ups follow the
+        cadence: adding one needs add, editing one needs change.
+        """
+        if self.kwargs.get("pk"):
+            return ["cadences.change_cadence"]
+        return ["cadences.add_cadence"]
+
     def dispatch(self, request, *args, **kwargs):
         cadence_pk = kwargs.get("cadence_pk")
         if cadence_pk is not None:
             try:
-                cadence = get_object_or_404(Cadence, pk=cadence_pk)
+                _cadence = get_object_or_404(Cadence, pk=cadence_pk)
             except Exception as e:
                 messages.error(request, str(e))
-                return HttpResponse(
-                    "<script>$('#reloadButton').click();closeModal();</script>"
-                )
+                return ScriptResponse(reload=True, close=True)
+
         try:
             return super().dispatch(request, *args, **kwargs)
         except ValueError as e:
             messages.error(request, str(e))
-            return HttpResponse(
-                "<script>$('#reloadButton').click();closeModal();</script>"
-            )
+            return ScriptResponse(reload=True, close=True)
 
     @staticmethod
     def _has_outgoing_mail_server(cadence):
@@ -81,9 +85,7 @@ class CadenceFollowUpCreateView(LoginRequiredMixin, HorillaSingleFormView):
             messages.error(request, str(e))
             return (
                 None,
-                HttpResponse(
-                    "<script>$('#reloadButton').click();closeModal();</script>"
-                ),
+                ScriptResponse(reload=True, close=True),
             )
         return not self._has_outgoing_mail_server(cadence)
 
@@ -106,6 +108,7 @@ class CadenceFollowUpCreateView(LoginRequiredMixin, HorillaSingleFormView):
         return response
 
     def get_initial(self):
+        """Set initial cadence and follow-up fields from URL when creating a follow-up."""
         initial = super().get_initial()
         if self.kwargs.get("pk"):
             return initial
@@ -148,16 +151,12 @@ class CadenceFollowUpCreateView(LoginRequiredMixin, HorillaSingleFormView):
 
     def form_valid(self, form):
         super().form_valid(form)
-        return HttpResponse("<script>closeModal();$('#reloadButton').click();</script>")
+        return ScriptResponse(close=True, reload=True)
 
 
 @method_decorator(htmx_required, name="dispatch")
 @method_decorator(
-    permission_required_or_denied(
-        [
-            "cadences.delete_cadencefollowup",
-        ]
-    ),
+    permission_required_or_denied(["cadences.delete_cadence"]),
     name="dispatch",
 )
 class CadenceFollowUpDeleteView(LoginRequiredMixin, HorillaSingleDeleteView):
@@ -175,9 +174,7 @@ class CadenceFollowUpDeleteView(LoginRequiredMixin, HorillaSingleDeleteView):
                     "Remove or reassign follow-ups in later stages before deleting this step."
                 ),
             )
-            return HttpResponse(
-                "<script>closeModal();$('#reloadButton').click();$('#reloadMessagesButton').click();</script>"
-            )
+            return ScriptResponse(close=True, reload=True, msgs=True)
         return None
 
     def get(self, request, *args, **kwargs):
@@ -185,8 +182,8 @@ class CadenceFollowUpDeleteView(LoginRequiredMixin, HorillaSingleDeleteView):
             self.object = self.get_object()
         except Exception as e:
             messages.error(self.request, str(e))
-            return HttpResponse(
-                "<script>$('#reloadButton').click();$('#reloadMessagesButton').click();closeDeleteModeModal();closeModal();</script>"
+            return ScriptResponse(
+                reload=True, msgs=True, extra="closeDeleteModeModal();", close=True
             )
         blocked = self._block_if_has_branch_children()
         if blocked is not None:
@@ -196,8 +193,11 @@ class CadenceFollowUpDeleteView(LoginRequiredMixin, HorillaSingleDeleteView):
     def post(self, request, *args, **kwargs):
         try:
             self.object = self.get_object()
-        except Http404:
-            raise
+        except Exception as e:
+            messages.error(self.request, str(e))
+            return ScriptResponse(
+                reload=True, msgs=True, extra="closeDeleteModeModal();", close=True
+            )
         blocked = self._block_if_has_branch_children()
         if blocked is not None:
             return blocked
@@ -216,7 +216,16 @@ class CadenceFollowupDoThisValueFieldView(LoginRequiredMixin, TemplateView):
 
     template_name = "partials/cadence_followup_do_this_value_field.html"
 
+    def dispatch(self, request, *args, **kwargs):
+        """Show the form's error (e.g. an invalid follow-up number) and close."""
+        try:
+            return super().dispatch(request, *args, **kwargs)
+        except ValueError as e:
+            messages.error(request, str(e))
+            return ScriptResponse(reload=True, close=True)
+
     def get_context_data(self, **kwargs):
+        """Build form context for the do_this_value field partial."""
         context = super().get_context_data(**kwargs)
         form = CadenceFollowUpForm(
             initial=self.request.GET.dict() if self.request.GET else None

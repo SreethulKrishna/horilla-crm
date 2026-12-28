@@ -3,9 +3,8 @@ This module registers Floating, Settings, My Settings, and Main Section menus
 for the Horilla CRM Forecast app
 """
 
+# First party imports (Horilla)
 from horilla.menu import MAIN_CONTENT_HX_ATTRS, settings_menu, sub_section_menu
-
-# First-party / Horilla imports
 from horilla.urls import reverse_lazy
 from horilla.utils.translation import gettext_lazy as _
 
@@ -48,7 +47,7 @@ class ForecastSettings:
     order = 6
     items = [
         {
-            "label": ForecastType()._meta.verbose_name,
+            "label": ForecastType()._meta.verbose_name_plural,
             "url": reverse_lazy("forecast:forecast_type_view"),
             "hx-target": "#settings-content",
             "hx-push-url": "true",
@@ -57,7 +56,7 @@ class ForecastSettings:
             "perm": "forecast.view_forecasttype",
         },
         {
-            "label": ForecastTarget()._meta.verbose_name,
+            "label": ForecastTarget()._meta.verbose_name_plural,
             "url": reverse_lazy("forecast:forecast_target_view"),
             "hx-target": "#settings-content",
             "hx-push-url": "true",

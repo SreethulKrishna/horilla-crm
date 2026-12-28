@@ -1,16 +1,22 @@
-{% load i18n %}
-
-<div id="mail_template_container" class="flex flex-col" {% if notify_method != 'email' and notify_method != 'both' %}style="display:none"{% endif %}>
+<div
+    id="mail_template_container"
+    class="flex flex-col"
+    {% if notify_method != 'email' and notify_method != 'both' %}
+        style="display: none"
+    {% endif %}
+>
     <div class="flex justify-between items-center mb-1">
-        <label for="id_mail_template" class="text-xs text-color-600">{% trans "Mail Template" %}</label>
+        <label for="id_mail_template" class="text-xs font-semibold text-color-600">{% trans "Mail Template" %}</label>
     </div>
     <div class="relative">
         <select
             name="mail_template"
             id="id_mail_template"
             class="js-example-basic-single headselect"
+            data-placeholder="{% trans "Select Mail Template" %}"
+            data-allow-clear="true"
         >
-            <option value="">{% trans "Select Mail Template" %}</option>
+            <option value="" data-hide-in-list>---------</option>
             {% for tmpl in mail_templates %}
                 <option value="{{ tmpl.pk }}" {% if selected_mail == tmpl.pk|stringformat:"s" %}selected{% endif %}>
                     {{ tmpl }}
@@ -20,22 +26,39 @@
     </div>
 </div>
 
-<div id="notification_template_container" class="flex flex-col" hx-swap-oob="outerHTML" {% if notify_method != 'notification' and notify_method != 'both' %}style="display:none"{% endif %}>
+<div
+    id="notification_template_container"
+    class="flex flex-col"
+    hx-swap-oob="outerHTML"
+    {% if notify_method != 'notification' and notify_method != 'both' %}
+        style="display: none"
+    {% endif %}
+>
     <div class="flex justify-between items-center mb-1">
-        <label for="id_notification_template" class="text-xs text-color-600">{% trans "Notification Template" %}</label>
+        <label for="id_notification_template" class="text-xs font-semibold text-color-600">{% trans "Notification Template" %}</label>
     </div>
     <div class="relative">
         <select
             name="notification_template"
             id="id_notification_template"
             class="js-example-basic-single headselect"
+            data-placeholder="{% trans "Select Notification Template" %}"
+            data-allow-clear="true"
         >
-            <option value="">{% trans "Select Notification Template" %}</option>
+            <option value="" data-hide-in-list>---------</option>
             {% for tmpl in notification_templates %}
-                <option value="{{ tmpl.pk }}" {% if selected_notification == tmpl.pk|stringformat:"s" %}selected{% endif %}>
+                <option
+                    value="{{ tmpl.pk }}"
+                    {% if selected_notification == tmpl.pk|stringformat:"s" %}
+                        selected
+                    {% endif %}
+                >
                     {{ tmpl }}
                 </option>
             {% endfor %}
         </select>
     </div>
 </div>
+{% if show_mail_config_popup %}
+    {% include "lead_assignment_rule/mail_config_popup.html" %}
+{% endif %}

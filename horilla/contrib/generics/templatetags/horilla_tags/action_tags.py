@@ -83,7 +83,7 @@ def get_intermediate_instance(action, related_obj, request):
 
     Args:
         action: Action dictionary with intermediate_model config
-        related_obj: The related model instance (e.g., Campaign)
+        related_obj: The related model instance (e.g., Department)
         request: The request object to get parent object ID
 
     Returns:
@@ -98,6 +98,8 @@ def get_intermediate_instance(action, related_obj, request):
         parent_id = None
         if hasattr(request, "resolver_match") and request.resolver_match:
             parent_id = request.resolver_match.kwargs.get("pk")
+        if not parent_id:
+            parent_id = request.GET.get("object_id")
 
         if not parent_id:
             return None
@@ -221,8 +223,11 @@ def has_action_permission(action, context):
             if hasattr(target_obj, owner_method):
                 method = getattr(target_obj, owner_method)
                 if callable(method):
-                    is_owner = method(user)
-                    if is_owner and user.has_perm(own_perm):
+                    # owner_method grants (e.g. per-record team access levels)
+                    # are an explicit, granular permission in their own right,
+                    # not just an ownership marker -- unlike owner_field, they
+                    # don't additionally require the role-level own_permission.
+                    if method(user):
                         return True
             else:
                 raise ValueError(
@@ -230,16 +235,25 @@ def has_action_permission(action, context):
                 )
 
         elif owner_field:
+            from horilla.contrib.core.utils import get_allowed_user_ids
+
+            allowed_ids = get_allowed_user_ids(user)
             owner_fields = (
                 owner_field if isinstance(owner_field, list) else [owner_field]
             )
 
             for field in owner_fields:
                 owner = getattr(target_obj, field, None)
-                if owner == user:
-                    if user.has_perm(own_perm):
+                if owner is not None:
+                    if hasattr(owner, "all"):
+                        if any(m.pk in allowed_ids for m in owner.all()):
+                            if user.has_perm(own_perm):
+                                return True
+                    elif hasattr(owner, "pk"):
+                        if owner.pk in allowed_ids and user.has_perm(own_perm):
+                            return True
+                    elif owner in allowed_ids and user.has_perm(own_perm):
                         return True
-                    break
 
     return False
 
@@ -247,16 +261,15 @@ def has_action_permission(action, context):
 @register.simple_tag(takes_context=True)
 def filter_actions_by_permission(context, actions, data):
     """
-    Filter actions based on user permissions.
-    Supports intermediate model lookups automatically.
+    Return only the actions the user is authorized to perform on ``data``,
+    excluding any whose `hidden_if(data)` callable returns True.
+    Actions without any permission config are always shown as enabled.
 
-    Args:
-        context: Template context
-        actions: List of action dicts
-        data: The object being acted upon
-
-    Returns:
-        list: Filtered list of actions user has permission for
+    Menu-style renderers (dropdown/kebab lists in detail_view.html,
+    card_view_cards.html, kanban_items.html) render straight off this
+    result without going through render_action_button, so hidden_if must
+    be honored here too — not just in render_action_button — or a hidden
+    action would still appear in those menus.
     """
     request = context.get("request")
     user = request.user if request else None
@@ -264,9 +277,13 @@ def filter_actions_by_permission(context, actions, data):
     if not user:
         return []
 
-    filtered_actions = []
+    result = []
 
     for action in actions:
+        hidden_if = action.get("hidden_if")
+        if callable(hidden_if) and hidden_if(data):
+            continue
+
         action_context = {
             "user": user,
             "object": data,
@@ -279,54 +296,200 @@ def filter_actions_by_permission(context, actions, data):
                 action_context["intermediate_object"] = intermediate_obj
 
         if has_action_permission(action, action_context):
-            filtered_actions.append(action)
+            result.append(action)
 
-    return filtered_actions
+    return result
+
+
+@register.simple_tag(takes_context=True)
+def resolve_row_actions(context, actions, data, queryset):
+    """
+    Return every action not explicitly hidden for ``data``, decorated so
+    render_action_button shows it disabled when the user isn't authorized
+    for this particular row.
+
+    An action is dropped entirely (not even shown disabled) only when no
+    object in ``queryset`` grants it to the current user -- e.g. a Delete
+    icon nobody in the current page can ever use. Otherwise, if at least
+    one row in the queryset allows it, the action is shown on every row,
+    disabled on rows lacking permission, so the action column stays
+    visually consistent instead of icons shifting per row.
+    """
+    request = context.get("request")
+    user = request.user if request else None
+
+    if not user or not actions:
+        return []
+
+    result = []
+    for action in actions:
+        hidden_if = action.get("hidden_if")
+        if callable(hidden_if) and hidden_if(data):
+            continue
+
+        # Disabled on every row of the page: nobody can use it here, so it is
+        # not drawn at all (otherwise a column of greyed-out icons).
+        if _disabled_on_every_row(action, queryset, request):
+            continue
+
+        action_context = {"user": user, "object": data}
+        intermediate_model_name = action.get("intermediate_model")
+        if intermediate_model_name:
+            intermediate_obj = get_intermediate_instance(action, data, request)
+            if intermediate_obj:
+                action_context["intermediate_object"] = intermediate_obj
+
+        if has_action_permission(action, action_context):
+            result.append(action)
+            continue
+
+        if not _any_row_allows(action, user, queryset, request):
+            continue
+
+        disabled_action = dict(action)
+        disabled_action["disabled_if"] = lambda obj: True
+        result.append(disabled_action)
+
+    return result
+
+
+def _disabled_on_every_row(action, queryset, request):
+    """True if ``action``'s ``disabled_if`` is true for every object in ``queryset``.
+
+    Cached on the request: the answer is the same for every row of one render.
+    """
+    disabled_if = action.get("disabled_if")
+    if action.get("keep_disabled") or not callable(disabled_if) or queryset is None:
+        return False
+    cache = None
+    key = (id(action), id(queryset))
+    if request is not None:
+        cache = getattr(request, "_disabled_on_every_row_cache", None)
+        if cache is None:
+            cache = {}
+            request._disabled_on_every_row_cache = cache
+        if key in cache:
+            return cache[key]
+    result = all(disabled_if(obj) for obj in queryset)
+    if cache is not None:
+        cache[key] = result
+    return result
+
+
+def _any_row_allows(action, user, queryset, request):
+    """True if at least one object in ``queryset`` grants ``action`` to ``user``.
+
+    Called once per row for any action the row itself doesn't pass (see
+    resolve_row_actions), but the answer only depends on (action, queryset,
+    user) -- the same triple for every row in one render -- so it's cached
+    on the request to avoid rescanning the whole page queryset per row.
+    """
+    if user.is_superuser or not (
+        action.get("permission")
+        or action.get("own_permission")
+        or action.get("owner_field")
+        or action.get("owner_method")
+    ):
+        return True
+
+    if action.get("permission") and user.has_perm(action["permission"]):
+        return True
+
+    if queryset is None:
+        return False
+
+    cache = None
+    cache_key = None
+    if request is not None:
+        cache = getattr(request, "_any_row_allows_cache", None)
+        if cache is None:
+            cache = {}
+            request._any_row_allows_cache = cache
+        cache_key = (id(action), id(queryset), user.pk)
+        if cache_key in cache:
+            return cache[cache_key]
+
+    result = False
+    for obj in queryset:
+        action_context = {"user": user, "object": obj}
+        intermediate_model_name = action.get("intermediate_model")
+        if intermediate_model_name:
+            intermediate_obj = get_intermediate_instance(action, obj, request)
+            if intermediate_obj:
+                action_context["intermediate_object"] = intermediate_obj
+        if has_action_permission(action, action_context):
+            result = True
+            break
+
+    if cache_key is not None:
+        cache[cache_key] = result
+
+    return result
+
+
+def _action_shown_on_any_row(action, user, queryset, request):
+    """True if ``action`` would render on at least one row of ``queryset``.
+
+    Mirrors what the row cells do: a row hides the action when ``hidden_if``
+    is true for it, and otherwise shows it when the user is authorized for
+    that row (see ``_any_row_allows`` for the page-wide, cached check).
+    """
+    # A row either hides the action or shows it disabled; when that is true for
+    # every row nobody can use it, so it does not count towards the column.
+    for key in ("hidden_if", "disabled_if"):
+        cond = action.get(key)
+        if callable(cond) and queryset is not None:
+            if all(cond(obj) for obj in queryset):
+                return False
+    return _any_row_allows(action, user, queryset, request)
 
 
 @register.simple_tag(takes_context=True)
 def has_any_actions_for_queryset(context, actions, queryset):
     """
-    Check if any object in the queryset has at least one allowed action.
-    Used to determine if the Actions column should be shown in the table header.
-    Supports intermediate model permission checks automatically.
+    Decide whether the Actions column header should be shown: True only when
+    at least one row in ``queryset`` would actually render one of ``actions``
+    for the current user.
+
+    Holding a permission is not enough on its own. A user with only an
+    ``own_permission`` (e.g. ``delete_own``) sees no action on records they
+    don't own, so every row cell would be empty; the header must be hidden in
+    that case too, otherwise an empty "Actions" column is left behind.
 
     Args:
         context: template context with request
         actions: list of action dicts
-        queryset: queryset of objects to check
+        queryset: the page's objects, checked per row for ownership,
+            ``owner_method`` and ``hidden_if``
 
     Returns:
-        bool: True if at least one object has at least one allowed action
+        bool: True if at least one action is shown on at least one row
     """
     request = context.get("request")
     user = request.user if request else None
 
+    if not user or not actions:
+        return False
+
+    return any(
+        _action_shown_on_any_row(action, user, queryset, request) for action in actions
+    )
+
+
+@register.simple_tag(takes_context=True)
+def col_attr_has_permission(context, col_attrs_for_field, data):
+    """
+    Return True if the user has permission to use this col_attr link on ``data``.
+
+    Unlike filter_actions_by_permission (which always returns a non-empty list),
+    this tag returns a plain boolean so the template can decide whether to render
+    the HTMX link attrs or leave the cell as plain text.
+    """
+    request = context.get("request")
+    user = request.user if request else None
     if not user:
         return False
-
-    if not actions:
-        return False
-
-    for action in actions:
-        perm = action.get("permission")
-        if perm and user.has_perm(perm):
-            return True
-
-    sample_size = min(10, queryset.count())
-    sample_queryset = queryset[:sample_size]
-
-    for obj in sample_queryset:
-        action_context = {"user": user, "object": obj}
-
-        for action in actions:
-            intermediate_model_name = action.get("intermediate_model")
-            if intermediate_model_name:
-                intermediate_obj = get_intermediate_instance(action, obj, request)
-                if intermediate_obj:
-                    action_context["intermediate_object"] = intermediate_obj
-
-            if has_action_permission(action, action_context):
-                return True
-
-    return False
+    if not isinstance(col_attrs_for_field, dict):
+        return True
+    action_context = {"user": user, "object": data}
+    return has_action_permission(col_attrs_for_field, action_context)

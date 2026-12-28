@@ -4,30 +4,32 @@ It also includes related models for managing field-level permissions and company
 """
 
 # Standard library imports
+import re
 from collections.abc import Iterable
 
 # Django imports
 from django.conf import settings
 from django.contrib.auth.models import AbstractUser, UserManager
-from django.utils import timezone
-from django.utils.html import format_html
 
 # Third-party imports (Django)
 from django_countries.fields import CountryField
 
 from horilla.contrib.utils.methods import render_template
 from horilla.core.exceptions import ValidationError
+from horilla.db import models
+from horilla.registry.permission_registry import permission_exempt_model
+from horilla.urls import reverse_lazy
 
 # First party imports (Horilla)
-from horilla.db import models
-from horilla.urls import reverse_lazy
+from horilla.utils import timezone
 from horilla.utils.choices import (
     DATE_FORMAT_CHOICES,
     DATETIME_FORMAT_CHOICES,
-    NUMBER_GROUPING_CHOICES,
+    NUMBER_FORMAT_CHOICES,
     TIME_FORMAT_CHOICES,
     TIMEZONE_CHOICES,
 )
+from horilla.utils.html import format_html
 from horilla.utils.translation import gettext_lazy as _
 from horilla.utils.upload import upload_path
 
@@ -45,6 +47,37 @@ class HorillaUser(AbstractUser):
     such as profile image, contact details, and organizational settings.
     Users can set their language, time zone, currency, and formatting preferences to personalize their experience.
     """
+
+    # Besides the name and ID, a data import can find a user by these
+    IMPORT_MATCH_FIELDS = ("username", "email")
+
+    # Icons shown beside values on kanban and card views
+    FIELD_ICONS = {
+        "role": "fa-user-shield",
+        "email": "fa-envelope",
+        "contact_number": "fa-phone",
+        "city": "fa-location-dot",
+        "last_login": "fa-clock-rotate-left",
+        "is_superuser": "fa-user-shield",
+        "username": "fa-at",
+        "first_name": "fa-user",
+        "last_name": "fa-user",
+        "is_staff": "fa-user-gear",
+        "date_joined": "fa-calendar-plus",
+        "profile": "fa-image",
+        "country": "fa-flag",
+        "state": "fa-location-dot",
+        "zip_code": "fa-location-dot",
+        "department": "fa-building-user",
+        "language": "fa-language",
+        "time_zone": "fa-globe",
+        "currency": "fa-coins",
+        "time_format": "fa-clock",
+        "date_format": "fa-calendar-day",
+        "date_time_format": "fa-calendar-days",
+        "number_format": "fa-hashtag",
+        "groups": "fa-users-gear",
+    }
 
     profile = models.ImageField(
         upload_to=upload_path,
@@ -134,12 +167,12 @@ class HorillaUser(AbstractUser):
         help_text=_("Select your preferred date time format."),
         verbose_name=_("Date Time Format"),
     )
-    number_grouping = models.CharField(
+    number_format = models.CharField(
         max_length=20,
-        choices=NUMBER_GROUPING_CHOICES,
-        default="0",
-        help_text=_("Select your preferred number grouping format."),
-        verbose_name=_("Number Grouping"),
+        choices=NUMBER_FORMAT_CHOICES,
+        default="western_format",
+        help_text=_("Select your preferred number format."),
+        verbose_name=_("Number Format"),
     )
     created_at = models.DateTimeField(
         default=timezone.now, verbose_name=_("Created At")
@@ -198,7 +231,7 @@ class HorillaUser(AbstractUser):
         """
         This method to get edit url for user
         """
-        return reverse_lazy("core:user_edit_form", kwargs={"pk": self.pk})
+        return reverse_lazy("core:user_edit_single_form", kwargs={"pk": self.pk})
 
     def get_detail_view_url(self):
         """
@@ -214,24 +247,21 @@ class HorillaUser(AbstractUser):
 
     def get_avatar(self):
         """
-        Method will retun the api to the avatar or path to the profile image
+        Method will return the path to the profile image, or a generated avatar API URL.
         """
-        url = f"https://ui-avatars.com/api/?name={self.first_name}&background=random"
-        return url
+        try:
+            if self.profile and getattr(self.profile, "name", None):
+                return self.profile.url
+        except (ValueError, OSError):
+            pass
+        return f"https://ui-avatars.com/api/?name={self.first_name}&background=random"
 
     def get_avatar_with_name(self):
         """
         Returns HTML to render profile image and full name (first + last name).
         Safe for export: no file on profile ImageField will not raise.
         """
-        try:
-            image_url = (
-                self.profile.url
-                if self.profile and getattr(self.profile, "name", None)
-                else self.get_avatar()
-            )
-        except (ValueError, OSError):
-            image_url = self.get_avatar()
+        image_url = self.get_avatar()
         full_name = (f"{self.first_name} {self.last_name}").strip() or getattr(
             self, "username", ""
         )
@@ -289,7 +319,8 @@ class HorillaUser(AbstractUser):
             self.username = self.email
 
         if not self.password and self.contact_number:
-            self.set_password(self.contact_number)
+            digits_only = re.sub(r"\D", "", self.contact_number)
+            self.set_password(digits_only or self.contact_number)
 
         super().save(*args, **kwargs)
 
@@ -338,6 +369,7 @@ class HorillaUserProfile(models.Model):
         verbose_name = _("User Profile")
 
 
+@permission_exempt_model
 class FieldPermission(models.Model):
     """
     Model to store field-level permissions for users and roles
@@ -397,6 +429,6 @@ class FieldPermission(models.Model):
         """Ensure either user or role is set, but not both."""
         # Ensure either user or role is set, but not both
         if not self.user and not self.role:
-            raise ValidationError("Either user or role must be set")
+            raise ValidationError(_("Either user or role must be set"))
         if self.user and self.role:
-            raise ValidationError("Cannot set both user and role")
+            raise ValidationError(_("Cannot set both user and role"))

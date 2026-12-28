@@ -2,13 +2,18 @@
 Serializers for horilla_crm.contacts models
 """
 
+# Third-party imports (other)
 from rest_framework import serializers
 
+# First party imports (Horilla)
+from horilla.api.mixins import CompanyScopedSerializerMixin
 from horilla.contrib.core.api.serializers import HorillaUserSerializer
+
+# Local imports
 from horilla_crm.contacts.models import Contact
 
 
-class ContactSerializer(serializers.ModelSerializer):
+class ContactSerializer(CompanyScopedSerializerMixin, serializers.ModelSerializer):
     """Serializer for Contact model"""
 
     contact_owner_details = HorillaUserSerializer(
@@ -17,6 +22,8 @@ class ContactSerializer(serializers.ModelSerializer):
     parent_contact_details = serializers.SerializerMethodField()
 
     class Meta:
+        """Meta options for ContactSerializer."""
+
         model = Contact
         fields = "__all__"
 

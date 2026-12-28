@@ -12,16 +12,19 @@ from django import forms
 from django.template.loader import render_to_string
 
 from horilla.contrib.core.mixins import OwnerQuerysetMixin
-from horilla.contrib.utils.middlewares import _thread_local
-from horilla.core.exceptions import FieldDoesNotExist
+from horilla.contrib.utils.middlewares import get_active_company
+from horilla.core.exceptions import FieldDoesNotExist, ValidationError
 
 # First party imports (Horilla)
 from horilla.db import models
-from horilla.http import HttpResponse, QueryDict
 from horilla.utils.translation import gettext_lazy as _
+from horilla.web import HttpResponse, QueryDict
 
 from ...forms import HORILLA_FORM_EXCLUDE, HorillaModelForm
-from ...forms.condition_fields import get_model_field_choices
+from ...forms.condition_fields import (
+    get_extension_field_choices_for_model_name,
+    get_model_field_choices,
+)
 
 # Local imports
 from ..helpers import GetFieldValueWidgetView
@@ -85,6 +88,7 @@ def get_dynamic_form_class(view):
     full_width_fields = view.full_width_fields or []
     dynamic_create_fields = view.dynamic_create_fields or []
     hidden_fields = getattr(view, "hidden_fields", [])
+    unrestricted_fields = list(getattr(view, "unrestricted_fields", None) or [])
     condition_fields = view.condition_fields or []
     condition_model = view.condition_model
     condition_field_choices = view.condition_field_choices or {}
@@ -120,6 +124,8 @@ def get_dynamic_form_class(view):
             kwargs["dynamic_create_fields"] = dynamic_create_fields
             kwargs["full_width_fields"] = full_width_fields
             kwargs["hidden_fields"] = hidden_fields
+            if unrestricted_fields:
+                kwargs["unrestricted_fields"] = unrestricted_fields
             kwargs["condition_fields"] = condition_fields
             kwargs["condition_model"] = condition_model
             kwargs["condition_field_choices"] = condition_field_choices
@@ -176,7 +182,7 @@ def get_dynamic_form_class(view):
                         cleaned_data[field_name] = original_value
                         self.add_error(
                             field_name,
-                            forms.ValidationError(
+                            ValidationError(
                                 _("This field is read-only and cannot be modified."),
                                 code="readonly_field",
                             ),
@@ -393,12 +399,28 @@ def get_model_name_from_content_type(view, request=None):
     return model_name
 
 
+def _condition_source(view):
+    """The request data carrying condition rows: POST on submit, or GET when the form
+    is reloaded through HTMX with the whole form included (e.g. trigger change)."""
+    request = view.request
+    if request.method == "POST":
+        return request.POST
+    if request.method == "GET" and view.condition_fields:
+        for key in request.GET:
+            for field_name in view.condition_fields:
+                prefix = f"{field_name}_"
+                if key.startswith(prefix) and key[len(prefix) :].isdigit():
+                    return request.GET
+    return None
+
+
 def get_submitted_condition_data(view):
-    """Extract condition field data from submitted form data (POST)."""
+    """Extract condition field data from submitted form data (POST, or an HTMX GET reload)."""
     condition_data = {}
-    if view.condition_fields and view.request.method == "POST":
+    source = _condition_source(view)
+    if view.condition_fields and source is not None:
         row_ids = set()
-        for key in view.request.POST:
+        for key in source:
             for field_name in view.condition_fields:
                 if key.startswith(f"{field_name}_") and key != field_name:
                     try:
@@ -412,16 +434,14 @@ def get_submitted_condition_data(view):
             for field_name in view.condition_fields:
                 param_key = f"{field_name}_{row_id}"
                 if field_name == "value":
-                    values = view.request.POST.getlist(param_key)
+                    values = source.getlist(param_key)
                     condition_data[row_id][field_name] = (
                         ",".join(str(v) for v in values if v)
                         if values
-                        else view.request.POST.get(param_key, "")
+                        else source.get(param_key, "")
                     )
                 else:
-                    condition_data[row_id][field_name] = view.request.POST.get(
-                        param_key, ""
-                    )
+                    condition_data[row_id][field_name] = source.get(param_key, "")
     return condition_data
 
 
@@ -505,9 +525,9 @@ def add_condition_row(view, request):
         and hasattr(form, "_get_model_field_choices")
     ):
         form.model_name = model_name
-        form.condition_field_choices["field"] = form._get_model_field_choices(
-            model_name
-        )
+        form.condition_field_choices["field"] = list(
+            form._get_model_field_choices(model_name)
+        ) + get_extension_field_choices_for_model_name(model_name)
         if "field" in form.fields:
             form.fields["field"].choices = form.condition_field_choices["field"]
 
@@ -726,11 +746,7 @@ def save_conditions(view, form=None):
             if hasattr(view.condition_model, "order"):
                 create_kwargs["order"] = row_data.get("order", order)
             if hasattr(view.condition_model, "company"):
-                create_kwargs["company"] = (
-                    getattr(_thread_local, "request", None).active_company
-                    if hasattr(_thread_local, "request")
-                    else view.request.user.company
-                )
+                create_kwargs["company"] = get_active_company(view.request)
             if hasattr(view.condition_model, "created_by"):
                 create_kwargs["created_by"] = view.request.user
             if hasattr(view.condition_model, "updated_by"):
@@ -740,19 +756,86 @@ def save_conditions(view, form=None):
     return has_errors
 
 
+def _build_submitted_value_widgets(view, context):
+    """On a re-rendered POST (form error), rebuild each row's value widget from the
+    submitted field/operator/value so it isn't lost or reset to a plain input."""
+    submitted = context.get("submitted_condition_data")
+    post = _condition_source(view)
+    if post is None or not submitted:
+        return False
+    form = context.get("form")
+    model_name = getattr(form, "model_name", None) or get_model_name_from_content_type(
+        view, view.request
+    )
+    if not model_name:
+        model_name = post.get("model_name") or None
+    if not model_name and view.model:
+        model_name = view.model._meta.model_name
+    if not model_name:
+        return False
+    # A GET reload (module or trigger changed) carries the old rows along. Rows whose
+    # field no longer exists on the new module are cleared (row 0) or dropped, so a
+    # stale operator/value isn't shown against an empty field.
+    if view.request.method == "GET":
+        choices = getattr(form, "condition_field_choices", None) or {}
+        valid_fields = {c[0] for c in choices.get("field", []) if c[0]}
+        if not valid_fields:
+            # The form may not carry the new module's field list yet; ask the model.
+            valid_fields = {
+                c[0]
+                for c in list(get_model_field_choices(None, model_name))
+                + list(get_extension_field_choices_for_model_name(model_name))
+                if c[0]
+            }
+        if valid_fields:
+            for row_id in list(submitted.keys()):
+                row = submitted[row_id]
+                if row.get("field") and row["field"] in valid_fields:
+                    continue
+                if row_id == "0":
+                    for key in row:
+                        if key != "logical_operator":
+                            row[key] = ""
+                else:
+                    del submitted[row_id]
+
+    widget_view = GetFieldValueWidgetView()
+    for row_id, row in submitted.items():
+        field_value = row.get("field")
+        if not field_value:
+            continue
+        operator = row.get("operator", "")
+        value = row.get("value", "")
+        if operator == "between":
+            start = post.get(f"value_start_{row_id}", "").strip()
+            end = post.get(f"value_end_{row_id}", "").strip()
+            if start or end:
+                value = f"{start},{end}"
+                row["value"] = value
+        widget_html = widget_view._get_value_widget_html(
+            field_value, model_name, row_id, value, operator
+        )
+        if widget_html:
+            context[f"value_widget_html_{row_id}"] = widget_html
+    return True
+
+
 def build_condition_context(view, context):
     """
     Add condition-related keys to context: existing_conditions, condition_field_choices,
     submitted_condition_data (with value_widget_htmls), condition_row_count.
     Mutates context in place.
     """
+    rebuilt_from_post = _build_submitted_value_widgets(view, context)
     if not (
         view.kwargs.get("pk")
         and hasattr(view, "object")
         and view.object
         and view.condition_fields
     ):
-        if view.request.method == "POST" and context.get("submitted_condition_data"):
+        if _condition_source(view) is not None and context.get(
+            "submitted_condition_data"
+        ):
             max_row_id = max(
                 [
                     int(rid)
@@ -774,7 +857,7 @@ def build_condition_context(view, context):
     if form and hasattr(form, "condition_field_choices"):
         context["condition_field_choices"] = form.condition_field_choices
 
-    if existing_conditions and existing_conditions.exists():
+    if not rebuilt_from_post and existing_conditions and existing_conditions.exists():
         if not context.get("submitted_condition_data"):
             context["submitted_condition_data"] = {}
         value_widget_htmls = {}
@@ -807,7 +890,7 @@ def build_condition_context(view, context):
             context["submitted_condition_data"][row_id] = condition_dict
         context.update(value_widget_htmls)
 
-    if view.request.method == "POST" and context.get("submitted_condition_data"):
+    if _condition_source(view) is not None and context.get("submitted_condition_data"):
         max_row_id = max(
             [
                 int(rid)

@@ -1,15 +1,18 @@
 """Views for displaying version information of Horilla and its modules."""
 
-# Third-party imports (Django)
-from django.contrib.auth.mixins import LoginRequiredMixin
-from django.views.generic import TemplateView
-
 # First party imports (Horilla)
-from horilla.http import Http404
+from horilla.auth.mixins import LoginRequiredMixin
 from horilla.shortcuts import render
+from horilla.utils.decorators import method_decorator, permission_required_or_denied
 from horilla.utils.version import collect_all_versions
+from horilla.views.generic import TemplateView
+from horilla.web import Http404
 
 
+@method_decorator(
+    permission_required_or_denied("core.can_view_horilla_about_system"),
+    name="dispatch",
+)
 class VersionInfotemplateView(LoginRequiredMixin, TemplateView):
     """
     View to display version information of Horilla and its modules.
@@ -41,8 +44,8 @@ class VersionInfotemplateView(LoginRequiredMixin, TemplateView):
                     if idx < 0 or idx >= len(versions) - 1:
                         raise Http404("Invalid module index")
                     module = versions[1 + idx]
-                except ValueError:
-                    raise Http404("Invalid details parameter")
+                except ValueError as exc:
+                    raise Http404("Invalid details parameter") from exc
             return render(
                 request,
                 self.fragment_template_name,

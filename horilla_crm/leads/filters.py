@@ -1,9 +1,11 @@
 """Filters for Lead and LeadStatus models."""
 
+# First party imports (Horilla)
 from horilla.contrib.core.mixins import OwnerFiltersetMixin
 from horilla.contrib.generics.filters import HorillaFilterSet
 
-from ..leads.models import Lead, LeadAssignmentRule, LeadStatus
+# Local imports
+from .models import Lead, LeadAssignmentRule, LeadStatus, LostReason
 
 
 class LeadFilter(OwnerFiltersetMixin, HorillaFilterSet):
@@ -14,8 +16,23 @@ class LeadFilter(OwnerFiltersetMixin, HorillaFilterSet):
 
         model = Lead
         fields = "__all__"
-        exclude = ["additional_info", "is_convert", "message_id"]
-        search_fields = ["first_name", "email", "title"]
+        exclude = [
+            "additional_info",
+            "is_convert",
+            "message_id",
+            "converted_contact",
+            "converted_opportunity",
+            "converted_at",
+        ]
+        search_fields = [
+            "title",
+            "first_name",
+            "last_name",
+            "email",
+            "contact_number",
+            "lead_company",
+            "city",
+        ]
 
 
 class LeadStatusFilter(HorillaFilterSet):
@@ -30,6 +47,18 @@ class LeadStatusFilter(HorillaFilterSet):
         search_fields = ["name"]
 
 
+class LostReasonFilter(HorillaFilterSet):
+    """LostReason Filter"""
+
+    class Meta:
+        """Meta class for LostReasonFilter"""
+
+        model = LostReason
+        fields = "__all__"
+        exclude = ["additional_info"]
+        search_fields = ["name"]
+
+
 class LeadAssignmentFilter(HorillaFilterSet):
     """Lead Assignment Filter"""
 
@@ -39,4 +68,4 @@ class LeadAssignmentFilter(HorillaFilterSet):
         model = LeadAssignmentRule
         fields = "__all__"
         exclude = ["additional_info"]
-        search_fields = ["name"]
+        search_fields = ["name", "description"]

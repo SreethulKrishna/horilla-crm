@@ -11,10 +11,10 @@ from django.http import HttpResponse
 
 # Third-party imports (Django)
 from django.shortcuts import redirect, render
-from django.urls import reverse_lazy
 
 # First-party / Horilla imports
-from horilla.http import safe_url
+from horilla.auth.mixins import login_redirect
+from horilla.web import safe_url
 
 
 def permission_required_or_denied(
@@ -23,6 +23,7 @@ def permission_required_or_denied(
     require_all=False,
     modal=False,
     embed=None,
+    wrapper_id="",
 ):
     """
     Custom decorator for both FBVs and CBVs.
@@ -30,6 +31,9 @@ def permission_required_or_denied(
     - `require_all`: if True, user must have ALL permissions; if False, ANY one is enough.
     - `embed`: if True, render 403 as fragment for layout (e.g. #mainSession). If None,
       embed is auto when request is HTMX and not modal so swapped content fills the target.
+    - `wrapper_id`: id to stamp on the embedded 403 fragment's outer div. Set this to the
+      page's own view_id so a sidebar link's hx-select="#that-id" still finds something to
+      swap in when the request is denied instead of leaving the target empty.
     """
 
     if isinstance(perms, str):
@@ -43,9 +47,7 @@ def permission_required_or_denied(
             user = request.user
 
             if not user.is_authenticated:
-                login_url = f"{reverse_lazy('core:login')}?next={request.path}"
-                return redirect(login_url)
-                # return render(request, "login.html")
+                return login_redirect(request)
 
             if require_all:
                 has_permission = user.has_perms(perms)
@@ -61,6 +63,10 @@ def permission_required_or_denied(
                 or (embed is not False and request.META.get("HTTP_HX_REQUEST"))
             ):
                 context["embed"] = True
+                # Sidebar links hx-select a page-specific id (e.g. #automation-view);
+                # without it the embedded 403 fragment has nothing for htmx to swap in.
+                if wrapper_id:
+                    context["wrapper_id"] = wrapper_id
             return render(request, template_name, context)
 
         return _wrapped_view
@@ -83,8 +89,7 @@ def permission_required(perms, require_all=False):
             user = request.user
 
             if not user.is_authenticated:
-                login_url = f"{reverse_lazy('core:login')}?next={request.path}"
-                return redirect(login_url)
+                return login_redirect(request)
 
             if require_all:
                 has_permission = user.has_perms(perms)
@@ -110,8 +115,7 @@ def htmx_required(view_func=None, login=True):
         @wraps(func)
         def _wrapped_view(request, *args, **kwargs):
             if login and not request.user.is_authenticated:
-                login_url = f"{reverse_lazy('core:login')}?next={request.path}"
-                return redirect(login_url)
+                return login_redirect(request)
             if not request.headers.get("HX-Request") == "true":
                 return render(request, "405.html")
             return func(request, *args, **kwargs)

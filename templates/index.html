@@ -1,6 +1,9 @@
-{% load static i18n horilla_tags %}
 <!DOCTYPE html>
-<html class="{% if request.session.theme == 'dark' %}dark{% endif %}">
+<html
+    lang="{{ LANGUAGE_CODE|default:'en' }}"
+    dir="{% if LANGUAGE_BIDI %}rtl{% else %}ltr{% endif %}"
+    class="{% if request.session.theme == 'dark' %}dark{% endif %}"
+>
     <head>
         <meta charset="UTF-8">
         <meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -45,6 +48,7 @@
         <script src="{% static 'assets/js/sortablejs/Sortable.min.js' %}"></script>
         <script src="{% static 'assets/js/summernote/summernote-lite.min.js' %}"></script>
         <script src="{% static 'assets/js/summernote/purify.min.js' %}"></script>
+        <script src="{% static 'assets/js/horilla_richtext.js' %}"></script>
 
         <!-- Chart Libraries -->
         <script src="{% static 'assets/js/cloudflare/chart.min.js' %}"></script>
@@ -76,7 +80,7 @@
         {% endfor %}
     </head>
 
-    <body class="bg-secondary-50 font-[Inter,_sans-serif]">
+    <body class="bg-secondary-50 font-[Inter,_sans-serif]" data-user-id="{{ request.user.id|default:0 }}">
         <!-- Body Start: Early body initialization -->
         {% load_registered_html "body_start" as body_start_html %}
         {% for tpl in body_start_html %}
@@ -89,7 +93,7 @@
         </script>
 
         <!-- Main Content Wrapper -->
-        <div class="ml-[4.8rem] h-screen">
+        <div class="{% if LANGUAGE_BIDI %}mr-[5rem]{% else %}ml-[5rem]{% endif %} h-screen">
             <!-- Header -->
             <div id="header">
                 {% include 'components/header.html' %}
@@ -123,13 +127,17 @@
         <!-- HTMX CSRF Token Configuration -->
         <script>
             document.body.addEventListener("htmx:configRequest", (event) => {
-                event.detail.headers["X-CSRFToken"] = "{{ csrf_token }}";
+                // Prefer the live cookie: the token rendered into this page goes
+                // stale when the CSRF secret rotates (login in another tab).
+                const cookie = document.cookie.match(/(?:^|;\s*)csrftoken=([^;]+)/);
+                event.detail.headers["X-CSRFToken"] = cookie ? decodeURIComponent(cookie[1]) : "{{ csrf_token }}";
             });
         </script>
 
         <!-- Global Scripts (Defer) -->
         <script src="{% url 'javascript-catalog' %}"></script>
         <script src="{% static 'assets/js/global.js' %}"></script>
+        <script src="{% static 'assets/js/select2_htmx_cleanup.js' %}"></script>
         <script src="{% static 'assets/js/action_tooltip.js' %}"></script>
         <script src="{% static 'assets/js/horilla_charts.js' %}"></script>
         <script src="{% static 'assets/js/calendar.js' %}"></script>

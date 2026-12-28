@@ -8,18 +8,17 @@ from urllib.parse import urlencode
 
 # Third-party imports (Django)
 from django.contrib import messages
-from django.contrib.auth.mixins import LoginRequiredMixin
 from django.contrib.auth.models import Permission
 from django.core.paginator import Paginator
-from django.views import View
-from django.views.generic import TemplateView
+from django.db import DataError
+
+from horilla.apps import apps
 
 # First party imports (Horilla)
-from horilla.apps import apps
+from horilla.auth.mixins import LoginRequiredMixin
 from horilla.auth.models import User
 from horilla.contrib.generics.views import HorillaListView, HorillaTabView
-from horilla.http import HttpResponse, JsonResponse
-from horilla.registry.permission_registry import PERMISSION_EXEMPT_MODELS
+from horilla.contrib.utils.middlewares import get_active_company
 from horilla.shortcuts import get_object_or_404, redirect, render
 from horilla.urls import reverse_lazy
 from horilla.utils.decorators import (
@@ -27,7 +26,10 @@ from horilla.utils.decorators import (
     method_decorator,
     permission_required_or_denied,
 )
+from horilla.utils.html import escapejs
 from horilla.utils.translation import gettext_lazy as _
+from horilla.views.generic import TemplateView, View
+from horilla.web import HttpResponse, JsonResponse, ScriptResponse
 
 from ...models import FieldPermission, HorillaContentType, Role
 
@@ -54,6 +56,15 @@ class ModelFieldsModalView(LoginRequiredMixin, TemplateView):
     """
 
     template_name = "permissions/field_permissions_modal.html"
+
+    def get_extra_permission_fields(self, model, existing_permissions):
+        """
+        Extra entries for the field list that aren't model columns, as dicts
+        with ``name``, ``verbose_name``, ``field_type``, ``current_permission``
+        and ``is_mandatory``. ``existing_permissions`` maps field name to the
+        saved permission. Extensions override this.
+        """
+        return []
 
     def get(self, request, app_label, model_name, *args, **kwargs):
         """Load field permissions modal for role or user context; support bulk selected users."""
@@ -84,14 +95,14 @@ class ModelFieldsModalView(LoginRequiredMixin, TemplateView):
                 role = get_object_or_404(Role, id=role_id)
             except Exception:
                 messages.error(request, _("Role does not exist"))
-                return HttpResponse("<script>$('#reloadButton').click();</script>")
+                return ScriptResponse(reload=True)
 
         if user_id:
             try:
                 user = get_object_or_404(User, id=user_id)
             except Exception:
                 messages.error(request, _("User does not exist"))
-                return HttpResponse("<script>$('#reloadButton').click();</script>")
+                return ScriptResponse(reload=True)
 
         try:
             model = apps.get_model(app_label, model_name)
@@ -103,9 +114,7 @@ class ModelFieldsModalView(LoginRequiredMixin, TemplateView):
             messages.info(
                 request, _("Field-level permissions are not available for this model.")
             )
-            return HttpResponse(
-                "<script>closeModal(); $('#reloadButton').click();$('#reloadMessagesButton').click();</script>"
-            )
+            return ScriptResponse(close=True, reload=True, msgs=True)
 
         content_type = HorillaContentType.objects.get_for_model(model)
 
@@ -157,7 +166,10 @@ class ModelFieldsModalView(LoginRequiredMixin, TemplateView):
             if field_name in excluded_fields:
                 continue
 
-            verbose_name = getattr(field, "verbose_name", field_name).title()
+            verbose_name = (
+                getattr(field, "verbose_name", None)
+                or field_name.replace("_", " ").title()
+            )
 
             if field_name in existing_permissions:
                 current_permission = existing_permissions[field_name]
@@ -187,18 +199,21 @@ class ModelFieldsModalView(LoginRequiredMixin, TemplateView):
                 }
             )
 
+        fields.extend(self.get_extra_permission_fields(model, existing_permissions))
+
         context = {
             "role": role,
             "user": user,
             "model": model,
             "model_name": model_name,
             "app_label": app_label,
-            "verbose_name": model._meta.verbose_name.title(),
+            "verbose_name": model._meta.verbose_name,
             "fields": fields,
             "context_type": context_type,
             "role_id": role_id,
             "user_id": user_id,
             "is_bulk": context_type == "bulk",
+            "no_users_selected": context_type == "bulk" and selected_users_count == 0,
             "selected_user_ids": (
                 ",".join(map(str, selected_user_ids)) if selected_user_ids else ""
             ),
@@ -342,6 +357,9 @@ class RolePermissionsView(LoginRequiredMixin, TemplateView):
         context["role"] = role
         context["role_id"] = role_id
         context["all_models"] = PermissionUtils.get_all_models_data(role=role)
+        context["master_select_all_checked"] = PermissionUtils.all_models_selected(
+            context["all_models"]
+        )
 
         return context
 
@@ -370,7 +388,7 @@ class RoleMembersView(LoginRequiredMixin, TemplateView):
             _role = get_object_or_404(Role, id=role_id)
         except Exception:
             messages.error(request, _("Role does not exist"))
-            return HttpResponse("<script>$('#reloadButton').click();</script>")
+            return ScriptResponse(reload=True)
 
         return super().get(request, *args, **kwargs)
 
@@ -385,17 +403,20 @@ class RoleMembersView(LoginRequiredMixin, TemplateView):
             ("Email", "email"),
         ]
 
+        confirm_msg = escapejs(
+            _("Are you sure you want to delete the user from this role?")
+        )
         actions = [
             {
                 "action": "Delete",
                 "src": "assets/icons/a4.svg",
                 "img_class": "w-4 h-4",
-                "attrs": """
-                    hx-post="{get_delete_user_from_role}"
+                "attrs": f"""
+                    hx-post="{{get_delete_user_from_role}}?source=members"
                     hx-target="#deleteModeBox"
                     hx-swap="innerHTML"
                     hx-trigger="confirmed"
-                    hx-on:click="hxConfirm(this,'Are you sure you want to delete the user from this role?')"
+                    hx-on:click="hxConfirm(this,'{confirm_msg}')"
                     hx-on::after-request="$('#reloadMessagesButton').click();"
                 """,
             }
@@ -411,8 +432,8 @@ class RoleMembersView(LoginRequiredMixin, TemplateView):
                 "core:role_members_view", kwargs={"role_id": role_id}
             ),
             columns=columns,
-            table_width=True,
-            table_height_as_class="h-[400px]",
+            table_width=False,
+            table_height_as_class="h-[calc(100vh-460px)]",
             bulk_select_option=False,
             bulk_export_option=False,
             bulk_update_option=False,
@@ -450,7 +471,9 @@ class RoleMembersView(LoginRequiredMixin, TemplateView):
         context.update(list_view.get_context_data())
         context["role"] = role
         context["model_verbose_name"] = f"{role.role_name} Role Members"
-        context["no_record_msg"] = f'No members found in the "{role.role_name}" role.'
+        context["no_record_msg"] = _(
+            f'No members found in the "{role.role_name}" role.'
+        )
         return context
 
 
@@ -476,9 +499,7 @@ class PermissionTab(LoginRequiredMixin, TemplateView):
     def get_context_data(self, **kwargs):
         """Add paginated non-superuser users for current company to context."""
         context = super().get_context_data(**kwargs)
-        company = (
-            getattr(self.request, "active_company", None) or self.request.user.company
-        )
+        company = get_active_company(self.request)
         users = User.objects.filter(is_superuser=False, company=company)
         paginator = Paginator(users, 10)
         page_number = self.request.GET.get("page", 1)
@@ -512,7 +533,14 @@ class UpdateRolePermissionsView(LoginRequiredMixin, View):
 
         try:
             permission = Permission.objects.get(id=perm_id)
-        except Permission.DoesNotExist:
+        except (
+            Permission.DoesNotExist,
+            ValueError,
+            TypeError,
+            OverflowError,
+            DataError,
+        ):
+            # Missing, non-numeric (e.g. "abc") or too-large permission id.
             return JsonResponse({"success": False, "message": "Permission not found"})
 
         members = User.objects.filter(role=role)
@@ -520,14 +548,14 @@ class UpdateRolePermissionsView(LoginRequiredMixin, View):
             role.permissions.add(permission)
             for member in members:
                 member.user_permissions.add(permission)
-            messages.success(request, "Permission added successfully.")
+            messages.success(request, _("Permission added successfully."))
         else:
             role.permissions.remove(permission)
             for member in members:
                 member.user_permissions.remove(permission)
-            messages.success(request, "Permission removed successfully.")
+            messages.success(request, _("Permission removed successfully."))
 
-        return HttpResponse("<script>$('#reloadMessagesButton').click();</script>")
+        return ScriptResponse(msgs=True)
 
 
 @method_decorator(htmx_required, name="dispatch")
@@ -562,8 +590,16 @@ class AssignUsersView(LoginRequiredMixin, View):
 
     def post(self, request, *args, **kwargs):
         """Handle assigning permissions to selected users."""
-        user_ids = request.POST.getlist("users")
-        permission_ids = request.POST.getlist("permissions")
+
+        def _valid_ids(values):
+            # Keep only plain integer ids that fit a 64-bit column; anything
+            # else can never match a row and would break the id__in lookup.
+            return [
+                v for v in values if v.isascii() and v.isdigit() and int(v) <= 2**63 - 1
+            ]
+
+        user_ids = _valid_ids(request.POST.getlist("users"))
+        permission_ids = _valid_ids(request.POST.getlist("permissions"))
 
         if not user_ids or not permission_ids:
             errors = {}
@@ -579,6 +615,20 @@ class AssignUsersView(LoginRequiredMixin, View):
 
         users = User.objects.filter(id__in=user_ids, is_superuser=False)
         permissions = Permission.objects.filter(id__in=permission_ids)
+
+        # Ids can be well-formed yet match nothing (deleted, superuser, ...):
+        # report that instead of a misleading "assigned 0" success.
+        errors = {}
+        if not users.exists():
+            errors["users"] = [_("Selected user(s) not found.")]
+        if not permissions.exists():
+            errors["permissions"] = [_("Selected permission(s) not found.")]
+        if errors:
+            context = {
+                "all_models": PermissionUtils.get_all_models_data(),
+                "form": {"errors": errors},
+            }
+            return render(request, self.template_name, context)
 
         try:
             for user in users:
@@ -630,7 +680,7 @@ class UpdateRoleModelPermissionsView(LoginRequiredMixin, View):
             role = get_object_or_404(Role, id=role_id)
         except Exception:
             messages.error(self.request, _("Role Does not Exist"))
-            return HttpResponse("<script>$('#reloadButton').click();</script>")
+            return ScriptResponse(reload=True)
 
         model_name = request.POST.get("model_name")
         app_label = request.POST.get("app_label")
@@ -664,7 +714,7 @@ class UpdateRoleModelPermissionsView(LoginRequiredMixin, View):
                     member.user_permissions.remove(*permission_objects)
                 messages.success(request, f"All permissions removed for {model_name}.")
 
-            return HttpResponse("<script>$('#reloadMessagesButton').click();</script>")
+            return ScriptResponse(msgs=True)
 
         except Exception as e:
             return JsonResponse(
@@ -695,21 +745,11 @@ class UpdateRoleAllPermissionsView(LoginRequiredMixin, View):
             role = get_object_or_404(Role, id=role_id)
         except Exception:
             messages.error(self.request, _("Role Does not Exist"))
-            return HttpResponse("<script>$('#reloadButton').click();</script>")
+            return ScriptResponse(reload=True)
         checked = request.POST.get("checked") == "true"
 
         try:
-            all_permissions = []
-            for model in apps.get_models():
-                model_name = model.__name__
-                if model_name in PERMISSION_EXEMPT_MODELS:
-                    continue
-                permissions = PermissionUtils.get_model_permissions(
-                    model._meta.app_label, model_name
-                )
-                all_permissions.extend(
-                    Permission.objects.filter(id__in=[p["id"] for p in permissions])
-                )
+            all_permissions = PermissionUtils.get_all_permission_ids()
 
             if not all_permissions:
                 return JsonResponse(
@@ -718,21 +758,23 @@ class UpdateRoleAllPermissionsView(LoginRequiredMixin, View):
 
             members = User.objects.filter(role=role)
             if checked:
-                role.permissions.add(*all_permissions)
-                for member in members:
-                    member.user_permissions.add(*all_permissions)
+                PermissionUtils.grant_permissions_to_role(role, all_permissions)
+                PermissionUtils.grant_permissions_to_users(
+                    members.values_list("id", flat=True), all_permissions
+                )
                 messages.success(
                     request, f"All permissions granted to {role.role_name} role."
                 )
             else:
-                role.permissions.remove(*all_permissions)
-                for member in members:
-                    member.user_permissions.remove(*all_permissions)
+                PermissionUtils.revoke_permissions_from_users(
+                    members.values_list("id", flat=True), all_permissions
+                )
+                PermissionUtils.revoke_permissions_from_role(role, all_permissions)
                 messages.success(
                     request, f"All permissions revoked from {role.role_name} role."
                 )
 
-            return HttpResponse("<script>$('#reloadMessagesButton').click();</script>")
+            return ScriptResponse(msgs=True)
 
         except Exception as e:
             return JsonResponse(

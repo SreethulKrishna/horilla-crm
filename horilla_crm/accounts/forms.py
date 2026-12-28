@@ -1,22 +1,38 @@
-﻿"""
+"""
 Forms for the Accounts app.
 
 Includes forms for creating/editing accounts and assigning child accounts,
 with validation and dynamic queryset setup to prevent circular references.
 """
 
-# Third-party imports(Django)
+# Third-party imports (Django)
 from django import forms
 
 from horilla.contrib.core.mixins import OwnerQuerysetMixin
-from horilla.contrib.generics.forms import HorillaModelForm, HorillaMultiStepForm
+from horilla.contrib.generics.forms import (
+    HorillaModelForm,
+    HorillaMultiStepForm,
+    HorillaSelect,
+)
 
-# First-party / Horilla imports
+# First party imports (Horilla)
+from horilla.core.exceptions import ValidationError
 from horilla.urls import reverse_lazy
+from horilla.utils.text import select_placeholder_lazy
 from horilla.utils.translation import gettext_lazy as _
 
-# Local Imports
+# Local imports
 from horilla_crm.accounts.models import Account
+
+
+def _would_create_cycle(account_instance, new_parent):
+    """Return True if setting new_parent as the parent of account_instance creates a cycle."""
+    ancestor = new_parent
+    while ancestor is not None:
+        if ancestor.pk == account_instance.pk:
+            return True
+        ancestor = ancestor.parent_account
+    return False
 
 
 class AccountFormClass(OwnerQuerysetMixin, HorillaMultiStepForm):
@@ -41,7 +57,7 @@ class AccountFormClass(OwnerQuerysetMixin, HorillaMultiStepForm):
             "account_source",
             "account_type",
             "rating",
-            "phone",
+            "contact_number",
             "parent_account",
             "fax",
             "account_number",
@@ -75,6 +91,18 @@ class AccountFormClass(OwnerQuerysetMixin, HorillaMultiStepForm):
             if self.instance and self.instance.pk and "is_partner" not in self.initial:
                 self.initial["is_partner"] = self.instance.is_partner
 
+    def clean_parent_account(self):
+        """Reject parent accounts that would create a circular hierarchy."""
+        parent_account = self.cleaned_data.get("parent_account")
+        if parent_account and self.instance.pk:
+            if _would_create_cycle(self.instance, parent_account):
+                raise ValidationError(
+                    _(
+                        "Invalid parent account. This relationship would create a circular hierarchy."
+                    )
+                )
+        return parent_account
+
 
 class AccountSingleForm(OwnerQuerysetMixin, HorillaModelForm):
     """
@@ -88,7 +116,7 @@ class AccountSingleForm(OwnerQuerysetMixin, HorillaModelForm):
         "account_source",
         "account_type",
         "rating",
-        "phone",
+        "contact_number",
         "parent_account",
         "fax",
         "account_number",
@@ -122,6 +150,18 @@ class AccountSingleForm(OwnerQuerysetMixin, HorillaModelForm):
             "operating_hours",
         ]
 
+    def clean_parent_account(self):
+        """Reject parent accounts that would create a circular hierarchy."""
+        parent_account = self.cleaned_data.get("parent_account")
+        if parent_account and self.instance.pk:
+            if _would_create_cycle(self.instance, parent_account):
+                raise ValidationError(
+                    _(
+                        "Invalid parent account. This relationship would create a circular hierarchy."
+                    )
+                )
+        return parent_account
+
 
 class AddChildAccountForm(forms.Form):
     """
@@ -131,10 +171,10 @@ class AddChildAccountForm(forms.Form):
     account = forms.ModelChoiceField(
         queryset=Account.objects.none(),  # Will be set in __init__
         label=_("Select Account"),
-        widget=forms.Select(
+        widget=HorillaSelect(
             attrs={
                 "class": "select2-pagination w-full text-sm",
-                "data-placeholder": "Select Account",
+                "data-placeholder": select_placeholder_lazy(Account._meta.verbose_name),
                 "data-url": reverse_lazy(
                     "generics:model_select2",
                     kwargs={"app_label": "accounts", "model_name": "Account"},
@@ -212,18 +252,18 @@ class AddChildAccountForm(forms.Form):
         """
         account = self.cleaned_data.get("account")
         if not account:
-            raise forms.ValidationError(_("Please select an account."))
+            raise ValidationError(_("Please select an account."))
 
         # Check if account already has a parent
         if account.parent_account:
-            raise forms.ValidationError(
+            raise ValidationError(
                 _("This account already has a parent account assigned.")
             )
 
         # Get parent from hidden field instead of request
         parent_account = self.cleaned_data.get("parent_account")
         if parent_account and str(account.id) == str(parent_account.id):
-            raise forms.ValidationError(_("An account cannot be its own parent."))
+            raise ValidationError(_("An account cannot be its own parent."))
 
         return account
 
@@ -233,6 +273,6 @@ class AddChildAccountForm(forms.Form):
         account = cleaned_data.get("account")
 
         if not account:
-            raise forms.ValidationError(_("Please select a valid account."))
+            raise ValidationError(_("Please select a valid account."))
 
         return cleaned_data

@@ -7,16 +7,14 @@ Provides URL helpers and validation for campaign-related operations.
 # Standard library imports
 import logging
 
+# Third-party imports (Django)
 from django.conf import settings
 
-# Third-party imports (Django)
-from django.forms import ValidationError
-
+# First party imports (Horilla)
 from horilla.apps import apps
 from horilla.contrib.core.models import HorillaCoreModel
 from horilla.contrib.utils.middlewares import _thread_local
-
-# First-party / Horilla imports
+from horilla.core.exceptions import ValidationError
 from horilla.db import models
 from horilla.urls import reverse_lazy
 from horilla.utils.translation import gettext_lazy as _
@@ -54,7 +52,10 @@ class CampaignMember(HorillaCoreModel):
         verbose_name=_("Lead"),
     )
     member_status = models.CharField(
-        max_length=20, choices=CAMPAIGN_MEMBER_STATUS, verbose_name=_("Member Status")
+        max_length=20,
+        choices=CAMPAIGN_MEMBER_STATUS,
+        db_index=True,
+        verbose_name=_("Member Status"),
     )
     contact = models.ForeignKey(
         "contacts.Contact",
@@ -187,22 +188,22 @@ class CampaignMember(HorillaCoreModel):
         super().clean()
 
         # Check for duplicate lead in same campaign
-        if self.member_type == "lead" and self.lead and self.campaign:
+        if self.member_type == "lead" and self.lead and self.campaign_id:
             existing = CampaignMember.objects.filter(
                 campaign=self.campaign, lead=self.lead
             ).exclude(pk=self.pk if self.pk else None)
 
             if existing.exists():
-                raise ValidationError("This lead already has this campaign.")
+                raise ValidationError(_("This lead already has this campaign."))
 
         # Check for duplicate contact in same campaign
-        elif self.member_type == "contact" and self.contact and self.campaign:
+        elif self.member_type == "contact" and self.contact and self.campaign_id:
             existing = CampaignMember.objects.filter(
                 campaign=self.campaign, contact=self.contact
             ).exclude(pk=self.pk if self.pk else None)
 
             if existing.exists():
-                raise ValidationError("This contact already has this campaign.")
+                raise ValidationError(_("This contact already has this campaign."))
 
     @property
     def campaign_type_display(self):
@@ -263,7 +264,6 @@ class Campaign(HorillaCoreModel):
     campaign_owner = models.ForeignKey(
         settings.AUTH_USER_MODEL,
         on_delete=models.PROTECT,
-        default="",
         verbose_name=_("Campaign Owner"),
         related_name="campaign",
     )
@@ -356,8 +356,33 @@ class Campaign(HorillaCoreModel):
         "value_won_opportunities",
     ]
 
+    # Icons shown beside values on kanban and card views
+    FIELD_ICONS = {
+        "campaign_type": "fa-tag",
+        "status": "fa-flag",
+        "start_date": "fa-calendar-day",
+        "end_date": "fa-calendar-check",
+        "expected_revenue": "fa-money-bill-wave",
+        "budget_cost": "fa-wallet",
+        "campaign_name": "fa-bullhorn",
+        "campaign_owner": "fa-user-tie",
+        "actual_cost": "fa-wallet",
+        "expected_response": "fa-percent",
+        "number_sent": "fa-paper-plane",
+        "description": "fa-align-left",
+        "parent_campaign": "fa-sitemap",
+        "leads_in_campaign": "fa-user-plus",
+        "converted_leads_in_campaign": "fa-user-check",
+        "contacts_in_campaign": "fa-address-book",
+        "opportunities_in_campaign": "fa-briefcase",
+        "won_opportunities_in_campaign": "fa-trophy",
+        "value_opportunities": "fa-money-bill-wave",
+        "value_won_opportunities": "fa-sack-dollar",
+        "responses_in_campaign": "fa-comments",
+    }
+
     def __str__(self):
-        return f"{self.campaign_name}-{self.pk}-camp"
+        return f"{self.campaign_name}-{self.pk}"
 
     class Meta:
         """
@@ -367,11 +392,41 @@ class Campaign(HorillaCoreModel):
         verbose_name = _("Campaign")
         verbose_name_plural = _("Campaigns")
 
+    def clean(self):
+        """Validate that parent_campaign does not create a circular hierarchy."""
+        if self.parent_campaign_id:
+            ancestor = self.parent_campaign
+            while ancestor is not None:
+                if ancestor.pk == self.pk:
+                    raise ValidationError(
+                        {
+                            "parent_campaign": _(
+                                "Invalid parent campaign. This relationship would create a circular hierarchy."
+                            )
+                        }
+                    )
+                ancestor = ancestor.parent_campaign
+
+    def save(self, *args, **kwargs):
+        if self.parent_campaign_id:
+            ancestor = self.parent_campaign
+            visited = set()
+            while ancestor is not None:
+                if ancestor.pk in visited or ancestor.pk == self.pk:
+                    raise ValidationError(
+                        _(
+                            "Invalid parent campaign. This relationship would create a circular hierarchy."
+                        )
+                    )
+                visited.add(ancestor.pk)
+                ancestor = ancestor.parent_campaign
+        super().save(*args, **kwargs)
+
     def get_edit_campaign_url(self):
         """
         This method to get edit url
         """
-        return reverse_lazy("campaigns:campaign_edit", kwargs={"pk": self.pk})
+        return reverse_lazy("campaigns:campaign_single_edit", kwargs={"pk": self.pk})
 
     def get_change_owner_url(self):
         """
@@ -480,42 +535,49 @@ class Campaign(HorillaCoreModel):
         """
         Recalculate all campaign metrics and update the fields.
         Useful for migrations or manual corrections.
+
+        Only writes (and therefore only creates a history entry for) fields
+        whose recalculated value actually differs from what's stored - a
+        Decimal aggregate like Sum("amount") can come back at a different
+        precision (e.g. 40199.1400000000) than the field's own decimal_places
+        even when the underlying total hasn't changed, so values are quantized
+        to each field's own decimal_places before comparing/assigning.
         """
+        from decimal import Decimal
+
         from horilla.db.models import Sum
 
-        # Leads and converted leads
-        self.leads_in_campaign = self.members.filter(member_type="lead").count()
-        self.converted_leads_in_campaign = self.members.filter(
-            member_type="lead", lead__is_convert=True
-        ).count()
-        # Contacts
-        self.contacts_in_campaign = self.members.filter(member_type="contact").count()
-        # Opportunities
         opportunities = self.opportunities.all()
-        self.opportunities_in_campaign = opportunities.count()
-        won_opps_by_final = opportunities.filter(stage__is_final=True)
-        self.won_opportunities_in_campaign = won_opps_by_final.count()
-        # Opportunity values
+        won_opps_by_final = opportunities.filter(stage__stage_type="won")
         value_opps = opportunities.aggregate(total=Sum("amount"))["total"] or 0
-        value_won_opps = (
-            opportunities.filter(stage__is_final=True).aggregate(total=Sum("amount"))[
-                "total"
-            ]
-            or 0
-        )
-        self.value_opportunities = value_opps
-        self.value_won_opportunities = value_won_opps
-        self.responses_in_campaign = self.members.filter(
-            member_status="responded"
-        ).count()
-        self.save(
-            update_fields=[
-                "leads_in_campaign",
-                "converted_leads_in_campaign",
-                "contacts_in_campaign",
-                "opportunities_in_campaign",
-                "won_opportunities_in_campaign",
-                "value_opportunities",
-                "value_won_opportunities",
-            ]
-        )
+        value_won_opps = won_opps_by_final.aggregate(total=Sum("amount"))["total"] or 0
+
+        new_values = {
+            "leads_in_campaign": self.members.filter(member_type="lead").count(),
+            "converted_leads_in_campaign": self.members.filter(
+                member_type="lead", lead__is_convert=True
+            ).count(),
+            "contacts_in_campaign": self.members.filter(member_type="contact").count(),
+            "opportunities_in_campaign": opportunities.count(),
+            "won_opportunities_in_campaign": won_opps_by_final.count(),
+            "value_opportunities": value_opps,
+            "value_won_opportunities": value_won_opps,
+            "responses_in_campaign": self.members.filter(
+                member_status="responded"
+            ).count(),
+        }
+
+        changed_fields = []
+        for field_name, new_value in new_values.items():
+            field = self._meta.get_field(field_name)
+            if isinstance(field, models.DecimalField):
+                new_value = Decimal(new_value).quantize(
+                    Decimal(1).scaleb(-field.decimal_places)
+                )
+            if getattr(self, field_name) == new_value:
+                continue
+            setattr(self, field_name, new_value)
+            changed_fields.append(field_name)
+
+        if changed_fields:
+            self.save(update_fields=changed_fields)

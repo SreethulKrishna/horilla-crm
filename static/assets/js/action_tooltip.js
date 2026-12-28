@@ -38,7 +38,9 @@
         el.style.whiteSpace = "normal";
         el.style.overflowWrap = "break-word";
         el.style.wordBreak = "break-word";
-        el.style.textAlign = "left";
+        // Follow the text: Persian/Arabic titles read right to left, English left to right
+        el.dir = "auto";
+        el.style.textAlign = "start";
         el.style.lineHeight = "1.4";
         return el;
     }
@@ -46,6 +48,8 @@
     function getText(el) {
         if (!el || !el.getAttribute) return "";
         if (el.getAttribute("data-native-tooltip") === "true") return "";
+        // Rich text toolbar buttons already show Summernote's own tooltip
+        if (el.closest && el.closest(".note-editor")) return "";
         var t = (el.getAttribute("title") || "").trim();
         if (t) return t;
         return (el.getAttribute("aria-label") || "").trim() ||
@@ -138,8 +142,16 @@
             el.style.left = "-9999px";
             el.style.top = "-9999px";
         }
-        if (titleBackupEl && titleBackup !== null) {
-            titleBackupEl.setAttribute("title", titleBackup);
+        if (titleBackupEl) {
+            // Prefer the live aria-label over the stale backup string: app
+            // code may have updated the label while the tooltip pill was
+            // showing (e.g. a toggle button's label changing on click), and
+            // restoring the pre-hover backup would stomp that update. Fall
+            // back to the original backup for elements with no aria-label.
+            var restoreText = (titleBackupEl.getAttribute("aria-label") || "").trim() || titleBackup;
+            if (restoreText) {
+                titleBackupEl.setAttribute("title", restoreText);
+            }
             titleBackupEl = null;
             titleBackup = null;
         }

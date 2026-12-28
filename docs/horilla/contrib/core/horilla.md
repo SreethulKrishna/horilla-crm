@@ -4,7 +4,7 @@
 
 The top-level `horilla/` package contains “platform” code that the rest of the project imports for:
 
-- package metadata and icons (`__version__.py`)
+- **product / platform version** (`__version__.py` — whole CRM, not this folder only; see [versioning.md](../../../versioning.md))
 - shared exports (`__init__.py`)
 - ASGI/WSGI entrypoints (`asgi.py`, `wsgi.py`)
 - dynamic API URL wiring + Swagger schema (`api_urls.py`)
@@ -40,6 +40,13 @@ from horilla import celery_app
 
 ### 🎯 Purpose
 
+**This file is the Horilla CRM product / platform version for the entire project**
+(git tag, Docker tag, About / Modules & Versions). It is **not** limited to code
+under the `horilla/` directory — weekly platform changelog entries should cover
+project-wide highlights (new apps like Custom Fields, CRM, contrib, etc.).
+
+Full rules: [docs/versioning.md](../../../versioning.md).
+
 Contains Horilla metadata used across the system, including:
 
 - `__version__`
@@ -51,10 +58,11 @@ Contains Horilla metadata used across the system, including:
 
 ### Key exported variables
 
-- `__version__ = "1.5.0"`
+- `__version__ = "1.18.1"`
 - `__module_name__ = _("Core System")`
 - `__description__ = _("Core system providing authentication, configuration, utilities, and platform-level services.")`
 - `__icon__ = "assets/icons/logo.png"`
+- Changelog keys such as `__1_18_1__`, `__1_18_0__`, `__1_17_2__`, … (newest first; do not edit older entries)
 
 ### Translation note
 
@@ -212,6 +220,7 @@ Returns navigation/menu variables for templates:
 - `settings_menu`
 - `floating_menu` (this is `get_floating_menu(request)`)
 - `my_settings_menu`
+- `header_menu` (account dropdown: one class is one link, `title` and `url`, extra HTML in `attrs` — see [header menu](../../menu/header_menu.md))
 - `current_section` (from `request.GET["section"]`)
 - `current_app_label` (from `request.resolver_match.app_name`)
 
@@ -220,7 +229,7 @@ Returns navigation/menu variables for templates:
 
 If authenticated and the user has a company:
 - computes `user_currency`
-- computes `default_currency`
+- computes `default_currency` via `MultipleCurrency.get_default_currency` (**per-company cached** — see [company_settings_cache](../contrib/utils/company_settings_cache.md))
 
 Exposes:
 - `user_currency`
@@ -281,6 +290,8 @@ It uses `ProtocolTypeRouter`:
 
 So HTTP traffic uses Django ASGI, and WebSockets are handled by the channels routing for Horilla notifications.
 
+The router is wrapped in `FreshContextMiddleware` (`horilla/utils/asgi.py`), which runs every ASGI call in an empty `contextvars.Context`. uvicorn starts a keep-alive or pipelined request from inside the previous request's task, so without the wrapper a request can inherit the previous request's Django `ThreadSensitiveContext` and deadlock the worker (python/cpython#140947). Keep the wrapper outermost if you add other ASGI middleware.
+
 ---
 
 ## 🏗️ Module: `horilla/wsgi.py`
@@ -305,3 +316,4 @@ Exports:
 | `horilla/context_processors.py` | global template context (menus, floating menu, currency, branding, etc.) |
 | `horilla/horilla_celery.py` | Celery app config (`app`) |
 | `horilla/wsgi.py` | WSGI application (`application`) |
+| `horilla/web/` | HTTP re-exports and helpers — **`horilla.web`** (`RedirectResponse`, `RefreshResponse`, `safe_url`, `HttpNotFound`); see [web/web.md](../web/web.md) |

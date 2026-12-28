@@ -1,5 +1,5 @@
 {% extends "index.html" %}
-{% load static i18n horilla_tags dashboard_tags %}
+{% load dashboard_tags %}
 {% block content %}
     <div class="flex modelcontent">
         <div class="relative h-full" id="sideMenuContainer">
@@ -9,18 +9,90 @@
 
     <div
         id="mainContent"
-        class="flex-[1_0] transition-all duration-300 ease-in-out pt-0 overflow-hidden overflow-y-auto h-[100vh]"
+        class="flex-[1_0] transition-all duration-300 ease-in-out pt-0 overflow-hidden overflow-y-auto {% if is_default_home %}h-[90vh]{% else %}h-[100vh]{% endif %}"
     >
-        <div class="p-2 sm:p-5" id="home-view">
+        {% if is_default_home %}
+        <link rel="stylesheet" href="{% static 'dashboard/assets/css/dashboard_home.css' %}">
+        {% endif %}
+        <div class="p-2 sm:p-5{% if not is_default_home %} pb-0 sm:pb-0{% endif %}" id="{% if is_default_home %}default-home-view{% else %}home-view{% endif %}">
             <div class="pb-6">
                 <div class="flex flex-wrap justify-between gap-2 mb-2 items-center">
                     <h1 class="text-xl font-bold text-gray-800">
                         {% trans "Welcome" %}, {{ user.get_full_name|default:user.username }}
                     </h1>
-                    <div class="flex items-center gap-2 flex-wrap">
-                        {% if date_range_choices and date_range_base_url %}
-                            <span id="dateRangeFilterContainer">{% include "home/date_range_filter.html" %}</span>
+                    <div class="flex flex-wrap items-center gap-2">
+                        {% if is_default_home and dashboard_scope %}
+                        {# Dashboard switch: Admin or Manager, and My. Only My: a plain label. #}
+                        <span id="scopeSwitchContainer">
+                            {% if dashboard_scope_choices %}
+                                <div class="relative dropdown-wrapper z-20">
+                                    <button
+                                        type="button"
+                                        class="inline-flex items-center gap-2 px-3 py-2 bg-white rounded-md border border-primary-300 text-sm font-medium text-gray-800 hover:bg-gray-50 transition-colors min-w-[200px] justify-between"
+                                        aria-haspopup="listbox"
+                                    >
+                                        <span class="flex items-center gap-2">
+                                            <i class="fa-solid {{ dashboard_scope_icon }} text-primary-600"></i>
+                                            <span id="scopeSwitchLabel">{{ dashboard_scope_label }}</span>
+                                        </span>
+                                        <i class="pb-1 fas fa-sort-down text-gray-500 text-xs"></i>
+                                    </button>
+                                    <div class="dropdown-content absolute end-0 mt-1 py-1 z-[60] border border-primary-300 min-w-[260px] bg-white rounded-md shadow-lg">
+                                        <ul class="text-sm py-0" role="listbox">
+                                            {% for choice in dashboard_scope_choices %}
+                                                <li>
+                                                    <a
+                                                        href="{{ choice.url }}"
+                                                        hx-get="{{ choice.url }}"
+                                                        hx-target="#mainContent"
+                                                        hx-swap="outerHTML"
+                                                        hx-push-url="true"
+                                                        hx-select="#mainContent"
+                                                        hx-select-oob="#sideMenuContainer"
+                                                        role="option"
+                                                        aria-selected="{% if choice.active %}true{% else %}false{% endif %}"
+                                                        class="flex items-center justify-between gap-3 px-3 py-2 text-gray-700 hover:!bg-primary-300 hover:text-primary-600 {% if choice.active %}bg-primary-300 !text-primary-600{% endif %}"
+                                                    >
+                                                        <span class="flex items-center gap-3 min-w-0">
+                                                            <i class="fa-solid {{ choice.icon }} w-4 text-center text-primary-600"></i>
+                                                            <span class="min-w-0 font-medium">{{ choice.label }}</span>
+                                                        </span>
+                                                    </a>
+                                                </li>
+                                            {% endfor %}
+                                        </ul>
+                                    </div>
+                                </div>
+                            {% else %}
+                                <span class="inline-flex items-center gap-2 px-3 py-2 rounded-md bg-primary-300 text-sm font-medium text-primary-600">
+                                    <i class="fa-solid {{ dashboard_scope_icon }}"></i>
+                                    {{ dashboard_scope_label }}
+                                </span>
+                            {% endif %}
+                        </span>
                         {% endif %}
+                        {% if date_range_choices and date_range_base_url %}
+                            <span id="dateRangeFilterContainer">{% include "components/date_range_filter.html" with base_url=date_range_base_url %}</span>
+                        {% endif %}
+                        {% if is_default_home %}
+                        {% if request.user|has_super_user:"dashboard.view_own_dashboard" %}
+                            {% if has_home_content %}
+                                {% btn _("Reorder") variant="outline" type="button" id="editLayoutBtn" onclick="toggleDefaultHomeEditMode()" %}
+                                <span id="editModeActions" class="hidden items-center gap-2">
+                                    {% btn _("Save") type="button" onclick="saveDefaultHomeOrder()" id="saveOrderBtn" %}
+                                    <button
+                                        type="button"
+                                        onclick="resetDefaultHomeToDefault()"
+                                        id="setToDefaultBtn"
+                                        class="text-sm px-4 py-2 rounded-md bg-primary-300 text-primary-600 transition duration-300 cursor-pointer{% if not user_has_custom_default_home_layout %} hidden{% endif %}"
+                                    >
+                                        <i class="fa-solid fa-rotate-left me-1"></i> {% trans "Set to default" %}
+                                    </button>
+                                    {% btn _("Cancel") variant="outline" type="button" onclick="toggleDefaultHomeEditMode()" id="cancelEditBtn" %}
+                                </span>
+                            {% endif %}
+                        {% endif %}
+                        {% else %}
                         {% if has_components and current_obj %}
                             <button
                                 type="button"
@@ -31,49 +103,56 @@
                                 {% trans "Reorder" %}
                             </button>
                             <span id="editModeActions" class="hidden items-center gap-2">
-                                <button
-                                    type="button"
-                                    onclick="saveDragOrder()"
-                                    id="saveOrderBtn"
-                                    class="text-sm px-4 py-2 bg-primary-600 rounded-md transition duration-300 text-[white]"
-                                >
-                                    {% trans "Save" %}
-                                </button>
+                                {% btn _("Save") type="button" onclick="saveDragOrder()" id="saveOrderBtn" %}
                                 <button
                                     type="button"
                                     onclick="resetDashboardToDefault()"
                                     id="setToDefaultBtn"
                                     class="text-sm px-4 py-2 rounded-md bg-primary-300 text-primary-600 transition duration-300 cursor-pointer{% if not user_has_custom_dashboard_layout %} hidden{% endif %}"
                                 >
-                                    <i class="fa-solid fa-rotate-left mr-1"></i> {% trans "Set to default" %}
+                                    <i class="fa-solid fa-rotate-left me-1"></i> {% trans "Set to default" %}
                                 </button>
-                                <button
-                                    type="button"
-                                    onclick="toggleEditMode()"
-                                    id="cancelEditBtn"
-                                    class="text-sm px-4 py-2 rounded-md border border-primary-600 text-primary-600 transition duration-300 cursor-pointer"
-                                >
-                                    {% trans "Cancel" %}
-                                </button>
+                                {% btn _("Cancel") variant="outline" extra_class="cursor-pointer" type="button" onclick="toggleEditMode()" id="cancelEditBtn" %}
                             </span>
                         {% endif %}
-                        <a
-                            href="{% url 'dashboard:dashboard_list_view' %}?section=analytics"
-                            class="text-sm px-4 py-2 bg-primary-600 rounded-md transition duration-300 text-[white]"
-                        >
-                            {% trans "View All Dashboards" %}
-                        </a>
+                        {% endif %}
+                        {% if not is_default_home or request.user|has_super_user:"dashboard.view_own_dashboard" %}
+                            {% url 'dashboard:dashboard_list_view' as btn_href_url %}
+                            {% btn _("View All Dashboards") tag="a" href=btn_href_url|add:"?section=analytics" id="viewAllDashboardsBtn" %}
+                        {% endif %}
                     </div>
                 </div>
 
-                <p class="text-gray-600">
-                    {% trans "Get started by creating your first dashboard or explore the overview below." %}
-                </p>
+                {% if is_default_home and not request.user|has_super_user:"dashboard.view_own_dashboard" %}
+                    <p class="text-gray-600 mb-4">
+                        {% trans "You currently don't have access to dashboard. Please contact your administrator to request permissions or explore available features." %}
+                    </p>
+                {% else %}
+                    <div class="flex flex-wrap items-center justify-between gap-2">
+                        <p class="text-gray-600{% if is_default_home %} mb-0{% endif %}">
+                            {% trans "Here's your business at a glance. Track your leads, manage relationships, and stay on top of your sales performance." %}
+                        </p>
+                        {% if is_default_home %}{% include "home/onboarding.html" with part="link" %}{% endif %}
+                    </div>
+                {% endif %}
             </div>
+        {% if is_default_home %}
+            {% include "home/onboarding.html" with part="banner" %}
+            {% include "home/home_cards.html" %}
+            {% if not has_home_content %}
+                <div class="flex flex-col items-center justify-center min-h-[300px] text-center bg-white rounded-xl shadow-sm">
+                    <i class="fa-solid {{ dashboard_scope_icon }} text-4xl text-gray-300 mb-3"></i>
+                    <h3 class="text-lg font-semibold text-gray-700 mb-1">{% trans "Nothing to show yet" %}</h3>
+                    <p class="text-sm text-gray-500 max-w-md">{% trans "Records you are allowed to see will appear here as soon as there are some." %}</p>
+                </div>
+            {% endif %}
+        </div>
+
+        {% else %}
         </div>
 
         <div
-            class="p-2 sm:p-5"
+            class="p-2 sm:p-5 pt-0 sm:pt-0"
             id="dashboard-detail-view"
             data-reorder-url="{% if current_obj %}{% url 'dashboard:reorder_components' dashboard_id=current_obj.pk %}{% endif %}"
             data-reset-order-url="{% if current_obj %}{% url 'dashboard:reset_dashboard_layout_order' dashboard_id=current_obj.pk %}{% endif %}"
@@ -91,7 +170,7 @@
                                         data-component-id="{{ component.id }}"
                                     >
                                         <div
-                                            class="edit-drag-handle hidden absolute left-2 top-2 cursor-grab text-gray-400 z-20"
+                                            class="edit-drag-handle hidden flex absolute end-2 top-2 cursor-grab z-[6] w-7 h-7 items-center justify-center rounded-md text-primary-600 hover:bg-primary-300"
                                             title="{% trans 'Drag to reorder' %}"
                                         >
                                             <i class="fa-solid fa-grip-vertical"></i>
@@ -128,15 +207,20 @@
                                         class="col-span-6 dashboard-component-card"
                                         data-component-id="{{ component.id }}"
                                     >
-                                        <div class="shadow-sm bg-white rounded-lg z-0 p-4 relative {% if component.component_type == 'chart' %}overflow-visible{% else %}overflow overflow-hidden{% endif %}">
+                                        <div class="shadow-sm bg-white rounded-lg p-4 relative {% if component.component_type == 'chart' %}overflow-visible{% else %}overflow overflow-hidden{% endif %}">
                                             <div
-                                                class="edit-drag-handle hidden absolute left-2 top-2 cursor-grab text-gray-400 z-20"
+                                                class="edit-drag-handle hidden flex absolute end-2 top-2 cursor-grab z-[6] w-7 h-7 items-center justify-center rounded-md text-primary-600 hover:bg-primary-300"
                                                 title="{% trans 'Drag to reorder' %}"
                                             >
                                                 <i class="fa-solid fa-grip-vertical"></i>
                                             </div>
                                             <div class="flex items-center justify-between mb-3">
-                                                <h3 class="text-md font-semibold">{{ component.name }}</h3>
+                                                <div>
+                                                    <h3 class="text-md font-semibold">{{ component.name }}</h3>
+                                                    {% if component.description %}
+                                                        <p class="text-xs text-gray-500">{{ component.description }}</p>
+                                                    {% endif %}
+                                                </div>
                                             </div>
                                             {% if component.component_type == 'chart' %}
                                                 <div
@@ -150,7 +234,7 @@
                                                         class="w-full h-full"
                                                     >
                                                         <div class="text-gray-500 text-sm flex items-center justify-center h-full">
-                                                            {% trans " Loading chart..." %}
+                                                            {% trans "Loading chart..." %}
                                                         </div>
                                                     </div>
                                                 </div>
@@ -217,182 +301,31 @@
                 </div>
             {% endif %}
         </div>
+        {% endif %}
+
+        <script src="{% static 'assets/js/horilla_charts.js' %}"></script>
+        <script src="{% static 'dashboard/assets/js/dashboard_home.js' %}"></script>
+        {% if is_default_home %}
+        {% for group in home_card_groups %}
+            {% for card in group.cards %}
+                {% if card.type == "chart" and not card.data.is_empty and card.data.type != "no_target" %}
+                    <div hidden class="js-default-chart-data" data-chart-key="{{ card.key }}" data-chart-type="{{ card.data.type }}">{{ card.data.data|json_script }}</div>
+                {% endif %}
+            {% endfor %}
+        {% endfor %}
+        <script
+            src="{% static 'dashboard/assets/js/dashboard_default_home.js' %}"
+            data-save-url="{% url 'dashboard:save_default_home_layout_order' %}"
+            data-reset-url="{% url 'dashboard:reset_default_home_layout_order' %}"
+            data-csrf-token="{{ csrf_token }}"
+            data-scope="{{ dashboard_scope }}"
+        ></script>
+        {% else %}
+        {% trans "Failed to reset layout to default." as reset_failed_message %}
+        <script
+            src="{% static 'dashboard/assets/js/dashboard_home_layout.js' %}"
+            data-reset-failed-message="{{ reset_failed_message }}"
+        ></script>
+        {% endif %}
     </div>
-
-    <script src="{% static 'assets/js/horilla_charts.js' %}"></script>
-    <script>
-        $(document).ready(function () {
-          initializeSelect2();
-          bindEventHandlers();
-        });
-
-        function initializeSelect2() {
-          $("#exportFormat").select2({
-            width: "100%",
-            theme: "default",
-          });
-
-          $("select").on("select2:select", function (e) {
-            this.dispatchEvent(new Event("change"));
-          });
-        }
-
-
-        var sortableKpis = null;
-        var sortableComponents = null;
-        var editMode = false;
-
-        function toggleEditMode() {
-          editMode = !editMode;
-          var $view = $("#dashboard-detail-view");
-          if (editMode) {
-            $("#editLayoutBtn").addClass("hidden");
-            $("#editModeActions").removeClass("hidden").addClass("flex");
-            $("#dateRangeFilterContainer").addClass("hidden");
-            $view.addClass("edit-mode");
-            $view.find(".edit-drag-handle").removeClass("hidden");
-            initDragSortables();
-          } else {
-            $("#editLayoutBtn").removeClass("hidden");
-            $("#editModeActions").addClass("hidden").removeClass("flex");
-            $("#dateRangeFilterContainer").removeClass("hidden");
-            $view.removeClass("edit-mode");
-            $view.find(".edit-drag-handle").addClass("hidden");
-            destroyDragSortables();
-          }
-        }
-
-        function initDragSortables() {
-          if (typeof Sortable === "undefined") return;
-          var kpiList = document.getElementById("reorderable-kpis");
-          var compList = document.getElementById("reorderable-components");
-          var handle = ".edit-drag-handle";
-          if (kpiList && !sortableKpis) {
-            sortableKpis = Sortable.create(kpiList, {
-              handle: handle,
-              animation: 150,
-              ghostClass: "opacity-50"
-            });
-          }
-          if (compList && !sortableComponents) {
-            sortableComponents = Sortable.create(compList, {
-              handle: handle,
-              animation: 150,
-              ghostClass: "opacity-50"
-            });
-          }
-        }
-
-        function destroyDragSortables() {
-          if (sortableKpis) { sortableKpis.destroy(); sortableKpis = null; }
-          if (sortableComponents) { sortableComponents.destroy(); sortableComponents = null; }
-        }
-
-        function saveDragOrder() {
-          var $view = $("#dashboard-detail-view");
-          var url = $view.data("reorder-url");
-          var csrfToken = $view.data("csrf-token");
-          if (!url) return;
-
-          function postOrder(reorderType, order) {
-            var formData = new FormData();
-            formData.append("csrfmiddlewaretoken", csrfToken);
-            formData.append("reorder_type", reorderType);
-            order.forEach(function(id) { formData.append("component_order", id); });
-            return $.ajax({
-              url: url,
-              method: "POST",
-              data: formData,
-              processData: false,
-              contentType: false,
-              headers: { "X-CSRFToken": csrfToken }
-            });
-          }
-
-          var kpiIds = [];
-          $("#reorderable-kpis").find("[data-component-id]").each(function() {
-            kpiIds.push($(this).data("component-id"));
-          });
-          var compIds = [];
-          $("#reorderable-components").find("[data-component-id]").each(function() {
-            compIds.push($(this).data("component-id"));
-          });
-
-          if (!kpiIds.length && !compIds.length) {
-            toggleEditMode();
-            return;
-          }
-          $("#saveOrderBtn").prop("disabled", true);
-          var p = $.Deferred().resolve();
-          if (kpiIds.length) p = p.then(function() { return postOrder("kpi", kpiIds); });
-          if (compIds.length) p = p.then(function() { return postOrder("components", compIds); });
-          p.done(function() {
-            $("#setToDefaultBtn").removeClass("hidden");
-            toggleEditMode();
-            window.location.reload();
-          }).fail(function() {
-            window.location.reload();
-          }).always(function() {
-            $("#saveOrderBtn").prop("disabled", false);
-          });
-        }
-
-        function resetDashboardToDefault() {
-          var $view = $("#dashboard-detail-view");
-          var url = $view.data("reset-order-url");
-          var csrfToken = $view.data("csrf-token");
-          if (!url) return;
-          $("#setToDefaultBtn").prop("disabled", true);
-          $.ajax({
-            url: url,
-            method: "POST",
-            data: { csrfmiddlewaretoken: csrfToken },
-            headers: { "X-CSRFToken": csrfToken },
-            success: function() {
-              toggleEditMode();
-              window.location.reload();
-            },
-            error: function() {
-              alert("{% trans 'Failed to reset layout to default.' %}");
-            },
-            complete: function() {
-              $("#setToDefaultBtn").prop("disabled", false);
-            }
-          });
-        }
-
-        window.toggleEditMode = toggleEditMode;
-        window.saveDragOrder = saveDragOrder;
-        window.resetDashboardToDefault = resetDashboardToDefault;
-
-        function exportChart(chartId, chartName, format) {
-          const $chartDom = $("#" + chartId);
-
-          if ($chartDom.length === 0) {
-            console.error("Chart DOM element not found for ID:", chartId);
-            alert("Failed to export chart: Chart element not found.");
-            return;
-          }
-
-          if (
-            typeof EChartsConfig === "undefined" ||
-            typeof echarts === "undefined"
-          ) {
-            console.error("EChartsConfig or echarts not available");
-            alert("Failed to export chart: Required libraries are not available.");
-            return;
-          }
-
-          const myChart = echarts.getInstanceByDom($chartDom[0]);
-
-          if (myChart) {
-            EChartsConfig.exportChart(myChart, chartName, format);
-          } else {
-            console.error("Chart instance not found for ID:", chartId);
-            alert("Failed to export chart: Chart instance not found.");
-          }
-        }
-
-        window.exportChart = exportChart;
-    </script>
 {% endblock %}

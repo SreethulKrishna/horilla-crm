@@ -1,4 +1,4 @@
-﻿"""
+"""
 This view handles the methods for team role view
 """
 
@@ -7,8 +7,9 @@ from functools import cached_property
 
 # Third-party imports (Django)
 from django.contrib import messages
-from django.contrib.auth.mixins import LoginRequiredMixin
 
+# First party imports (Horilla)
+from horilla.auth.mixins import LoginRequiredMixin
 from horilla.contrib.generics.views import (
     HorillaListView,
     HorillaNavView,
@@ -16,9 +17,6 @@ from horilla.contrib.generics.views import (
     HorillaSingleFormView,
     HorillaView,
 )
-from horilla.http import HttpResponse
-
-# First party imports (Horilla)
 from horilla.urls import reverse_lazy
 from horilla.utils.decorators import (
     htmx_required,
@@ -27,6 +25,7 @@ from horilla.utils.decorators import (
     permission_required_or_denied,
 )
 from horilla.utils.translation import gettext_lazy as _
+from horilla.web import HxTriggerResponse, ScriptResponse
 
 # Local imports
 from ..filters import TeamRoleFilter
@@ -34,7 +33,7 @@ from ..models import TeamRole
 
 
 @method_decorator(
-    permission_required_or_denied("core.view_teamrole"),
+    permission_required_or_denied("core.view_teamrole", wrapper_id="team-role-view"),
     name="dispatch",
 )
 class TeamRoleView(LoginRequiredMixin, HorillaView):
@@ -42,7 +41,8 @@ class TeamRoleView(LoginRequiredMixin, HorillaView):
     Template view for team role page
     """
 
-    template_name = "team_role/team_role_view.html"
+    template_name = "settings/settings_list_shell.html"
+    view_id = "team-role-view"
     nav_url = reverse_lazy("core:team_role_nav_view")
     list_url = reverse_lazy("core:team_role_list_view")
 
@@ -54,6 +54,7 @@ class TeamRoleNavbar(LoginRequiredMixin, HorillaNavView):
     Navbar fro team role
     """
 
+    nav_description = _("Define roles for members collaborating on team-selling deals.")
     search_url = reverse_lazy("core:team_role_list_view")
     main_url = reverse_lazy("core:team_role_view")
     filterset_class = TeamRoleFilter
@@ -64,7 +65,6 @@ class TeamRoleNavbar(LoginRequiredMixin, HorillaNavView):
     model_name = "TeamRole"
     model_app_label = "core"
     nav_width = False
-    gap_enabled = False
     url_name = "team_role_list_view"
     border_enabled = False
 
@@ -75,7 +75,7 @@ class TeamRoleNavbar(LoginRequiredMixin, HorillaNavView):
         """
         if self.request.user.has_perm("core.add_teamrole"):
             return {
-                "url": f"""{ reverse_lazy('core:team_role_create_form')}?new=true""",
+                "url": f"""{reverse_lazy("core:team_role_create_form")}?new=true""",
                 "attrs": {"id": "team-role-create"},
             }
         return None
@@ -88,9 +88,9 @@ class TeamRoleNavbar(LoginRequiredMixin, HorillaNavView):
         if self.request.user.has_perm("core.view_teamrole"):
             return [
                 {
-                    "action": _("Add Column to List"),
+                    "action": _("List Fields"),
                     "attrs": f"""
-                            hx-get="{reverse_lazy('generics:column_selector')}?app_label={self.model_app_label}&model_name={self.model_name}&url_name={self.url_name}"
+                            hx-get="{reverse_lazy("generics:column_selector")}?app_label={self.model_app_label}&model_name={self.model_name}&url_name={self.url_name}"
                             onclick="openModal()"
                             hx-target="#modalBox"
                             hx-swap="innerHTML"
@@ -112,12 +112,19 @@ class TeamRoleListView(LoginRequiredMixin, HorillaListView):
     filterset_class = TeamRoleFilter
     search_url = reverse_lazy("core:team_role_list_view")
     main_url = reverse_lazy("core:team_role_view")
-    table_width = False
-    table_height_as_class = "h-[calc(_100vh_-_260px_)]"
     bulk_select_option = False
-    header_attrs = [
-        {"description": {"style": "width: 300px;"}},
-    ]
+
+    @cached_property
+    def no_record_add_button(self):
+        """
+        Get the configuration for the "Add" button when no record exist.
+        """
+        if self.request.user.has_perm("core.add_teamrole"):
+            return {
+                "url": f"""{reverse_lazy("core:team_role_create_form")}?new=true""",
+                "attrs": 'id="team-role-create"',
+            }
+        return None
 
     columns = ["team_role_name", "description"]
 
@@ -152,7 +159,6 @@ class TeamRoleListView(LoginRequiredMixin, HorillaListView):
 
 
 @method_decorator(htmx_required, name="dispatch")
-@method_decorator(permission_required_or_denied("core.add_teamrole"), name="dispatch")
 class TeamRoleFormView(LoginRequiredMixin, HorillaSingleFormView):
     """
     create and update from view for team role
@@ -162,7 +168,6 @@ class TeamRoleFormView(LoginRequiredMixin, HorillaSingleFormView):
     fields = ["team_role_name", "description"]
     full_width_fields = ["team_role_name", "description"]
     modal_height = False
-    form_title = _("Team Role")
 
     @cached_property
     def form_url(self):
@@ -183,8 +188,8 @@ class TeamRoleFormView(LoginRequiredMixin, HorillaSingleFormView):
             try:
                 self.model.objects.get(pk=pk)
             except self.model.DoesNotExist:
-                messages.error(request, "The requested data does not exist.")
-                return HttpResponse("<script>$('reloadButton').click();</script>")
+                messages.error(request, _("The requested data does not exist."))
+                return ScriptResponse(reload=True)
 
         return super().get(request, *args, **kwargs)
 
@@ -202,4 +207,4 @@ class TeamRoleDeleteView(LoginRequiredMixin, HorillaSingleDeleteView):
     model = TeamRole
 
     def get_post_delete_response(self):
-        return HttpResponse("<script>htmx.trigger('#reloadButton','click');</script>")
+        return HxTriggerResponse()

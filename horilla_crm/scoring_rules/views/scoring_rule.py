@@ -8,11 +8,10 @@ from urllib.parse import urlencode
 
 # Third-party imports (Django)
 from django.contrib import messages
-from django.contrib.auth.mixins import LoginRequiredMixin
-from django.utils.functional import cached_property
-from django.views import View
 
 # First-party / Horilla imports
+from horilla.auth.mixins import LoginRequiredMixin
+from horilla.contrib.generics.methods import get_condition_value_display
 from horilla.contrib.generics.views import (
     HorillaDetailView,
     HorillaListView,
@@ -21,7 +20,6 @@ from horilla.contrib.generics.views import (
     HorillaSingleFormView,
     HorillaView,
 )
-from horilla.http import HttpNotFound, HttpResponse, RefreshResponse
 from horilla.urls import reverse_lazy
 from horilla.utils.decorators import (
     htmx_required,
@@ -29,7 +27,10 @@ from horilla.utils.decorators import (
     permission_required,
     permission_required_or_denied,
 )
+from horilla.utils.functional import cached_property
 from horilla.utils.translation import gettext_lazy as _
+from horilla.views.generic import View
+from horilla.web import HxTriggerResponse, ScriptResponse
 
 # Local imports
 from horilla_crm.scoring_rules.filters import ScoringRuleFilter
@@ -44,31 +45,43 @@ logger = logging.getLogger(__name__)
 
 
 @method_decorator(
-    permission_required_or_denied("scoring_rules.view_scoringrule"), name="dispatch"
+    permission_required_or_denied(
+        "scoring_rules.view_scoringrule", wrapper_id="scoring-rule-view"
+    ),
+    name="dispatch",
 )
 class ScoringRuleView(LoginRequiredMixin, HorillaView):
     """Template view for scoring rule page."""
 
-    template_name = "scoring_rule/scoring_rule_view.html"
+    template_name = "settings/settings_list_shell.html"
+    view_id = "scoring-rule-view"
     nav_url = reverse_lazy("scoring_rules:scoring_rule_nav_view")
     list_url = reverse_lazy("scoring_rules:scoring_rule_list_view")
 
 
 @method_decorator(htmx_required, name="dispatch")
+@method_decorator(
+    permission_required_or_denied(
+        "scoring_rules.view_scoringrule", wrapper_id="scoring-rule-view"
+    ),
+    name="dispatch",
+)
 class ScoringRuleNavbar(LoginRequiredMixin, HorillaNavView):
     """Navbar for scoring rule."""
 
+    nav_description = _(
+        "Define rules that automatically score leads and opportunities."
+    )
     search_url = reverse_lazy("scoring_rules:scoring_rule_list_view")
     main_url = reverse_lazy("scoring_rules:scoring_rule_view")
     filterset_class = ScoringRuleFilter
     one_view_only = True
     all_view_types = False
     filter_option = True
-    reload_option = True
+    reload_option = False
     model_name = "ScoringRule"
     model_app_label = "scoring_rules"
     nav_width = False
-    gap_enabled = False
     url_name = "scoring_rule_list_view"
     border_enabled = False
 
@@ -84,6 +97,12 @@ class ScoringRuleNavbar(LoginRequiredMixin, HorillaNavView):
 
 
 @method_decorator(htmx_required, name="dispatch")
+@method_decorator(
+    permission_required_or_denied(
+        "scoring_rules.view_scoringrule", wrapper_id="scoring-rule-view"
+    ),
+    name="dispatch",
+)
 class ScoringRuleListView(LoginRequiredMixin, HorillaListView):
     """List view of scoring rule."""
 
@@ -92,18 +111,29 @@ class ScoringRuleListView(LoginRequiredMixin, HorillaListView):
     filterset_class = ScoringRuleFilter
     search_url = reverse_lazy("scoring_rules:scoring_rule_list_view")
     main_url = reverse_lazy("scoring_rules:scoring_rule_view")
-    table_width = False
-    table_height_as_class = "h-[calc(_100vh_-_260px_)]"
     bulk_select_option = False
     list_column_visibility = False
     header_attrs = [
         {"description": {"style": "width: 300px;"}},
     ]
+
+    @cached_property
+    def no_record_add_button(self):
+        """
+        Get the configuration for the "Add" button when no record exist.
+        """
+        if self.request.user.has_perm("scoring_rules.add_scoringrule"):
+            return {
+                "url": str(reverse_lazy("scoring_rules:scoring_rule_create_form"))
+                + "?new=true",
+            }
+        return None
+
     columns = [
         "name",
         "module",
-        ("Is Active", "is_active_col"),
         "description",
+        ("is_active", "is_active_col"),
     ]
 
     @cached_property
@@ -159,7 +189,6 @@ class ScoringRuleListView(LoginRequiredMixin, HorillaListView):
 
 
 @method_decorator(htmx_required, name="dispatch")
-@method_decorator(permission_required("scoring_rules.add_scoringrule"), name="dispatch")
 class ScoringRuleFormView(LoginRequiredMixin, HorillaSingleFormView):
     """Create and update form view for scoring rule."""
 
@@ -184,8 +213,9 @@ class ScoringRuleFormView(LoginRequiredMixin, HorillaSingleFormView):
             try:
                 self.model.objects.get(pk=pk)
             except self.model.DoesNotExist:
-                messages.error(request, "The requested data does not exist.")
-                return HttpResponse("<script>$('reloadButton').click();</script>")
+                messages.error(request, _("The requested data does not exist."))
+                return ScriptResponse(reload=True)
+
         return super().get(request, *args, **kwargs)
 
 
@@ -199,9 +229,15 @@ class ScoringRuleDeleteView(LoginRequiredMixin, HorillaSingleDeleteView):
     model = ScoringRule
 
     def get_post_delete_response(self):
-        return HttpResponse("<script>htmx.trigger('#reloadButton','click');</script>")
+        return HxTriggerResponse()
 
 
+@method_decorator(
+    permission_required_or_denied(
+        "scoring_rules.view_scoringrule", wrapper_id="scoring-rule-view"
+    ),
+    name="dispatch",
+)
 class ScoringRuleDetailView(HorillaDetailView):
     """Detail view for scoring rule."""
 
@@ -212,7 +248,15 @@ class ScoringRuleDetailView(HorillaDetailView):
         """Attach current rule details and criteria list for detail rendering."""
         context = super().get_context_data(**kwargs)
         current_obj = self.get_object()
-        scoring_criteria = ScoringCriterion.objects.filter(rule=current_obj)
+        scoring_criteria = ScoringCriterion.objects.filter(
+            rule=current_obj
+        ).prefetch_related("conditions")
+        model_cls = current_obj.module.model_class()
+        for criterion in scoring_criteria:
+            for condition in criterion.conditions.all():
+                condition.value_display = get_condition_value_display(
+                    model_cls, condition.field, condition.value
+                )
         context["current_obj"] = current_obj
         context["scoring_criteria"] = scoring_criteria
         context["nav_url"] = reverse_lazy("scoring_rules:scoring_rule_detail_nav_view")
@@ -220,6 +264,12 @@ class ScoringRuleDetailView(HorillaDetailView):
 
 
 @method_decorator(htmx_required, name="dispatch")
+@method_decorator(
+    permission_required_or_denied(
+        "scoring_rules.view_scoringrule", wrapper_id="scoring-rule-view"
+    ),
+    name="dispatch",
+)
 class ScoringRuleDetailNavbar(LoginRequiredMixin, HorillaNavView):
     """Navbar for scoring rule detail view."""
 
@@ -233,7 +283,6 @@ class ScoringRuleDetailNavbar(LoginRequiredMixin, HorillaNavView):
     model_name = "ScoringRule"
     model_app_label = "scoring_rules"
     nav_width = False
-    gap_enabled = False
     url_name = "scoring_rule_list_view"
     search_option = False
     navbar_indication = True
@@ -265,7 +314,7 @@ class ScoringRuleDetailNavbar(LoginRequiredMixin, HorillaNavView):
         """Return new button configuration for scoring criteria."""
         model_name = self.request.GET.get("model_name")
         obj = self.request.GET.get("obj")
-        if self.request.user.has_perm("scoring_rules.add_scoringcriterion"):
+        if self.request.user.has_perm("scoring_rules.add_scoringrule"):
             url = (
                 str(reverse_lazy("scoring_rules:scoring_rule_criteria_create_form"))
                 + f"?model_name={model_name}&obj={obj}"
@@ -275,22 +324,40 @@ class ScoringRuleDetailNavbar(LoginRequiredMixin, HorillaNavView):
 
 
 @method_decorator(htmx_required, name="dispatch")
-@method_decorator(
-    permission_required("scoring_rules.add_scoringcriterion"), name="dispatch"
-)
 class ScoringCriterionCreateUpdateView(LoginRequiredMixin, HorillaSingleFormView):
     """View for creating and updating scoring criteria."""
 
     model = ScoringCriterion
     form_class = ScoringCriterionForm
-    fields = "__all__"
     condition_fields = ["field", "operator", "value", "logical_operator"]
     condition_model = ScoringCondition
     condition_related_name = "conditions"
     hidden_fields = ["rule"]
     modal_height = False
-    form_title = _("Create New Rule Criteria")
     save_and_new = False
+
+    @property
+    def permission_required(self):
+        """
+        ScoringCriterion is permission-exempt, so the generic form's own check would
+        look for a criterion permission that doesn't exist. Criteria follow the
+        scoring rule: adding one needs add, editing one needs change.
+        """
+        if self.kwargs.get("pk"):
+            return ["scoring_rules.change_scoringrule"]
+        return ["scoring_rules.add_scoringrule"]
+
+    def get(self, request, *args, **kwargs):
+        """Show an error and reload when the parent scoring rule no longer exists."""
+        obj = request.GET.get("obj", "").split("?")[0].strip()
+        if (
+            not kwargs.get("pk")
+            and obj.isdigit()
+            and not ScoringRule.objects.filter(pk=obj).exists()
+        ):
+            messages.error(request, _("The requested data does not exist."))
+            return ScriptResponse(msgs=True, close=True, reload=True)
+        return super().get(request, *args, **kwargs)
 
     def get_form_kwargs(self):
         kwargs = super().get_form_kwargs()
@@ -351,16 +418,20 @@ class ScoringCriterionCreateUpdateView(LoginRequiredMixin, HorillaSingleFormView
 
 @method_decorator(htmx_required, name="dispatch")
 @method_decorator(
-    permission_required("scoring_rules.delete_scoringcriterion"), name="dispatch"
+    permission_required("scoring_rules.delete_scoringrule"), name="dispatch"
 )
 class ScoringCriteriaDeleteView(LoginRequiredMixin, HorillaSingleDeleteView):
     """View for deleting scoring criteria."""
 
     model = ScoringCriterion
+    # Permission-exempt model: it has no delete permission of its own, so the generic
+    # per-object check can never pass. The decorator above already requires delete on
+    # the scoring rule.
+    check_delete_permission = False
 
     def get_post_delete_response(self):
         """Return response after successful deletion."""
-        return HttpResponse("<script>htmx.trigger('#reloadButton','click');</script>")
+        return HxTriggerResponse()
 
 
 class ScoringActiveToggleView(LoginRequiredMixin, View):
@@ -378,7 +449,7 @@ class ScoringActiveToggleView(LoginRequiredMixin, View):
                 else:
                     messages.success(request, f"{rule.name} deactivated successfully")
                 rule.save()
-            return HttpResponse("<script>$('#reloadButton').click();</script>")
+            return ScriptResponse(reload=True)
         except Exception as e:
             messages.error(request, str(e))
-            return HttpResponse("<script>$('#reloadButton').click();</script>")
+            return ScriptResponse(reload=True)

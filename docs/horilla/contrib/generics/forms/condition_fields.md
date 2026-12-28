@@ -28,7 +28,34 @@ Typical condition-row lifecycle:
 5. parse submitted rows (`extract_condition_rows`)
 6. validate submitted choices/FK values (`clean_condition_fields`)
 
-This supports interactive "field / operator / value" rule editors.
+This supports interactive "field / operator / value" rule editors. When
+`logical_operator` is one of `condition_fields`, each row after the first
+shows it; the first row keeps a hidden `and`. Choice and relational values
+are multi-selects that post one comma-separated `value_<row>`. Saved ids are
+preloaded, and the empty option stays so the selection can be cleared.
+
+A form can hide a condition-row field by listing its name in `hidden_fields`.
+`add_condition_fields` still creates the field (so the posted value is kept)
+but renders it with `HiddenInput`.
+
+---
+
+## Related user fields, audit fields, and row values
+
+`get_condition_model_fields` offers the model's forward fields and
+many-to-many fields. `id`, `company`, `password` and the other names in
+`CONDITION_EXCLUDED_FIELDS` are left out. `created_at`, `updated_at`,
+`created_by` and `updated_by` stay, even though they are not editable.
+
+`horilla.contrib.generics.related_fields` is the shared list of fields shown
+behind a relation. Core registers the user's department, role and company, so
+a picker can offer `owner__department` as "Owner - Department". The filter
+panel, condition builders, approvals and reviews use that registry.
+`resolve_field_path` reads an `a__b` path on the model, and condition
+evaluation reads it on the related record.
+
+Duplicate rules apply the same department, role and company paths when a
+condition uses them.
 
 ---
 
@@ -146,7 +173,7 @@ Resolves model name from:
 1. `initial["model_name"]`
 2. request GET/POST (`model_name`, `model`)
 3. numeric content-type id -> resolves via `HorillaContentType`
-4. existing instance relationships (`model.model`, `rule.module`, `module`)
+4. existing instance relationships (`model.model`, `rule.module.model`, `module`)
 
 Used to drive dynamic field choices for "field" selector.
 
@@ -168,6 +195,72 @@ Includes both:
 
 - regular fields
 - many-to-many fields
+- any extra choices contributed by a registered **condition-field extension** (see below) for that model
+
+---
+
+## Condition-field extension registry
+
+Lets optional apps contribute *synthetic* condition fields — ones that aren't real model columns (e.g. the `custom_fields` app's user-defined fields) — to condition builders and rule engines (e.g. Lead assignment rules) **without this core/generics module importing those apps by name**.
+
+An extension is any object implementing:
+
+| Method | Returns | Notes |
+|---|---|---|
+| `owns(field_name)` | `bool` | Whether this extension is responsible for `field_name` |
+| `get_choices(model)` | `list[(value, label)]` | Extra choices appended to `get_model_field_choices(...)` |
+| `get_label(field_name)` | `str \| None` | Display label for the field |
+| `get_value(field_name, instance)` | `str \| None` | Resolved value for `instance`. `None` = "can't resolve, treat as no match"; `""` = "no value" |
+| `get_widget_info(field_name)` | `dict \| None` | Value-widget/operator metadata for `condition_widget.py` (see [condition_widget.md](../views/helpers/condition_widget.md)): `{"widget": "text"\|"textarea"\|"number"\|"select"\|"multiselect", "choices": [(value, label), ...], "operator_type": <key into `OPERATOR_CHOICES`>}`. `None` = fall back to a text input |
+
+Apps register an instance from an auto-imported module (e.g. `horilla/contrib/field_management/extensions/custom_fields_condition_field.py`, imported by the `extensions` package that `FieldSettingsConfig.auto_import_modules` lists):
+
+```python
+from horilla.contrib.generics.forms.condition_fields import register_condition_field_extension
+
+class MyExtension:
+    def owns(self, field_name): ...
+    def get_choices(self, model): ...
+    def get_label(self, field_name): ...
+    def get_value(self, field_name, instance): ...
+    def get_widget_info(self, field_name): ...
+
+register_condition_field_extension(MyExtension())
+```
+
+Lookup functions (all safe to call whether or not any extension owns the field — they return `None` when none does, and log + return `None` if an extension raises):
+
+- `get_condition_field_extension(field_name)` — the owning extension, or `None`
+- `get_condition_field_label(field_name)`
+- `get_condition_field_value(field_name, instance)`
+- `get_condition_field_widget_info(field_name)`
+
+### `ConditionFieldProvider` (extension seam)
+
+`ConditionFieldProvider` is the class-based form of the same contract: apps override its methods with an `_inherit_view` extension, resolved through `get_condition_field_provider()` (the same late-binding pattern as `ExtraFieldsProvider`). Its defaults mean "owns no field". It offers the registry methods above plus:
+
+| Method | Returns | Notes |
+|---|---|---|
+| `build_condition_q(model, field_name, operator, value)` | `Q \| None` | Filter for queryset-based engines; `None` = can't express it |
+
+Registered objects and the provider are consulted together (`get_condition_field_extension`, `get_extension_field_choices`, …), so a field should be supplied by one of them, not both.
+
+Shared helpers used by the rule engines (approvals, reviews, workflow, automations and cadences, duplicates, scoring, forecast, and `apply_conditions` for calendar / dashboard):
+
+- `evaluate_extension_condition(field_name, instance, operator, value, compare)` — returns `(handled, result)`; `compare(operator, left, right)` is the engine's own string comparator, so each engine keeps its operator semantics. `handled` is `False` when no extension owns the field.
+- `get_extension_condition_q(model, field_name, operator, value)` — a `Q` for queryset-based engines, or `None`.
+- `get_extension_field_choices(model)` / `get_extension_field_choices_for_model_name(model_name)` — extra `(value, label)` pairs for a model.
+
+### Example: `custom_fields` app
+
+`horilla/contrib/field_management/extensions/custom_fields_condition_field.py` supplies the provider through a `ViewExtension` (`CustomFieldConditionProviderExtension`) that:
+
+- recognizes `cf_<id>` field names (`is_custom_field_name`)
+- contributes `("cf_<id>", label)` choices from `get_custom_field_definitions(model)`, with labels sanitized through `safe_custom_field_label()`
+- resolves label/value from `CustomFieldDefinition`/`CustomFieldValue`
+- maps its own field types (`small_text`, `large_text`, `number`, `single_choice`, `choice`) to the widget vocabulary above, so e.g. a `single_choice` custom field renders a real `select` with its configured choices in the condition builder, instead of a plain text input
+
+The same condition-field extensions (registry or provider) also back `LeadAssignmentMatchCriteria.get_field_label()`/`get_display_value()` and the assignment-rule evaluator in `horilla_crm/leads/signals.py` (`_eval_single_criterion`) — see [assignment_rule.md](../../../../horilla_crm/leads/assignment_rule.md). Lead create/edit views wrap `form_valid` in `transaction.atomic` so custom-field values from `save_m2m()` are visible when that evaluator runs on create ([timing notes](../../../../horilla_crm/leads/assignment_rule.md#create-vs-edit-custom-fields-and-post_save-timing)).
 
 ---
 
@@ -242,6 +335,8 @@ Per-field validation for condition forms (when condition model exists):
 - validates `ModelChoiceField` selections against fresh queryset (`form._get_fresh_queryset(...)`)
 - validates `ChoiceField` values against current valid choices list
 - adds form errors for invalid choices instead of raising
+- adds a form error when a row has a field but no operator ("Operator is required when a field is selected.") and the reverse, a row with an operator or value but no field ("Field is required when an operator or value is given."); a fully empty row is still ignored
+- requires a value when field and operator are set, except for value-less operators (`isnull`, `isnotnull`, `is_empty`, `is_not_empty`, `today`, `yesterday`, `this_week`, `this_month`, `this_year`, `this_fiscal_period`, `this_fiscal_quarter`, `this_fiscal_year`). For `between`, the single `value_<id>` is usually empty because the widget posts `value_start_<id>` and `value_end_<id>`, so a `between` row with no `value_<id>` takes `value_start_<id>` or, failing that, `value_end_<id>` as its value (row 0 reads `value_start_0` / `value_end_0`). Before v1.20.0 the Between operator always showed "Value is required when a field and operator are selected" even with both dates filled; now the message appears only when both ends are empty.
 
 This protects against stale/tampered select values.
 
@@ -301,4 +396,12 @@ def clean(self):
 
 ## Summary
 
-`condition_fields.py` is the dynamic condition-row engine for Horilla forms. It provides end-to-end helpers for condition field generation, HTMX interaction, model-aware choice loading, submission parsing, and validation, enabling flexible rule-builder UIs with minimal repetitive form code.
+`condition_fields.py` is the dynamic condition-row engine for Horilla forms. It provides end-to-end helpers for condition field generation, HTMX interaction, model-aware choice loading, submission parsing, and validation, enabling flexible rule-builder UIs with minimal repetitive form code. Its [condition-field extension registry](#condition-field-extension-registry) is also how optional apps (e.g. `custom_fields`) plug synthetic, non-column fields into that same rule-builder machinery without generics/core ever importing them by name.
+
+
+---
+
+## Changes in v1.20.0 (week of 2026-12-07)
+
+- `clean_condition_fields` accepts the Between start or end value as the row's value.
+- Condition rows are kept intact when the single form returns an error or is reloaded: see [single_form_builder.md](../views/toolkit/single_form_builder.md#keeping-condition-rows-on-errors-and-reloads).

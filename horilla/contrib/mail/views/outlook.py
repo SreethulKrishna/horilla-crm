@@ -8,35 +8,31 @@ from functools import cached_property
 
 # Third-party imports (Django)
 from django.contrib import messages
-from django.contrib.auth.mixins import LoginRequiredMixin
 from django.core import cache
-from django.utils import timezone
-from django.views import View
 from requests_oauthlib import OAuth2Session
 
-from horilla.contrib.generics.views import HorillaSingleFormView
-from horilla.http import HttpResponse, RedirectResponse
-from horilla.shortcuts import redirect
-
 # First party imports (Horilla)
+from horilla.auth.mixins import LoginRequiredMixin
+from horilla.contrib.generics.views import HorillaSingleFormView
+from horilla.contrib.utils.middlewares import get_active_company
+from horilla.shortcuts import redirect, render
 from horilla.urls import reverse_lazy
+from horilla.utils import timezone
 from horilla.utils.decorators import (
     htmx_required,
     method_decorator,
     permission_required_or_denied,
 )
 from horilla.utils.translation import gettext_lazy as _
+from horilla.views.generic import View
+from horilla.web import RedirectResponse, ScriptResponse
 
 # Local imports
-from ..forms import OutlookMailConfigurationForm
+from ..forms import HorillaMailConfigurationForm, OutlookMailConfigurationForm
 from ..models import HorillaMailConfiguration
 
 
 @method_decorator(htmx_required, name="dispatch")
-@method_decorator(
-    permission_required_or_denied(["mail.add_horillamailconfiguration"]),
-    name="dispatch",
-)
 class OutlookMailServerFormView(LoginRequiredMixin, HorillaSingleFormView):
     """
     create and update from view for mail server
@@ -52,7 +48,7 @@ class OutlookMailServerFormView(LoginRequiredMixin, HorillaSingleFormView):
         """Set initial form data for Outlook mail configuration (OAuth URLs and channel)."""
         initial = super().get_initial()
         pk = self.kwargs.get("pk")
-        company = getattr(self.request, "active_company", None)
+        company = get_active_company(self.request)
         if not pk:
             initial["outlook_authorization_url"] = (
                 "https://login.microsoftonline.com/common/oauth2/v2.0/authorize"
@@ -80,9 +76,7 @@ class OutlookMailServerFormView(LoginRequiredMixin, HorillaSingleFormView):
 
     def form_valid(self, form):
         super().form_valid(form)
-        return HttpResponse(
-            "<script>$('#reloadButton').click();closeModal();closehorillaModal();</script>"
-        )
+        return ScriptResponse(reload=True, close=True, extra="closehorillaModal();")
 
 
 @method_decorator(
@@ -96,7 +90,7 @@ class OutlookLoginView(View):
 
     def get(self, request, *args, pk=None, **kwargs):
         """Get the Outlook login URL."""
-        selected_company = request.active_company
+        selected_company = get_active_company(request)
 
         if pk:
             api = HorillaMailConfiguration.objects.filter(pk=pk).first()
@@ -106,26 +100,31 @@ class OutlookLoginView(View):
             ).first()
 
         if not api:
-            messages.info(request, "Not configured outlook")
+            messages.info(request, _("Not configured outlook"))
             return redirect("/")  # redirect somewhere safe if no config
 
         # Validate required fields before proceeding
         if not api.outlook_client_id:
-            messages.error(request, "Outlook Client ID is not configured")
+            messages.error(request, _("Outlook Client ID is not configured"))
             return redirect("/")
 
         if not api.outlook_redirect_uri:
-            messages.error(request, "Outlook Redirect URI is not configured")
+            messages.error(request, _("Outlook Redirect URI is not configured"))
             return redirect("/")
 
         if not api.outlook_authorization_url:
-            messages.error(request, "Outlook Authorization URL is not configured")
+            messages.error(request, _("Outlook Authorization URL is not configured"))
             return redirect("/")
 
         oauth = OAuth2Session(
             api.outlook_client_id,
             redirect_uri=api.outlook_redirect_uri,
-            scope=["Mail.Read", "Mail.Send", "offline_access"],
+            scope=[
+                "Mail.Read",
+                "Mail.Send",
+                "Mail.Send.Shared",
+                "offline_access",
+            ],
         )
         authorization_url, state = oauth.authorization_url(
             api.outlook_authorization_url
@@ -154,7 +153,7 @@ class OutlookCallbackView(View):
 
     def get(self, request, *args, **kwargs):
         """Handle the OAuth callback and fetch the token."""
-        selected_company = request.active_company
+        selected_company = get_active_company(request)
         pk = self.request.session.get("outlook_pk")
 
         if pk:
@@ -165,25 +164,36 @@ class OutlookCallbackView(View):
             ).first()
 
         if not api or api.type != "outlook":
-            messages.error(request, "Invalid Outlook configuration")
+            messages.error(request, _("Invalid Outlook configuration"))
+            return redirect("/")
+
+        oauth_error = request.GET.get("error")
+        if oauth_error:
+            error_description = request.GET.get("error_description", oauth_error)
+            messages.error(
+                request,
+                _("Outlook authorization failed: {error}").format(
+                    error=error_description
+                ),
+            )
             return redirect("/")
 
         # Validate required fields before proceeding
         if not api.outlook_client_id:
-            messages.error(request, "Outlook Client ID is not configured")
+            messages.error(request, _("Outlook Client ID is not configured"))
             return redirect("/")
 
         if not api.outlook_redirect_uri:
-            messages.error(request, "Outlook Redirect URI is not configured")
+            messages.error(request, _("Outlook Redirect URI is not configured"))
             return redirect("/")
 
         if not api.outlook_token_url:
-            messages.error(request, "Outlook Token URL is not configured")
+            messages.error(request, _("Outlook Token URL is not configured"))
             return redirect("/")
 
         client_secret = api.get_decrypted_client_secret()
         if not client_secret:
-            messages.error(request, "Outlook Client Secret is not configured")
+            messages.error(request, _("Outlook Client Secret is not configured"))
             return redirect("/")
 
         state = api.oauth_state
@@ -196,7 +206,7 @@ class OutlookCallbackView(View):
 
         authorization_response_uri = request.build_absolute_uri()
         if not authorization_response_uri:
-            messages.error(request, "Unable to build authorization response URI")
+            messages.error(request, _("Unable to build authorization response URI"))
             return redirect("/")
 
         authorization_response_uri = authorization_response_uri.replace(
@@ -267,9 +277,7 @@ class OutlookRefreshTokenView(View):
                 request,
                 str(e),
             )
-            return HttpResponse(
-                "<script>$('#reloadButton').click();closeModal();</script>"
-            )
+            return ScriptResponse(reload=True, close=True)
 
         try:
             old_token = api.token.get("access_token") if api.token else None
@@ -294,3 +302,26 @@ class OutlookRefreshTokenView(View):
             )
 
         return RedirectResponse(request)
+
+
+@method_decorator(htmx_required, name="dispatch")
+class MailDisplayNameFieldView(LoginRequiredMixin, View):
+    """
+    Re-render the "Display Name" field of a mail configuration form
+    (Outlook or SMTP) with its required/visible state toggled based on
+    the current "Dynamic Display Name" checkbox value.
+    """
+
+    def get(self, request, *args, **kwargs):
+        """Return the display_name field container reflecting the toggle."""
+        form_class = (
+            OutlookMailConfigurationForm
+            if request.GET.get("type") == "outlook"
+            else HorillaMailConfigurationForm
+        )
+        form = form_class(data=request.GET)
+        return render(
+            request,
+            "mail_display_name_field.html",
+            {"field": form["display_name"]},
+        )

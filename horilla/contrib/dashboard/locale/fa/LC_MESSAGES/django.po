@@ -3,450 +3,1073 @@
 # This file is distributed under the same license as the PACKAGE package.
 # FIRST AUTHOR <EMAIL@ADDRESS>, YEAR.
 #
-#, fuzzy
 msgid ""
 msgstr ""
 "Project-Id-Version: PACKAGE VERSION\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-02-21 07:35+0000\n"
-"PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
+"POT-Creation-Date: 2026-08-18 14:05+0000\n"
+"PO-Revision-Date: 2026-08-01 12:00+0330\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
-"Language: \n"
+"Language: fa\n"
 "MIME-Version: 1.0\n"
 "Content-Type: text/plain; charset=UTF-8\n"
 "Content-Transfer-Encoding: 8bit\n"
 "Plural-Forms: nplurals=2; plural=(n > 1);\n"
 
 msgid "Module for building and customizing interactive dashboards."
+msgstr "ماژول برای ساخت و سفارشی‌سازی داشبوردهای تعاملی."
+
+msgid ""
+"RTL-aware widget reordering on home and dashboard detail. Translate default "
+"KPI and chart titles."
 msgstr ""
+
+msgid ""
+"Store relative referer URLs and fall back to full navigation from dashboard "
+"views. Use the theme primary color for the home dashboard record-count label."
+msgstr ""
+
+msgid ""
+"Handle missing component safely when moving a widget to another dashboard."
+msgstr ""
+
+msgid ""
+"Re-raise HttpNotFound with exception chaining in dashboard detail views to "
+"preserve context."
+msgstr ""
+
+msgid ""
+"Removed redundant fields attributes superseded by form_class on dashboard "
+"action views, and added admin and component view docstrings for pylint "
+"compliance."
+msgstr ""
+"ویژگی‌های فیلد اضافی که توسط form_class در نمایش‌های اقدام داشبورد جایگزین شده "
+"بودند حذف شدند و مستندسازی نمای مدیریت و مؤلفه برای انطباق با pylint اضافه "
+"شد."
+
+msgid ""
+"Dashboard forms aligned with HorillaModelForm layout: field_order and "
+"Meta.fields = \"__all__\" with Meta.exclude; component form __init__ "
+"unchanged."
+msgstr ""
+"فرم‌های داشبورد با چیدمان HorillaModelForm هماهنگ شدند: field_order و "
+"Meta.fields = \"__all__\" با Meta.exclude؛ __init__ فرم مؤلفه بدون تغییر."
+
+msgid ""
+"Release 1.10: dashboards ship under contrib with app label dashboard. Widget "
+"and KPI wiring aligned to short app labels across contrib modules so filters "
+"and lookups resolve consistently."
+msgstr ""
+"نسخه ۱.۱۰: داشبوردها تحت contrib با برچسب برنامه dashboard ارائه می‌شوند. "
+"اتصال ویجت و KPI با برچسب‌های کوتاه برنامه در سراسر ماژول‌های contrib هماهنگ "
+"شد تا فیلترها و جستجوها به طور consistent حل شوند."
+
+msgid ""
+"Extended dashboard generator to support multiple charts, multiple table "
+"widgets, and custom KPI functions. Added more KPI widgets and improved "
+"charts and reporting components for the dashboard."
+msgstr ""
+"تولیدکننده داشبورد برای پشتیبانی از چندین نمودار، چندین ویجت جدول و توابع "
+"KPI سفارشی گسترش یافت. ویجت‌های KPI بیشتری اضافه شدند و نمودارها و مؤلفه‌های "
+"گزارش‌دهی برای داشبورد بهبود یافتند."
+
+msgid ""
+"Added configurable Y-axis metrics for charts reusing KPI options, plus new "
+"chart types: Area, Tree Map, Heat Map, Radar, Sankey, and Scatter."
+msgstr ""
+"معیارهای قابل تنظیم محور Y برای نمودارها با استفاده مجدد از گزینه‌های KPI "
+"اضافه شدند، به علاوه انواع نمودار جدید: مساحت، نقشه درختی، نقشه حرارتی، "
+"رادار، سانکی و پراکندگی."
+
+msgid ""
+"Added advanced visualization capabilities including multi-series charts, "
+"improved stacked chart rendering, interactive chart previews in dashboard "
+"editor, and enhanced analytics widgets for deeper insights."
+msgstr ""
+"قابلیت‌های پیشرفته نمایش شامل نمودارهای چندسری، رندر بهبودیافته نمودارهای "
+"انباشته، پیش‌نمایش نمودار تعاملی در ویرایشگر داشبورد و ویجت‌های تحلیل پیشرفته "
+"برای بینش عمیق‌تر اضافه شدند."
+
+msgid ""
+"Migrated from Django AppConfig to Horilla AppLauncher and and replaced "
+"Django utilitieswith horilla.utils.decorators, horilla.utils.translation, "
+"and horilla.shortcuts where applicable."
+msgstr ""
+"از Django AppConfig به Horilla AppLauncher مهاجرت داده شد و ابزارهای Django "
+"با horilla.utils.decorators، horilla.utils.translation و horilla.shortcuts "
+"در صورت لزوم جایگزین شدند."
+
+msgid ""
+"Added drag and drop reordering from home page, date range filter,and set to "
+"default options for enhanced dashboard customization and data visualization."
+msgstr ""
+"مرتب‌سازی کشیدن و رها کردن از صفحه اصلی، فیلتر بازه تاریخ و گزینه‌های تنظیم به "
+"عنوان پیش‌فرض برای سفارشی‌سازی پیشرفته داشبورد و نمایش داده اضافه شدند."
 
 msgid "Dashboard"
-msgstr ""
+msgstr "داشبورد"
 
 msgid "Home"
-msgstr ""
+msgstr "خانه"
 
 msgid "Dashboards"
-msgstr ""
+msgstr "داشبوردها"
 
 msgid "Folder Name"
-msgstr ""
+msgstr "نام پوشه"
 
 msgid "Description"
-msgstr ""
+msgstr "توضیحات"
 
 msgid "Folder"
-msgstr ""
+msgstr "پوشه"
 
 msgid "Favourited By"
-msgstr ""
+msgstr "علاقه‌مندی توسط"
 
 msgid "Folder Owner"
-msgstr ""
+msgstr "مالک پوشه"
 
 msgid "Dashboard Folder"
-msgstr ""
+msgstr "پوشه داشبورد"
 
 msgid "Dashboard Folders"
-msgstr ""
+msgstr "پوشه‌های داشبورد"
 
 msgid "Dashboard Owner"
-msgstr ""
+msgstr "مالک داشبورد"
 
 msgid "Dashboard Name"
-msgstr ""
+msgstr "نام داشبورد"
 
 msgid "Is Default"
-msgstr ""
+msgstr "پیش‌فرض است"
 
 msgid "Charts"
-msgstr ""
+msgstr "نمودارها"
 
 msgid "Table Data"
-msgstr ""
+msgstr "داده جدول"
 
 msgid "KPI"
-msgstr ""
+msgstr "شاخص کلیدی عملکرد"
 
 msgid "Column Chart"
-msgstr ""
+msgstr "نمودار ستونی"
 
 msgid "Line Chart"
-msgstr ""
+msgstr "نمودار خطی"
 
 msgid "Pie Chart"
-msgstr ""
+msgstr "نمودار دایره‌ای"
 
 msgid "Funnel"
-msgstr ""
+msgstr "قیف"
 
 msgid "Bar Chart"
-msgstr ""
+msgstr "نمودار میله‌ای"
 
 msgid "Donut"
-msgstr ""
+msgstr "دونات"
 
 msgid "Stacked Vertical Chart"
-msgstr ""
+msgstr "نمودار انباشته عمودی"
 
 msgid "Stacked Horizontal Chart"
-msgstr ""
+msgstr "نمودار انباشته افقی"
 
-msgid "Count"
-msgstr ""
+msgid "Scatter"
+msgstr "پراکندگی"
 
-msgid "Sum"
-msgstr ""
+msgid "Heat Map"
+msgstr "نقشه حرارتی"
 
-msgid "Average"
-msgstr ""
+msgid "Tree Map"
+msgstr "نقشه درختی"
 
-msgid "Minimum"
-msgstr ""
+msgid "Area Chart"
+msgstr "نمودار مساحت"
 
-msgid "Maximum"
-msgstr ""
+msgid "Sankey Chart"
+msgstr "نمودار سانکی"
+
+msgid "Radar Chart"
+msgstr "نمودار رادار"
 
 msgid "Component Name"
-msgstr ""
+msgstr "نام مؤلفه"
 
 msgid "Component Type"
-msgstr ""
+msgstr "نوع مؤلفه"
 
 msgid "Chart Type"
-msgstr ""
+msgstr "نوع نمودار"
 
 msgid "Reports"
-msgstr ""
+msgstr "گزارش‌ها"
 
 msgid "Module"
-msgstr ""
+msgstr "ماژول"
 
 msgid "Metric Type"
-msgstr ""
+msgstr "نوع معیار"
 
 msgid "Grouping Field"
-msgstr ""
+msgstr "فیلد گروه‌بندی"
 
-msgid "Secondary Grouping (For Stacked)"
-msgstr ""
+msgid "Secondary Grouping"
+msgstr "گروه‌بندی ثانویه"
+
+msgid "Y-axis Metric Type"
+msgstr "نوع معیار محور Y"
 
 msgid "Table Columns"
-msgstr ""
+msgstr "ستون‌های جدول"
 
 msgid "Sequence"
-msgstr ""
+msgstr "توالی"
 
 msgid "KPI Icon"
-msgstr ""
+msgstr "آیکون KPI"
 
 msgid "Component Owner"
-msgstr ""
+msgstr "مالک مؤلفه"
 
 msgid "Dashboard Component"
-msgstr ""
+msgstr "مؤلفه داشبورد"
 
 msgid "Dashboard Components"
-msgstr ""
+msgstr "مؤلفه‌های داشبورد"
 
 msgid "Component"
-msgstr ""
+msgstr "مؤلفه"
 
 msgid "Field Name"
-msgstr ""
+msgstr "نام فیلد"
 
 msgid "Operator"
-msgstr ""
+msgstr "عملگر"
 
 msgid "Value"
-msgstr ""
+msgstr "مقدار"
 
 msgid "Component Criteria"
-msgstr ""
+msgstr "معیارهای مؤلفه"
 
 msgid "User"
-msgstr ""
+msgstr "کاربر"
 
 msgid ""
 "For default home: {\"kpi\": [\"default-kpi-0\", ...], \"chartsAndTables\": "
 "[...]}. For dashboard: {\"kpi\": [id, ...], \"components\": [id, ...]}."
 msgstr ""
+"برای خانه پیش‌فرض: {\"kpi\": [\"default-kpi-0\", ...], \"chartsAndTables\": "
+"[...]}. برای داشبورد: {\"kpi\": [id, ...], \"components\": [id, ...]}."
 
 msgid "Default Home Layout Order"
-msgstr ""
+msgstr "ترتیب چیدمان خانه پیش‌فرض"
 
 msgid "Default Home Layout Orders"
-msgstr ""
+msgstr "ترتیب‌های چیدمان خانه پیش‌فرض"
 
 #, python-format
 msgid "Layout order for %(user)s - %(dashboard)s"
-msgstr ""
+msgstr "ترتیب چیدمان برای %(user)s - %(dashboard)s"
 
 #, python-format
 msgid "Default home layout order for %(user)s"
-msgstr ""
+msgstr "ترتیب چیدمان خانه پیش‌فرض برای %(user)s"
+
+msgid "Company Name"
+msgstr "نام شرکت"
+
+msgid "Email"
+msgstr "ایمیل"
+
+msgid "Contact Number"
+msgstr "شماره تماس"
+
+msgid "Summit Logistics"
+msgstr "سامیت لجستیک"
+
+msgid "sales@summitlogistics.com"
+msgstr "sales@summitlogistics.com"
+
+msgid "+1 (415) 555-0182"
+msgstr "+1 (415) 555-0182"
+
+msgid "Brightline Media"
+msgstr "برایت‌لاین مدیا"
+
+msgid "hello@brightlinemedia.io"
+msgstr "hello@brightlinemedia.io"
+
+msgid "+1 (312) 555-0247"
+msgstr "+1 (312) 555-0247"
+
+msgid "Northstar Consulting"
+msgstr "نورت‌استار مشاوره"
+
+msgid "contact@northstarconsulting.co"
+msgstr "contact@northstarconsulting.co"
+
+msgid "+1 (646) 555-0119"
+msgstr "+1 (646) 555-0119"
+
+msgid "BluePeak Technologies"
+msgstr "بلوپیک تکنولوژی"
+
+msgid "info@bluepeaktech.ai"
+msgstr "info@bluepeaktech.ai"
+
+msgid "+1 (206) 555-0134"
+msgstr "+1 (206) 555-0134"
+
+msgid "Evergreen Retail Group"
+msgstr "اورگرین خرده‌فروشی"
+
+msgid "partnerships@evergreenretail.com"
+msgstr "partnerships@evergreenretail.com"
+
+msgid "+1 (718) 555-0176"
+msgstr "+1 (718) 555-0176"
 
 msgid "Edit"
-msgstr ""
+msgstr "ویرایش"
 
 msgid "Change Owner"
-msgstr ""
+msgstr "تغییر مالک"
 
 msgid "Delete"
-msgstr ""
+msgstr "حذف"
 
 msgid "Close"
-msgstr ""
+msgstr "بستن"
 
 msgid "Preview"
-msgstr ""
+msgstr "پیش‌نمایش"
 
 msgid "Select component type to see preview"
-msgstr ""
+msgstr "برای مشاهده پیش‌نمایش، نوع مؤلفه را انتخاب کنید"
 
 msgid "Choose File"
-msgstr ""
+msgstr "انتخاب فایل"
 
 msgid "No file chosen"
-msgstr ""
+msgstr "هیچ فایلی انتخاب نشده است"
 
 msgid "Conditions"
-msgstr ""
+msgstr "شروط"
 
 msgid "Remove"
-msgstr ""
+msgstr "حذف"
 
 msgid "Save"
-msgstr ""
+msgstr "ذخیره"
 
 msgid "Add components"
-msgstr ""
+msgstr "افزودن مؤلفه‌ها"
 
 msgid "Reorder"
-msgstr ""
+msgstr "مرتب‌سازی مجدد"
 
 msgid "Cancel"
-msgstr ""
+msgstr "لغو"
 
 msgid "Drag to reorder"
-msgstr ""
+msgstr "برای مرتب‌سازی مجدد بکشید"
 
 msgid "Loading KPI..."
-msgstr ""
+msgstr "در حال بارگذاری KPI..."
 
 msgid "Charts & Data"
-msgstr ""
+msgstr "نمودارها و داده"
 
 msgid "Export as PNG"
-msgstr ""
+msgstr "خروجی به عنوان PNG"
 
 msgid "Export as PDF"
-msgstr ""
-
-msgid "Update"
-msgstr ""
+msgstr "خروجی به عنوان PDF"
 
 msgid "Add to Another Dashboard"
-msgstr ""
+msgstr "افزودن به داشبورد دیگر"
 
-msgid " Loading chart..."
-msgstr ""
+msgid "Loading chart..."
+msgstr "در حال بارگذاری نمودار..."
 
 msgid "Created From report"
-msgstr ""
+msgstr "ایجاد شده از گزارش"
 
 msgid "No Components Added"
-msgstr ""
+msgstr "هیچ مؤلفه‌ای اضافه نشده است"
 
 msgid ""
 "This dashboard doesn't have any components yet. Add charts, tables, KPIs, or "
 "targets to visualize your data."
 msgstr ""
+"این داشبورد هنوز هیچ مؤلفه‌ای ندارد. برای نمایش داده‌های خود، نمودارها، جداول، "
+"KPIها یا اهداف را اضافه کنید."
+
+msgid "breadcrumb"
+msgstr ""
 
 msgid "All Dashboards"
-msgstr ""
+msgstr "همه داشبوردها"
 
 msgid "Folders"
-msgstr ""
+msgstr "پوشه‌ها"
 
 msgid "All Folders"
-msgstr ""
+msgstr "همه پوشه‌ها"
 
 msgid "Favourites"
-msgstr ""
+msgstr "علاقه‌مندی‌ها"
 
 msgid "From"
-msgstr ""
+msgstr "از"
 
 msgid "to"
-msgstr ""
+msgstr "تا"
 
 msgid "Until"
-msgstr ""
+msgstr "تا"
 
 msgid "Custom"
-msgstr ""
+msgstr "سفارشی"
 
 msgid "Last"
-msgstr ""
+msgstr "آخرین"
 
 msgid "Days"
-msgstr ""
+msgstr "روزها"
 
 msgid "All Time"
-msgstr ""
+msgstr "همه زمان"
 
 msgid "Reset Range"
-msgstr ""
+msgstr "بازنشانی بازه"
 
 msgid "Custom Range"
-msgstr ""
+msgstr "بازه سفارشی"
 
 msgid "Start date"
-msgstr ""
+msgstr "تاریخ شروع"
 
 msgid "End date"
-msgstr ""
+msgstr "تاریخ پایان"
 
 msgid "Apply"
-msgstr ""
+msgstr "اعمال"
 
 msgid "Welcome"
-msgstr ""
+msgstr "خوش آمدید"
 
 msgid "Set to default"
-msgstr ""
+msgstr "تنظیم به عنوان پیش‌فرض"
 
 msgid "View All Dashboards"
-msgstr ""
+msgstr "مشاهده همه داشبوردها"
 
 msgid ""
 "Get started by creating your first dashboard or explore the overview below."
-msgstr ""
+msgstr "با ایجاد اولین داشبورد خود شروع کنید یا نمای کلی زیر را کاوش کنید."
 
 msgid ""
 "You currently don't have access to dashboard. Please contact your "
 "administrator to request permissions or explore available features."
 msgstr ""
+"شما در حال حاضر به داشبورد دسترسی ندارید. لطفاً برای درخواست مجوزها یا کاوش "
+"ویژگی‌های موجود با مدیر خود تماس بگیرید."
 
 msgid "Nothing to show yet. Please add your data."
-msgstr ""
+msgstr "هنوز چیزی برای نمایش وجود ندارد. لطفاً داده‌های خود را اضافه کنید."
 
 msgid "Records"
-msgstr ""
+msgstr "رکوردها"
 
 msgid "Failed to reset layout to default."
-msgstr ""
-
-msgid " Delete"
-msgstr ""
-
-msgid " Add to Another Dashboard"
-msgstr ""
+msgstr "بازنشانی چیدمان به پیش‌فرض ناموفق بود."
 
 msgid "KPI icon"
+msgstr "آیکون KPI"
+
+msgid "Metric type"
+msgstr "نوع معیار"
+
+msgid "Secondary Grouping Field"
+msgstr "فیلد گروه‌بندی ثانویه"
+
+msgid "Y-axis metric"
+msgstr "معیار محور Y"
+
+#, python-format
+msgid "Total %(name)s"
+msgstr "کل %(name)s"
+
+#, python-format
+msgid "%(name)s (%(index)d)"
+msgstr "%(name)s (%(index)d)"
+
+#, python-format
+msgid "No %(name)s found."
+msgstr "هیچ %(name)s یافت نشد."
+
+msgid "Move to Dashboard"
+msgstr "انتقال به داشبورد"
+
+msgid "Original component not found."
+msgstr "مؤلفه اصلی یافت نشد."
+
+msgid "Chart successfully added to another dashboard."
+msgstr "نمودار با موفقیت به داشبورد دیگر اضافه شد."
+
+msgid "Add to Dashboard"
+msgstr "افزودن به داشبورد"
+
+msgid "This report '{}' is already added to the '{}' dashboard."
+msgstr "این گزارش '{}' قبلاً به داشبورد '{}' اضافه شده است."
+
+msgid "Report added to dashboard successfully."
+msgstr "گزارش با موفقیت به داشبورد اضافه شد."
+
+msgid "Report not found."
+msgstr "گزارش یافت نشد."
+
+msgid "Component name"
+msgstr "نام مؤلفه"
+
+msgid "Enter Component Name"
+msgstr "نام مؤلفه را وارد کنید"
+
+msgid "Missing module or grouping field; reload the chart and try again."
 msgstr ""
+"ماژول یا فیلد گروه‌بندی وجود ندارد؛ نمودار را دوباره بارگذاری کنید و دوباره "
+"امتحان کنید."
+
+msgid "Invalid module."
+msgstr "ماژول نامعتبر است."
+
+msgid "Please enter a component name."
+msgstr "لطفاً یک نام مؤلفه وارد کنید."
+
+msgid "Chart added to dashboard successfully."
+msgstr "نمودار با موفقیت به داشبورد اضافه شد."
+
+msgid "No component order provided. Please try reordering again."
+msgstr ""
+"هیچ ترتیب مؤلفه‌ای ارائه نشده است. لطفاً دوباره مرتب‌سازی مجدد را امتحان کنید."
+
+msgid "No component order provided."
+msgstr "هیچ ترتیب مؤلفه‌ای ارائه نشده است."
+
+msgid "Invalid component order. Please refresh and try again."
+msgstr ""
+"ترتیب مؤلفه نامعتبر است. لطفاً صفحه را بازخوانی کنید و دوباره امتحان کنید."
+
+msgid "Invalid component order."
+msgstr "ترتیب مؤلفه نامعتبر است."
+
+msgid "Components reordered successfully."
+msgstr "مؤلفه‌ها با موفقیت مرتب‌سازی مجدد شدند."
+
+msgid "New Dashboard"
+msgstr "داشبورد جدید"
+
+msgid "New Folder"
+msgstr "پوشه جدید"
+
+msgid "Dashboard layout reset to default order."
+msgstr "چیدمان داشبورد به ترتیب پیش‌فرض بازنشانی شد."
+
+msgid "Dashboard layout reset to default."
+msgstr "چیدمان داشبورد به پیش‌فرض بازنشانی شد."
+
+msgid "Favourite Dashboards"
+msgstr "داشبوردهای علاقه‌مندی"
+
+msgid "Select Grouping Field"
+msgstr "انتخاب فیلد گروه‌بندی"
+
+msgid "Select Secondary Grouping Field"
+msgstr "انتخاب فیلد گروه‌بندی ثانویه"
+
+msgid "Name"
+msgstr "نام"
+
+msgid "Type"
+msgstr "نوع"
 
 msgid ""
 "Your saved layout order was invalid and has been reset. Please reorder the "
 "dashboard again if needed."
 msgstr ""
-
-msgid "New Dashboard"
-msgstr ""
-
-msgid "New Folder"
-msgstr ""
-
-msgid "Move to Dashboard"
-msgstr ""
-
-msgid "Original component not found."
-msgstr ""
-
-msgid "Chart successfully added to another dashboard!"
-msgstr ""
-
-msgid "Name"
-msgstr ""
-
-msgid "Type"
-msgstr ""
-
-msgid "Favourite Dashboards"
-msgstr ""
-
-msgid "No component order provided. Please try reordering again."
-msgstr ""
-
-msgid "No component order provided."
-msgstr ""
-
-msgid "Invalid component order. Please refresh and try again."
-msgstr ""
-
-msgid "Invalid component order."
-msgstr ""
-
-msgid "Components reordered successfully!"
-msgstr ""
+"ترتیب چیدمان ذخیره شده شما نامعتبر بود و بازنشانی شد. در صورت نیاز، دوباره "
+"داشبورد را مرتب کنید."
 
 msgid "KPI data is missing in the request"
-msgstr ""
+msgstr "داده KPI در درخواست وجود ندارد"
 
 msgid "Charts and tables data is missing in the request"
-msgstr ""
+msgstr "داده نمودارها و جداول در درخواست وجود ندارد"
 
 msgid "KPI data is invalid. Expected a list"
-msgstr ""
+msgstr "داده KPI نامعتبر است. یک لیست انتظار می‌رود"
 
 msgid "Charts and tables data is invalid. Expected a list"
-msgstr ""
+msgstr "داده نمودارها و جداول نامعتبر است. یک لیست انتظار می‌رود"
 
 msgid "KPI order is empty."
-msgstr ""
+msgstr "ترتیب KPI خالی است."
 
 msgid "Charts and tables order cannot be empty."
-msgstr ""
+msgstr "ترتیب نمودارها و جداول نمی‌تواند خالی باشد."
 
 msgid "Invalid KPI id in order."
-msgstr ""
+msgstr "شناسه KPI نامعتبر در ترتیب."
 
 msgid "Invalid chart or table id in order."
-msgstr ""
+msgstr "شناسه نمودار یا جدول نامعتبر در ترتیب."
 
 msgid "Invalid KPI order: IDs must match the current default home KPIs."
 msgstr ""
+"ترتیب KPI نامعتبر: شناسه‌ها باید با KPIهای خانه پیش‌فرض فعلی مطابقت داشته "
+"باشند."
 
 msgid ""
 "Invalid charts/tables order: IDs must match the current default home charts "
 "and tables."
 msgstr ""
+"ترتیب نمودارها/جداول نامعتبر: شناسه‌ها باید با نمودارها و جداول خانه پیش‌فرض "
+"فعلی مطابقت داشته باشند."
 
 msgid "Layout order saved successfully"
-msgstr ""
+msgstr "ترتیب چیدمان با موفقیت ذخیره شد"
 
 msgid "Layout order saved."
-msgstr ""
+msgstr "ترتیب چیدمان ذخیره شد."
 
 msgid "Layout reset to default."
-msgstr ""
+msgstr "چیدمان به پیش‌فرض بازنشانی شد."
 
-msgid "Dashboard layout reset to default order."
-msgstr ""
+msgid "Return the 403 page instead of crashing when a user cannot toggle the default dashboard. Offer custom fields in dashboard pickers, grouping and charts."
+msgstr "نمایش صفحه 403 به‌جای خطای سیستمی وقتی کاربر اجازه تغییر داشبورد پیش‌فرض را ندارد. ارائه فیلدهای سفارشی در انتخابگرها، گروه‌بندی و نمودارهای داشبورد."
 
-msgid "Dashboard layout reset to default."
-msgstr ""
+msgid "Onboarding State"
+msgstr "وضعیت راه‌اندازی"
 
-msgid "Add to Dashboard"
-msgstr ""
+msgid "Onboarding States"
+msgstr "وضعیت‌های راه‌اندازی"
 
-msgid "This report '{}' is already added to the '{}' dashboard."
-msgstr ""
+msgid "Show Setup Guide"
+msgstr "نمایش راهنمای راه‌اندازی"
 
-msgid "Report added to dashboard successfully!"
-msgstr ""
+#, python-format
+msgid "Get started with %(company)s"
+msgstr "شروع کار با %(company)s"
 
-msgid "Report not found."
-msgstr ""
+#, python-format
+msgid "%(done)s of %(total)s steps done"
+msgstr "%(done)s از %(total)s مرحله انجام شد"
+
+msgid "Dismiss Setup Guide"
+msgstr "بستن راهنمای راه‌اندازی"
+
+msgid "done"
+msgstr "انجام شده"
+
+msgid "Get started"
+msgstr "شروع کار"
+
+msgid "next step"
+msgstr "مرحله‌ی بعد"
+
+#, python-format
+msgid "Next step · %(number)s of %(total)s"
+msgstr "مرحله‌ی بعد · %(number)s از %(total)s"
+
+msgid "Skip For Now"
+msgstr "فعلاً رد کن"
+
+msgid "Set Up Now"
+msgstr "همین حالا راه‌اندازی کن"
+
+msgid "You skipped the remaining steps. Click a step above whenever you are ready to set it up."
+msgstr "مراحل باقی‌مانده را رد کردید. هر وقت آماده بودید، روی یکی از مراحل بالا کلیک کنید تا آن را راه‌اندازی کنید."
+
+msgid "Your home page"
+msgstr "صفحه‌ی خانه‌ی شما"
+
+msgid "The overview you land on after signing in: date range, key numbers and charts."
+msgstr "نمای کلی‌ای که بعد از ورود می‌بینید: بازه‌ی تاریخ، اعداد کلیدی و نمودارها."
+
+msgid "A quick look at how your business is doing today."
+msgstr "نگاهی سریع به وضعیت امروز کسب‌وکارتان."
+
+msgid "Date range"
+msgstr "بازه‌ی تاریخ"
+
+msgid "Change the period every number and chart is based on."
+msgstr "بازه‌ای را که همه‌ی اعداد و نمودارها بر اساس آن محاسبه می‌شوند تغییر دهید."
+
+msgid "Key numbers"
+msgstr "اعداد کلیدی"
+
+msgid "Your most important figures, as cards."
+msgstr "مهم‌ترین شاخص‌های شما، به‌صورت کارت."
+
+msgid "Charts show your data at a glance. Each card sums up one part of the numbers above."
+msgstr "نمودارها داده‌های شما را در یک نگاه نشان می‌دهند. هر کارت بخشی از اعداد بالا را خلاصه می‌کند."
+
+msgid "Tables"
+msgstr "جدول‌ها"
+
+msgid "Lists of records you can scroll through and open without leaving the page."
+msgstr "فهرست‌هایی از رکوردها که بدون ترک صفحه می‌توانید مرورشان کنید و بازشان کنید."
+
+msgid "Arrange your page"
+msgstr "چیدمان صفحه"
+
+msgid "Reorder the cards and charts to suit the way you work."
+msgstr "ترتیب کارت‌ها و نمودارها را مطابق شیوه‌ی کارتان تغییر دهید."
+
+msgid "All dashboards"
+msgstr "همه‌ی داشبوردها"
+
+msgid "This button leads to the list of all your dashboards, where you can create new ones, organise them in folders and mark your favourites."
+msgstr "این دکمه شما را به فهرست همه‌ی داشبوردهایتان می‌برد؛ آنجا می‌توانید داشبورد جدید بسازید، داشبوردها را در پوشه‌ها مرتب کنید و موارد دلخواهتان را علامت بزنید."
+
+msgid "A short checklist to finish setting up your CRM."
+msgstr "یک فهرست کوتاه برای تکمیل راه‌اندازی CRM شما."
+
+msgid "You don't have permission to change this dashboard."
+msgstr "اجازه‌ی تغییر این داشبورد را ندارید."
+
+msgid "Arrange Your Page"
+msgstr "چیدمان صفحه"
+
+msgid "Get Started"
+msgstr "شروع کار"
+
+msgid "Working with Dashboards"
+msgstr "کار با داشبوردها"
+
+msgid "Create a dashboard, keep dashboards in folders and choose the one you see on Home."
+msgstr "داشبورد بسازید، داشبوردها را در پوشه‌ها نگه دارید و داشبوردی را که در خانه می‌بینید انتخاب کنید."
+
+msgid "A dashboard puts your key numbers and charts on one page."
+msgstr "داشبورد اعداد کلیدی و نمودارهایتان را در یک صفحه کنار هم می‌گذارد."
+
+msgid "Create a dashboard, then add numbers and charts to it."
+msgstr "یک داشبورد بسازید، سپس عدد و نمودار به آن اضافه کنید."
+
+msgid "Keep related dashboards together in a folder."
+msgstr "داشبوردهای مرتبط را در یک پوشه کنار هم نگه دارید."
+
+msgid "Open a Dashboard"
+msgstr "باز کردن داشبورد"
+
+msgid "Click a name to open the dashboard."
+msgstr "برای باز کردن داشبورد روی نام آن کلیک کنید."
+
+msgid "Turn this on to show the dashboard on your Home page. Only one dashboard can be the default."
+msgstr "این را روشن کنید تا داشبورد در صفحه‌ی خانه‌ی شما نمایش داده شود. فقط یک داشبورد می‌تواند پیش‌فرض باشد."
+
+msgid "Mark it as a favourite, edit it, move it to a folder or delete it."
+msgstr "آن را به علاقه‌مندی‌ها اضافه کنید، ویرایش کنید، به پوشه‌ای منتقل کنید یا حذف کنید."
+
+msgid "Browse"
+msgstr "مرور"
+
+msgid "See all dashboards, your folders or your favourites."
+msgstr "همه‌ی داشبوردها، پوشه‌هایتان یا علاقه‌مندی‌هایتان را ببینید."
+
+msgid "Inside a Dashboard"
+msgstr "داخل یک داشبورد"
+
+msgid "The numbers and charts of a dashboard, and how to add, arrange and change them."
+msgstr "اعداد و نمودارهای یک داشبورد، و نحوه‌ی افزودن، چیدن و تغییر آن‌ها."
+
+msgid "Your Dashboard"
+msgstr "داشبورد شما"
+
+msgid "The name of the dashboard. The arrow goes back to the list."
+msgstr "نام داشبورد. پیکان به فهرست برمی‌گردد."
+
+msgid "Add a number, a chart or a table to this dashboard."
+msgstr "یک عدد، نمودار یا جدول به این داشبورد اضافه کنید."
+
+msgid "Click it to move the cards around."
+msgstr "برای جابه‌جا کردن کارت‌ها روی آن کلیک کنید."
+
+msgid "Save or Cancel"
+msgstr "ذخیره یا لغو"
+
+msgid "Click Save to keep the new order, or Cancel to leave it as it was."
+msgstr "برای نگه داشتن ترتیب جدید «ذخیره» و برای برگرداندن آن به حالت قبل «لغو» را بزنید."
+
+msgid "Hold these dots and drag the card where you want it."
+msgstr "این نقطه‌ها را نگه دارید و کارت را به جای دلخواه بکشید."
+
+msgid "A Number"
+msgstr "یک عدد"
+
+msgid "A key figure. Click it to see the records behind it."
+msgstr "یک شاخص کلیدی. برای دیدن رکوردهای پشت آن کلیک کنید."
+
+msgid "Number Options"
+msgstr "گزینه‌های عدد"
+
+msgid "Edit it, add it to another dashboard or delete it."
+msgstr "آن را ویرایش کنید، به داشبورد دیگری اضافه کنید یا حذف کنید."
+
+msgid "A Chart"
+msgstr "یک نمودار"
+
+msgid "Your data at a glance."
+msgstr "داده‌هایتان در یک نگاه."
+
+msgid "Edit it, save it as a PNG or PDF, add it to another dashboard or delete it."
+msgstr "آن را ویرایش کنید، به‌صورت PNG یا PDF ذخیره کنید، به داشبورد دیگری اضافه کنید یا حذف کنید."
+
+msgid "A Table"
+msgstr "یک جدول"
+
+msgid "A list of records from your CRM."
+msgstr "فهرستی از رکوردهای CRM شما."
+
+msgid "Table Options"
+msgstr "گزینه‌های جدول"
+
+msgid "Your Home Page"
+msgstr "صفحه‌ی خانه‌ی شما"
+
+msgid "Date Range"
+msgstr "بازه‌ی تاریخ"
+
+msgid "Key Numbers"
+msgstr "اعداد کلیدی"
+
+msgid "Enter a short description"
+msgstr "یک توضیح کوتاه وارد کنید"
+
+msgid "Turn this on to show the dashboard on your Home page. Only one dashboard can be the default, so your current default is turned off."
+msgstr "این گزینه را روشن کنید تا داشبورد در صفحه اصلی شما نمایش داده شود. فقط یک داشبورد می‌تواند پیش‌فرض باشد، بنابراین پیش‌فرض فعلی شما خاموش می‌شود."
+
+msgid "Here's your business at a glance. Track your leads, manage relationships, and stay on top of your sales performance."
+msgstr "نمای کلی کسب‌وکار شما در یک نگاه. سرنخ‌هایتان را پیگیری کنید، ارتباط‌ها را مدیریت کنید و عملکرد فروشتان را زیر نظر داشته باشید."
+
+msgid "You don't have permission to change this dashboard"
+msgstr "شما اجازه تغییر این داشبورد را ندارید"
+
+msgid "This dashboard is your Home page. Turn off to go back to the standard home page."
+msgstr "این داشبورد صفحه اصلی شماست. برای بازگشت به صفحه اصلی استاندارد آن را خاموش کنید."
+
+msgid "Turn on to show this dashboard on your Home page. Only one dashboard can be the default."
+msgstr "برای نمایش این داشبورد در صفحه اصلی آن را روشن کنید. فقط یک داشبورد می‌تواند پیش‌فرض باشد."
+
+msgid "You don't have permission to delete this component."
+msgstr "شما اجازه حذف این مؤلفه را ندارید."
+
+msgid "Descending"
+msgstr "نزولی"
+
+msgid "Ascending"
+msgstr "صعودی"
+
+msgid "One bar or slice per value of this field. Pick a date with (Month), (Quarter) or (Year), a number with (Range), or a related field such as Stage - Stage Type"
+msgstr "برای هر مقدار این فیلد یک میله یا برش. تاریخ را با (ماه)، (سه‌ماهه) یا (سال)، عدد را با (بازه)، یا یک فیلد مرتبط مثل «مرحله - نوع مرحله» انتخاب کنید"
+
+msgid "Splits each bar or slice by a second field (stacked, radar, heatmap and sankey charts)"
+msgstr "هر میله یا برش را با فیلد دوم تقسیم می‌کند (نمودارهای انباشته، راداری، نقشه حرارتی و سنکی)"
+
+msgid "What the number shows: a count of records, or the sum, average, minimum or maximum of a number field"
+msgstr "عدد چه چیزی را نشان می‌دهد: تعداد رکوردها، یا مجموع، میانگین، کمینه یا بیشینه‌ی یک فیلد عددی"
+
+msgid "What each bar or slice measures: a count of records, or the sum, average, minimum or maximum of a number field"
+msgstr "هر میله یا برش چه چیزی را می‌سنجد: تعداد رکوردها، یا مجموع، میانگین، کمینه یا بیشینه‌ی یک فیلد عددی"
+
+msgid "The fields shown as the columns of the table"
+msgstr "فیلدهایی که به‌عنوان ستون‌های جدول نمایش داده می‌شوند"
+
+msgid "Sort By"
+msgstr "مرتب‌سازی بر اساس"
+
+msgid "Top N"
+msgstr "چند مورد اول"
+
+msgid "Show only the groups with the highest values, biggest first"
+msgstr "فقط گروه‌های دارای بیشترین مقدار نمایش داده شوند، از بزرگ به کوچک"
+
+msgid "The order the rows are listed in. Clicking a column header sorts by that column instead"
+msgstr "ترتیب نمایش ردیف‌ها. کلیک روی عنوان هر ستون، ردیف‌ها را بر اساس همان ستون مرتب می‌کند"
+
+msgid "Pick a target field: this module has no targets of its own"
+msgstr "یک فیلد هدف انتخاب کنید: این ماژول هدف جداگانه‌ای ندارد"
+
+msgid "Gauge Chart"
+msgstr "نمودار عقربه‌ای"
+
+msgid "Clustered Column Chart"
+msgstr "نمودار ستونی خوشه‌ای"
+
+msgid "Multi Line Chart"
+msgstr "نمودار چندخطی"
+
+msgid "Stacked Target Chart"
+msgstr "نمودار انباشته هدف"
+
+msgid "Row Limit"
+msgstr "حداکثر ردیف"
+
+msgid "Show only this many rows. Leave empty to show all"
+msgstr "فقط همین تعداد ردیف نمایش داده شود. برای نمایش همه خالی بگذارید"
+
+msgid "Divide By"
+msgstr "تقسیم بر"
+
+msgid "Divide each value by the same group's value in this other chart, for example won revenue by spend"
+msgstr "هر مقدار بر مقدار همان گروه در این نمودار دیگر تقسیم می‌شود؛ مثلاً درآمد برنده‌شده بر هزینه"
+
+msgid "Target Field"
+msgstr "فیلد هدف"
+
+msgid "Use a field of the same records as the target, for example Budget Cost for Actual Cost. Each group gets its own target"
+msgstr "از یک فیلد همین رکوردها به‌عنوان هدف استفاده کنید؛ مثلاً هزینه بودجه‌شده برای هزینه واقعی. هر گروه هدف خودش را می‌گیرد"
+
+msgid "This Fiscal Period"
+msgstr "این دوره مالی"
+
+msgid "This Fiscal Quarter"
+msgstr "این سه‌ماهه مالی"
+
+msgid "This Fiscal Year"
+msgstr "این سال مالی"
+
+msgid "Next 7 Days"
+msgstr "۷ روز آینده"
+
+msgid "Next 30 Days"
+msgstr "۳۰ روز آینده"
+
+msgid "Last 7 Days"
+msgstr "۷ روز گذشته"
+
+msgid "Last 30 Days"
+msgstr "۳۰ روز گذشته"
+
+msgid "Last 6 Months"
+msgstr "۶ ماه گذشته"
+
+msgid "In the Past"
+msgstr "در گذشته"
+
+msgid "Up to Next 7 Days"
+msgstr "تا ۷ روز آینده"
+
+msgid "Home dashboard"
+msgstr "داشبورد خانه"
+
+msgid "Which default home dashboard the order is for: admin, manager or my. Empty for a custom dashboard."
+msgstr "این ترتیب برای کدام داشبورد پیش‌فرض خانه است: admin، manager یا my. برای داشبورد سفارشی خالی است."
+
+msgid "For default home: {\"kpis\": [\"<component key>\", ...], \"cards\": [...]}. For dashboard: {\"kpi\": [id, ...], \"components\": [id, ...]}."
+msgstr "برای خانه‌ی پیش‌فرض: {\"kpis\": [\"<component key>\", ...], \"cards\": [...]}. برای داشبورد: {\"kpi\": [id, ...], \"components\": [id, ...]}."
+
+msgid "Default Home Scope Preference"
+msgstr "تنظیم محدوده خانه پیش‌فرض"
+
+msgid "Default Home Scope Preferences"
+msgstr "تنظیمات محدوده خانه پیش‌فرض"
+
+msgid "All records across the company"
+msgstr "همه رکوردهای شرکت"
+
+#, python-format
+msgid "You and the %(count)d people who report to you"
+msgstr "شما و %(count)d نفری که به شما گزارش می‌دهند"
+
+msgid "Only the records you own"
+msgstr "فقط رکوردهایی که مالکشان هستید"
+
+msgid "Admin Dashboard"
+msgstr "داشبورد مدیر سیستم"
+
+msgid "Manager Dashboard"
+msgstr "داشبورد مدیر تیم"
+
+msgid "My Dashboard"
+msgstr "داشبورد من"
+
+msgid "Progress to target"
+msgstr "پیشرفت تا هدف"
+
+msgid "Target vs value"
+msgstr "هدف در مقابل مقدار"
+
+msgid "Achieved"
+msgstr "به‌دست‌آمده"
+
+msgid "Cumulative vs target"
+msgstr "تجمعی در مقابل هدف"
+
+msgid "Target (pro-rated)"
+msgstr "هدف (به نسبت زمان)"
+
+#, python-format
+msgid "%(done)s of %(target)s target · %(left)s to go"
+msgstr "%(done)s از هدف %(target)s · %(left)s مانده"
+
+#, python-format
+msgid "%(done)s of %(target)s target · target reached"
+msgstr "%(done)s از هدف %(target)s · هدف محقق شد"
+
+msgid "Nothing to show yet"
+msgstr "هنوز چیزی برای نمایش نیست"
+
+msgid "Records you are allowed to see will appear here as soon as there are some."
+msgstr "رکوردهایی که اجازه دیدنشان را دارید، به محض ثبت اینجا نمایش داده می‌شوند."
+
+msgid "No target set for this period"
+msgstr "برای این دوره هدفی تعیین نشده است"
+
+msgid "Ask your manager to set a revenue target to track your progress."
+msgstr "از مدیرتان بخواهید هدف درآمد تعیین کند تا پیشرفتتان را دنبال کنید."
+
+msgid "Set a revenue target for this period in Forecast to track progress."
+msgstr "برای دنبال کردن پیشرفت، در «پیش‌بینی» هدف درآمد این دوره را تعیین کنید."
+
+msgid "The setup steps are company wise, progress is tracked separately for each company."
+msgstr "مرحله‌های راه‌اندازی برای هر شرکت جداست و پیشرفت هر شرکت جداگانه ثبت می‌شود."
+
+msgid "Switch between your dashboards here: the company or your team, and your own."
+msgstr "اینجا بین داشبوردهایتان جابه‌جا شوید: داشبورد شرکت یا تیم، و داشبورد خودتان."
+
+msgid "Current User"
+msgstr "کاربر فعلی"
+
+msgid "Could not reset the dashboard layout."
+msgstr "بازنشانی چیدمان داشبورد انجام نشد."
+
+msgid "This dashboard no longer exists."
+msgstr "این داشبورد دیگر وجود ندارد."
+
+#, python-format
+msgid "%(name)s set as default."
+msgstr "%(name)s به‌عنوان پیش‌فرض تنظیم شد."
+
+#, python-format
+msgid "%(name)s removed from default."
+msgstr "%(name)s از حالت پیش‌فرض خارج شد."
+
+msgid "You don't have access to that dashboard."
+msgstr "شما به آن داشبورد دسترسی ندارید."
+
+msgid "The layout is missing in the request"
+msgstr "چیدمان در درخواست وجود ندارد"
+
+msgid "The layout is invalid."
+msgstr "چیدمان نامعتبر است."
+
+msgid "Invalid layout: the components must match the ones on the dashboard."
+msgstr "چیدمان نامعتبر است: مؤلفه‌ها باید با مؤلفه‌های داشبورد یکی باشند."

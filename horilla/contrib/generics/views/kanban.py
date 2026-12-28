@@ -8,23 +8,36 @@ import logging
 
 # Third-party imports (Django)
 from django.contrib import messages
+from django.contrib.messages import get_messages
+from django.core.exceptions import ValidationError
 from django.core.paginator import EmptyPage, PageNotAnInteger, Paginator
-from django.db import IntegrityError, transaction
+from django.db import IntegrityError
 from django.template.loader import render_to_string
+from django.utils.html import escape
 
-# First-party (Horilla)
 from horilla.apps import apps
-from horilla.contrib.core.models import KanbanGroupBy
-from horilla.contrib.core.utils import get_user_field_permission
+
+# First party imports (Horilla)
+from horilla.auth.mixins import login_redirect
+from horilla.contrib.core.models import KanbanPreference
+from horilla.contrib.core.utils import (
+    filter_hidden_fields,
+    get_currency_display_value,
+    get_user_field_permission,
+)
+from horilla.contrib.generics.templatetags.horilla_tags._shared import (
+    format_datetime_value,
+)
+from horilla.contrib.utils.middlewares import get_active_company
 from horilla.core.exceptions import FieldDoesNotExist, FieldError, ImproperlyConfigured
+from horilla.db import transaction
 from horilla.db.models import ForeignKey, Max
-from horilla.http import HttpNotFound, HttpResponse, QueryDict
-from horilla.shortcuts import redirect
-from horilla.urls import reverse_lazy
 from horilla.utils.decorators import htmx_required, method_decorator
 from horilla.utils.translation import gettext_lazy as _
+from horilla.web import HttpNotFound, HttpResponse, QueryDict, ScriptResponse
 
 # Local imports
+from ..methods import get_field_icon, group_label_with_company, group_order_by
 from .list import HorillaListView
 
 logger = logging.getLogger(__name__)
@@ -35,10 +48,23 @@ class HorillaKanbanView(HorillaListView):
     """View for displaying data in a kanban board layout with group-by functionality."""
 
     template_name = "kanban_view.html"
+    supports_quick_filters = False
     group_by_field = None
+    MAX_EMPTY_COLUMNS_RELATED = 100
+    # Board column keys that are not records: the empty column and the
+    # action ("link") columns, whose keys start with the prefix.
+    EMPTY_COLUMN_KEY = "None"
+    LINK_COLUMN_PREFIX = "link-"
+    # FK field names (e.g. stage/status) that always show every column.
+    group_expand_fields = ()
     paginate_by = 30
     filterset_module = "filters"
     kanban_attrs: str = None
+    show_subtitle: bool = True  # False: only the title, details start at the 2nd column
+    show_avatar: bool = False  # set True to show the initials circle on cards
+    list_column_visibility = (
+        False  # cards use the view's own `columns`, not per-user saved columns
+    )
     height_kanban = None
     # Order items within each column: "-updated_at" (newest updated first) or override with tuple/list
     kanban_order_by = "-updated_at"
@@ -53,8 +79,7 @@ class HorillaKanbanView(HorillaListView):
     def dispatch(self, request, *args, **kwargs):
         """Ensure user is authenticated and resolve model from URL/POST; then dispatch."""
         if not self.request.user.is_authenticated:
-            login_url = f"{reverse_lazy('core:login')}?next={request.path}"
-            return redirect(login_url)
+            return login_redirect(request)
         app_label = kwargs.get("app_label")
         app_label = app_label.split(".")[-1] if app_label else ""
         model_name = kwargs.get("model_name") or request.POST.get("model_name")
@@ -65,7 +90,7 @@ class HorillaKanbanView(HorillaListView):
                 logger.error("Error fetching model: %s", str(e))
                 raise HttpNotFound(
                     f"Invalid app_label/model_name: {app_label}/{model_name}"
-                )
+                ) from e
 
         if self.model is None:
             raise ImproperlyConfigured("Model must be specified via URL or POST data.")
@@ -115,6 +140,11 @@ class HorillaKanbanView(HorillaListView):
                 except AttributeError:
                     continue
 
+            from .helpers.queryset_utils import user_has_granted_access
+
+            if user_has_granted_access(item, user, "change"):
+                return True
+
         return False
 
     def post(self, request, *args, **kwargs):
@@ -162,7 +192,7 @@ class HorillaKanbanView(HorillaListView):
                         request,
                         f"Invalid app_label/model_name: {app_label}/{model_name}",
                     )
-                    return HttpResponse("<script>$('#reloadButton').click();")
+                    return ScriptResponse(reload=True)
                 view.object_list = view.get_queryset()
                 return view.update_kanban_item(request)
 
@@ -175,7 +205,7 @@ class HorillaKanbanView(HorillaListView):
                 messages.error(
                     request, f"Invalid app_label/model_name: {app_label}/{model_name}"
                 )
-                return HttpResponse("<script>$('#reloadButton').click();")
+                return ScriptResponse(reload=True)
 
             group_by = view.get_group_by_field()
             try:
@@ -184,9 +214,10 @@ class HorillaKanbanView(HorillaListView):
                     messages.error(
                         request, "You don't have permission to modify this item"
                     )
-                    return HttpResponse("<script>$('#reloadButton').click();</script>")
+                    return view._kanban_rejected_response(request)
 
-                field = view.model._meta.get_field(group_by)
+                field = view.get_group_field(group_by)
+                old_value = getattr(item, group_by, None)
 
                 if hasattr(field, "choices") and field.choices:
                     valid_choices = dict(field.choices)
@@ -207,56 +238,65 @@ class HorillaKanbanView(HorillaListView):
                         related_model = field.related_model
                         try:
                             related_obj = related_model.objects.get(pk=new_column)
-                            setattr(item, group_by, related_obj)
-                        except related_model.DoesNotExist:
-                            return HttpResponse(
-                                status=400,
-                                content=f"Invalid related object: {new_column}",
+                            item_company_id = getattr(item, "company_id", None)
+                            related_company_id = getattr(
+                                related_obj, "company_id", None
                             )
+                            if (
+                                item_company_id
+                                and related_company_id
+                                and item_company_id != related_company_id
+                            ):
+                                messages.error(
+                                    request,
+                                    "This item belongs to a different company than "
+                                    "the selected column, so it cannot be moved there.",
+                                )
+                                return view._kanban_rejected_response(request)
+                            setattr(item, group_by, related_obj)
+                        except (related_model.DoesNotExist, ValueError, TypeError):
+                            messages.error(request, "Invalid column value")
+                            return ScriptResponse(reload=True)
 
                 item.save()
+                view.persist_group_value(item, group_by)
 
-            except view.model.DoesNotExist:
-                messages.error(request, f"Item Not found")
-                return HttpResponse("<script>$('#reloadButton').click();")
+            except view.model.DoesNotExist as e:
+                messages.error(request, e)
+                return ScriptResponse(reload=True)
+            except (ValueError, TypeError, ValidationError) as e:
+                messages.error(request, e)
+                return ScriptResponse(reload=True)
 
-            # Reconstruct query parameters
-            query_params = QueryDict(mutable=True)
-            for key, values in request.POST.lists():
-                if key not in [
-                    "item_id",
-                    "new_column",
-                    "app_label",
-                    "model_name",
-                    "class_name",
-                    "csrfmiddlewaretoken",
-                ]:
-                    for value in values:
-                        query_params.appendlist(key, value)
-
-            # FIXED: Use the complete get_queryset logic instead of basic filtering
-            view.request.GET = query_params
-
-            # Apply the full queryset logic from HorillaListView
-            view.object_list = view.get_queryset()
-
-            # Get context
-            context = view.get_context_data()
-            context["app_label"] = app_label
-            context["model_name"] = model_name
-            context["class_name"] = class_name
-
-            rendered_content = render_to_string(
-                "partials/kanban_blocks.html", context, request=request
+            # The card was already moved in the browser and the column counts are
+            # updated there, so the board is not re-rendered. Only the success
+            # message is returned: it is swapped into the page's hidden
+            # #messages-container and the global afterSwap handler shows the toast
+            # (a script in a response that is not swapped would never run).
+            if hasattr(field, "choices") and field.choices:
+                choice_map = dict(field.choices)
+                old_label = choice_map.get(old_value, old_value)
+                new_label = choice_map.get(
+                    getattr(item, group_by), getattr(item, group_by)
+                )
+            else:
+                old_label = old_value if old_value is not None else _("None")
+                new_value = getattr(item, group_by, None)
+                new_label = new_value if new_value is not None else _("None")
+            field_label = str(getattr(field, "verbose_name", group_by)).capitalize()
+            messages.success(
+                request,
+                _("%(field)s changed from %(old)s to %(new)s.")
+                % {"field": field_label, "old": old_label, "new": new_label},
             )
-
-            main_url = getattr(
-                view, "main_url", f"/generics/kanban/{app_label}/{model_name}/"
+            message_items = "".join(
+                f'<div class="message" data-level="{message.tags}" '
+                f'data-message="{escape(str(message))}"></div>'
+                for message in get_messages(request)
             )
-            response = HttpResponse(rendered_content)
-            new_query_string = query_params.urlencode()
-            url = main_url + (f"?{new_query_string}" if new_query_string else "")
-            response["HX-Push-Url"] = url
+            response = HttpResponse(message_items, status=200)
+            response["HX-Retarget"] = "#messages-container"
+            response["HX-Reswap"] = "innerHTML"
             return response
 
         except Exception as e:
@@ -267,6 +307,22 @@ class HorillaKanbanView(HorillaListView):
                 e,
             )
             return HttpResponse(status=500, content=f"Error: {str(e)}")
+
+    def _kanban_rejected_response(self, request):
+        """Toast the queued error and tell the browser to put the card back.
+
+        Used instead of a page reload so a refused move keeps the board as is.
+        """
+        message_items = "".join(
+            f'<div class="message" data-level="{message.tags}" '
+            f'data-message="{escape(str(message))}"></div>'
+            for message in get_messages(request)
+        )
+        response = HttpResponse(message_items, status=200)
+        response["HX-Retarget"] = "#messages-container"
+        response["HX-Reswap"] = "innerHTML"
+        response["HX-Trigger"] = "kanbanMoveRejected"
+        return response
 
     def update_kanban_column_order(self, request):
         """Update stored Kanban column ordering for a model and return updated view."""
@@ -288,14 +344,21 @@ class HorillaKanbanView(HorillaListView):
             # Instantiate the view class
             view = view_class()
             view.request = request
-            view.model = apps.get_model(
-                app_label=app_label.split(".")[-1], model_name=model_name
-            )
+            try:
+                view.model = apps.get_model(
+                    app_label=app_label.split(".")[-1], model_name=model_name
+                )
+            except (LookupError, ValueError, AttributeError):
+                messages.error(
+                    request,
+                    f"Invalid app_label/model_name: {app_label}/{model_name}",
+                )
+                return ScriptResponse(reload=True)
             main_url = getattr(view, "main_url")
 
             group_by = view.get_group_by_field()
             try:
-                field = view.model._meta.get_field(group_by)
+                field = view.get_group_field(group_by)
                 if not isinstance(field, ForeignKey):
                     return HttpResponse(
                         status=400,
@@ -308,6 +371,17 @@ class HorillaKanbanView(HorillaListView):
                         status=400,
                         content=f"Related model {related_model.__name__} does not support ordering",
                     )
+
+                change_perm = (
+                    f"{related_model._meta.app_label}.change_"
+                    f"{related_model._meta.model_name}"
+                )
+                if not request.user.has_perm(change_perm):
+                    messages.error(
+                        request,
+                        _("You don't have permission to change the order."),
+                    )
+                    return ScriptResponse(reload=True)
             except Exception as e:
                 logger.error("Error fetching group_by field: %s", str(e))
                 return HttpResponse(
@@ -319,8 +393,9 @@ class HorillaKanbanView(HorillaListView):
                 column_order = json.loads(column_order)
                 if not isinstance(column_order, list):
                     raise ValueError("column_order must be a list")
-            except json.JSONDecodeError:
-                return HttpResponse(status=400, content="Invalid column_order format")
+            except (json.JSONDecodeError, TypeError, ValueError):
+                messages.error(request, "Invalid column order")
+                return ScriptResponse(reload=True)
 
             try:
                 with transaction.atomic():
@@ -329,18 +404,28 @@ class HorillaKanbanView(HorillaListView):
                     )
                     temp_offset = max_order + 1000
                     valid_pks = []
+                    has_invalid = False
                     for index, column_key in enumerate(column_order):
-                        if column_key == "None":
+                        # The empty column and link columns are not stage records.
+                        if column_key == view.EMPTY_COLUMN_KEY or str(
+                            column_key
+                        ).startswith(view.LINK_COLUMN_PREFIX):
                             continue
                         try:
                             related_obj = related_model.objects.get(pk=column_key)
                             related_obj.order = temp_offset + index
                             related_obj.save()
                             valid_pks.append(column_key)
-                        except related_model.DoesNotExist:
-                            continue
+                        except (related_model.DoesNotExist, ValueError, TypeError):
+                            has_invalid = True
+                            break
 
-                    for index, column_key in enumerate(valid_pks):
+                    if has_invalid:
+                        transaction.set_rollback(True)
+                        messages.error(request, _("Invalid stage order."))
+                        return ScriptResponse(reload=True)
+
+                    for index, column_key in enumerate(valid_pks, start=1):
                         related_obj = related_model.objects.get(pk=column_key)
                         related_obj.order = index
                         related_obj.save()
@@ -351,47 +436,60 @@ class HorillaKanbanView(HorillaListView):
                     content="Failed to update column order due to a unique constraint violation.",
                 )
             except Exception as e:
+                logger.exception("update_kanban_column_order failed: %s", e)
                 return HttpResponse(status=500, content=f"Error: {str(e)}")
 
-            # Reconstruct query parameters
-            query_params = QueryDict(mutable=True)
-            for key, values in request.POST.lists():
-                if key not in [
-                    "column_order",
-                    "app_label",
-                    "model_name",
-                    "class_name",
-                    "csrfmiddlewaretoken",
-                ]:
-                    for value in values:
-                        query_params.appendlist(key, value)
-
-            view.request.GET = query_params
-            view.object_list = view.get_queryset()
-
-            context = view.get_context_data()
-            context["app_label"] = app_label
-            context["apps_label"] = app_label.split(".")[-1] if app_label else ""
-            context["model_name"] = model_name
-            context["class_name"] = class_name
-
-            # Render response
-            rendered_content = render_to_string(
-                "partials/kanban_blocks.html", context, request=request
+            # The columns were already moved in the browser, so the board is not
+            # re-rendered (same as moving a card). Only the success message is
+            # returned, swapped into the hidden #messages-container.
+            messages.success(request, _("Stage order updated successfully."))
+            message_items = "".join(
+                f'<div class="message" data-level="{message.tags}" '
+                f'data-message="{escape(str(message))}"></div>'
+                for message in get_messages(request)
             )
-            if not rendered_content.strip():
-                return HttpResponse(
-                    status=500, content="Error: Empty template response"
-                )
-
-            response = HttpResponse(rendered_content)
-            new_query_string = query_params.urlencode()
-            url = main_url + (f"?{new_query_string}" if new_query_string else "")
-            response["HX-Push-Url"] = url
+            response = HttpResponse(message_items, status=200)
+            response["HX-Retarget"] = "#messages-container"
+            response["HX-Reswap"] = "innerHTML"
             return response
 
         except Exception as e:
             return HttpResponse(status=500, content=f"Error: {str(e)}")
+
+    def _card_value(self, value):
+        """Text shown for a card field; dates and times use the user's formats."""
+        if value is None:
+            return "–"
+        formatted = format_datetime_value(
+            value,
+            user=self.request.user,
+            company=get_active_company(self.request),
+        )
+        return formatted if formatted is not None else str(value)
+
+    def _get_columns(self):
+        """Card fields: the user's saved selection, else the view's own ``columns``."""
+        saved = KanbanPreference.all_objects.filter(
+            user=self.request.user,
+            app_label=self.model._meta.app_label,
+            model_name=self.model.__name__,
+        ).first()
+        # One selection per kanban view class, so each tab of a tabbed page can
+        # show its own fields.
+        card_fields = (saved.card_fields if saved else None) or {}
+        if not isinstance(card_fields, dict):
+            card_fields = {}
+        saved_columns = [
+            [f[0], f[1]]
+            for f in card_fields.get(self.__class__.__name__, [])
+            if isinstance(f, (list, tuple)) and len(f) >= 2
+        ]
+        if not saved_columns:
+            return super()._get_columns()
+        visible = filter_hidden_fields(
+            self.request.user, self.model, [col[1] for col in saved_columns]
+        )
+        return [col for col in saved_columns if col[1] in visible]
 
     def _get_kanban_exclude_include_fields(self, view_type="kanban"):
         """Return (exclude_fields, include_fields) used by Kanban/GroupBy settings for this view."""
@@ -409,7 +507,7 @@ class HorillaKanbanView(HorillaListView):
         exclude_fields, include_fields = self._get_kanban_exclude_include_fields(
             view_type
         )
-        temp = KanbanGroupBy(model_name=model_name, app_label=app_label)
+        temp = KanbanPreference(model_name=model_name, app_label=app_label)
         choices = temp.get_model_groupby_fields(
             user=self.request.user,
             exclude_fields=exclude_fields,
@@ -429,26 +527,51 @@ class HorillaKanbanView(HorillaListView):
         Falls back to an allowed field when the preferred field has 'hidden' permission.
         Never returns a field with 'hidden' permission.
         """
+        if hasattr(self, "_group_by_field_cache"):
+            return self._group_by_field_cache
+
         model_name = self.model.__name__
         app_label = self.model._meta.app_label
-        default_group = KanbanGroupBy.all_objects.filter(
+        default_group = KanbanPreference.all_objects.filter(
             model_name=model_name,
             app_label=app_label,
             user=self.request.user,
-            view_type="kanban",
         ).first()
-        preferred = default_group.field_name if default_group else self.group_by_field
+        preferred = (
+            default_group.field_name if default_group else None
+        ) or self.group_by_field
         allowed = self._get_allowed_group_by_fields(view_type="kanban")
+        result = None
         if (
             preferred
             and preferred in allowed
             and self._is_field_visible_for_group_by(preferred)
         ):
-            return preferred
-        for field_name in allowed:
-            if self._is_field_visible_for_group_by(field_name):
-                return field_name
-        return None
+            result = preferred
+        else:
+            for field_name in allowed:
+                if self._is_field_visible_for_group_by(field_name):
+                    result = field_name
+                    break
+        self._group_by_field_cache = result
+        return result
+
+    def _page_for_column(self, ordered_items, total_count, page_key):
+        """
+        Paginate a column queryset using a precomputed total_count.
+
+        Django's Paginator would otherwise issue a COUNT(*) per column even when
+        we already know the totals from a bulk GROUP BY.
+        """
+        paginator = Paginator(ordered_items, self.paginate_by)
+        paginator.count = total_count
+        page = self.request.GET.get(f"page_{page_key}", 1)
+        try:
+            return paginator.page(page)
+        except PageNotAnInteger:
+            return paginator.page(1)
+        except EmptyPage:
+            return paginator.page(paginator.num_pages)
 
     def get_context_data(self, **kwargs):
         """Populate Kanban view context including grouping, columns and items."""
@@ -465,6 +588,8 @@ class HorillaKanbanView(HorillaListView):
         context["apps_label"] = app_label
         context["model_name"] = model_name
         context["kanban_attrs"] = self.kanban_attrs
+        context["show_avatar"] = self.show_avatar
+        context["show_subtitle"] = self.show_subtitle
         context["class_name"] = self.__class__.__name__
         context["height_kanban"] = self.height_kanban
         if not group_by:
@@ -474,7 +599,7 @@ class HorillaKanbanView(HorillaListView):
             return context
 
         try:
-            field = self.model._meta.get_field(group_by)
+            field = self.get_group_field(group_by)
             if not (
                 (hasattr(field, "choices") and field.choices)
                 or isinstance(field, ForeignKey)
@@ -489,7 +614,14 @@ class HorillaKanbanView(HorillaListView):
             if isinstance(field, ForeignKey):
                 related_model = field.related_model
                 related_fields = [f.name for f in related_model._meta.fields]
-                allow_column_reorder = "order" in related_fields
+                # Reordering rewrites the stage model, so it needs that model's
+                # change permission (the same one the endpoint enforces).
+                allow_column_reorder = "order" in related_fields and (
+                    self.request.user.has_perm(
+                        f"{related_model._meta.app_label}.change_"
+                        f"{related_model._meta.model_name}"
+                    )
+                )
                 has_colour_field = "color" in related_fields
 
             context["group_by_field"] = group_by
@@ -522,24 +654,16 @@ class HorillaKanbanView(HorillaListView):
                     if key not in sorted_items:
                         sorted_items[key] = group
 
+                order_by = self.get_kanban_order_by()
+                order_by_tuple = (
+                    order_by if isinstance(order_by, (list, tuple)) else (order_by,)
+                )
                 for key, group in sorted_items.items():
                     total_count = group["items"].count()
-                    order_by = self.get_kanban_order_by()
-                    ordered_items = group["items"].order_by(
-                        *(
-                            order_by
-                            if isinstance(order_by, (list, tuple))
-                            else (order_by,)
-                        )
+                    ordered_items = group["items"].order_by(*order_by_tuple)
+                    page_obj = self._page_for_column(
+                        ordered_items, total_count, page_key=key
                     )
-                    paginator = Paginator(ordered_items, self.paginate_by)
-                    page = self.request.GET.get(f"page_{key}", 1)
-                    try:
-                        page_obj = paginator.page(page)
-                    except PageNotAnInteger:
-                        page_obj = paginator.page(1)
-                    except EmptyPage:
-                        page_obj = paginator.page(paginator.num_pages)
                     paginated_groups[key] = {
                         "label": group["label"],
                         "items": page_obj.object_list,
@@ -553,10 +677,30 @@ class HorillaKanbanView(HorillaListView):
 
             elif isinstance(field, ForeignKey):
                 related_model = field.related_model
-                if "order" in [f.name for f in related_model._meta.fields]:
-                    related_items = list(related_model.objects.all().order_by("order"))
-                else:
-                    related_items = list(related_model.objects.all().order_by("pk"))
+                related_qs = related_model.objects.all()
+                active_company = get_active_company(self.request)
+                if (
+                    active_company is not None
+                    and not self.request.session.get("show_all_companies", False)
+                    and any(f.name == "company" for f in related_model._meta.fields)
+                ):
+                    related_qs = related_qs.filter(company=active_company)
+                # Small sets (stages, owners) keep every column so cards can be
+                # dropped into empty ones. A huge set (e.g. every contact) would
+                # build thousands of columns, so show only those with cards.
+                if (
+                    group_by not in self.group_expand_fields
+                    and related_qs.count() > self.MAX_EMPTY_COLUMNS_RELATED
+                ):
+                    related_qs = related_qs.filter(
+                        pk__in=queryset.filter(**{f"{group_by}__isnull": False})
+                        .order_by()
+                        .values(f"{group_by}__pk")
+                        .distinct()
+                    )
+                related_items = list(
+                    related_qs.order_by(*group_order_by(self.request, related_model))
+                )
 
                 # Fetch all counts in one query. Use a subquery-based count to avoid
                 # the DISTINCT from get_queryset() collapsing GROUP BY counts to 1.
@@ -585,12 +729,15 @@ class HorillaKanbanView(HorillaListView):
                     if raw_color in (None, "", _default_hex_use_primary):
                         raw_color = "primary-600"
                     grouped_items[related_item.pk] = {
-                        "label": str(related_item),
+                        "label": group_label_with_company(self.request, related_item),
                         "items": queryset.filter(
                             **{f"{group_by}__pk": related_item.pk}
                         ),
                         "color": raw_color,
                         "_total_count": counts_map.get(related_item.pk, 0),
+                        # Already-loaded column model; subclasses can read attrs
+                        # without re-querying.
+                        "related_obj": related_item,
                     }
 
                 if field.null:
@@ -599,6 +746,7 @@ class HorillaKanbanView(HorillaListView):
                         "items": queryset.filter(**{f"{group_by}__isnull": True}),
                         "color": None,
                         "_total_count": null_count,
+                        "related_obj": None,
                     }
                     num_columns = len(related_items) + 1
                 else:
@@ -623,14 +771,9 @@ class HorillaKanbanView(HorillaListView):
                 for key, group in sorted_items.items():
                     total_count = group["_total_count"]
                     ordered_items = group["items"].order_by(*order_by_tuple)
-                    paginator = Paginator(ordered_items, self.paginate_by)
-                    page = self.request.GET.get(f"page_{key}", 1)
-                    try:
-                        page_obj = paginator.page(page)
-                    except PageNotAnInteger:
-                        page_obj = paginator.page(1)
-                    except EmptyPage:
-                        page_obj = paginator.page(paginator.num_pages)
+                    page_obj = self._page_for_column(
+                        ordered_items, total_count, page_key=key
+                    )
                     paginated_groups[key] = {
                         "label": group["label"],
                         "items": page_obj.object_list,
@@ -641,6 +784,7 @@ class HorillaKanbanView(HorillaListView):
                         ),
                         "total_count": total_count,
                         "colour": group["color"],
+                        "related_obj": group.get("related_obj"),
                     }
 
             # Get filtered columns (already filtered by field permissions in _get_columns)
@@ -657,8 +801,12 @@ class HorillaKanbanView(HorillaListView):
                     for column in display_columns:
                         field_name = column["name"]
                         value = None
+                        if field_name in getattr(item, "CURRENCY_FIELDS", ()):
+                            value = get_currency_display_value(
+                                item, field_name, self.request.user
+                            )
                         # Check if field_name is a display method (get_*_display)
-                        if field_name.startswith("get_") and field_name.endswith(
+                        elif field_name.startswith("get_") and field_name.endswith(
                             "_display"
                         ):
                             # It's already a display method, call it directly
@@ -718,7 +866,8 @@ class HorillaKanbanView(HorillaListView):
                             {
                                 "name": field_name,
                                 "label": column["label"],
-                                "value": str(value) if value is not None else "N/A",
+                                "icon": get_field_icon(self.model, field_name),
+                                "value": self._card_value(value),
                             }
                         )
 
@@ -732,9 +881,15 @@ class HorillaKanbanView(HorillaListView):
                     "apps_label": app_label.split(".")[-1] if app_label else "",
                     "columns": filtered_columns,
                     "actions": self.actions,
-                    "filter_class": self.filterset_class.__name__,
+                    "filter_class": (
+                        self.get_filterset_class().__name__
+                        if self.get_filterset_class()
+                        else ""
+                    ),
                     "group_by_field": group_by,
                     "kanban_attrs": self.kanban_attrs,
+                    "show_avatar": self.show_avatar,
+                    "show_subtitle": self.show_subtitle,
                 }
             )
         except FieldError as e:
@@ -755,7 +910,7 @@ class HorillaKanbanView(HorillaListView):
             return HttpResponse(status=400, content="Missing required parameters")
 
         try:
-            field = self.model._meta.get_field(group_by)
+            field = self.get_group_field(group_by)
             if column_key == "None":
                 column_key = None
             elif isinstance(field, ForeignKey) and column_key and column_key.isdigit():
@@ -807,8 +962,12 @@ class HorillaKanbanView(HorillaListView):
                     field_name = column["name"]
                     value = None
                     try:
+                        if field_name in getattr(item, "CURRENCY_FIELDS", ()):
+                            value = get_currency_display_value(
+                                item, field_name, request.user
+                            )
                         # Check if field_name is a display method (get_*_display)
-                        if field_name.startswith("get_") and field_name.endswith(
+                        elif field_name.startswith("get_") and field_name.endswith(
                             "_display"
                         ):
                             # It's already a display method, call it directly
@@ -869,7 +1028,8 @@ class HorillaKanbanView(HorillaListView):
                         {
                             "name": field_name,
                             "label": column["label"],
-                            "value": str(value) if value is not None else "N/A",
+                            "icon": get_field_icon(self.model, field_name),
+                            "value": self._card_value(value),
                         }
                     )
 
@@ -890,12 +1050,13 @@ class HorillaKanbanView(HorillaListView):
                 "model_name": self.model.__name__ if self.model else "",
                 "key": column_key,
                 "kanban_attrs": self.kanban_attrs,
+                "show_avatar": self.show_avatar,
+                "show_subtitle": self.show_subtitle,
             }
 
             return HttpResponse(
                 render_to_string("partials/kanban_items.html", context, request=request)
             )
         except Exception as e:
-
             logger.error("Load more items failed: %s", str(e))
             return HttpResponse(status=500, content=f"Error: {str(e)}")

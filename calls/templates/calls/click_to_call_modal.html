@@ -1,0 +1,106 @@
+<div class="relative bg-white rounded-lg shadow-sm">
+    <form
+        hx-post="{% url 'calls:click_to_call' %}"
+        hx-target="#modalBox"
+        hx-swap="innerHTML"
+    >
+        {% csrf_token %}
+        {% if phone_number %}<input type="hidden" name="to_number" value="{{ phone_number }}">{% endif %}
+        <input type="hidden" name="from_number" value="">
+        <input type="hidden" name="related_model_name" value="{{ related_model_name }}">
+        <input type="hidden" name="related_object_id" value="{{ related_object_id }}">
+
+        <div class="p-5">
+            {% if phone_number %}
+                {% trans "Call" as call_label %}
+                {% with call_title=call_label|concat:" "|concat:phone_number %}
+                    {% modal_header call_title %}
+                {% endwith %}
+            {% else %}
+                {% modal_header _("Make a Call") %}
+            {% endif %}
+
+            {% error_box error %}
+
+            <div class="grid grid-cols-1 gap-4 mb-3">
+                {% if not phone_number %}
+                    <div class="flex flex-col">
+                        <div class="flex justify-between items-center mb-1">
+                            <label for="id_to_number" class="text-xs font-semibold text-color-600">
+                                {% trans "Phone Number" %} <span class="text-red-500">*</span>
+                            </label>
+                        </div>
+                        <input
+                            type="tel"
+                            id="id_to_number"
+                            name="to_number"
+                            placeholder="{% trans '+1234567890' %}"
+                            required
+                            class="w-full border border-dark-50 rounded-md px-3 py-1.5 text-sm mt-1 focus:outline-none focus:border-primary-500"
+                        >
+                        <p class="text-xs text-gray-400 mt-1.5">
+                            {% trans "No phone number found on this record. Please enter one." %}
+                        </p>
+                    </div>
+                {% endif %}
+                {% if providers|length == 1 %}
+                    {# Only one provider: no choice to make, so preselect it. #}
+                    {% with provider=providers.0 %}
+                        <div class="flex flex-col">
+                            <div class="flex justify-between items-center mb-1">
+                                <label for="id_provider_name" class="text-xs font-semibold text-color-600">
+                                    {% trans "Provider" %} <span class="text-red-500">*</span>
+                                </label>
+                            </div>
+                            <input type="hidden" name="provider_id" value="{{ provider.pk }}">
+                            <input
+                                type="text"
+                                id="id_provider_name"
+                                value="{{ provider.name }}"
+                                readonly
+                                class="w-full border border-dark-50 rounded-md px-3 py-1.5 text-sm bg-gray-50 text-gray-700 cursor-default focus:outline-none"
+                            >
+                        </div>
+                    {% endwith %}
+                {% elif providers %}
+                    <div class="flex flex-col">
+                        <div class="flex justify-between items-center mb-1">
+                            <label for="id_provider_id" class="text-xs font-semibold text-color-600">
+                                {% trans "Provider" %} <span class="text-red-500">*</span>
+                            </label>
+                        </div>
+                        <select
+                            id="id_provider_id"
+                            name="provider_id"
+                            class="js-example-basic-single headselect w-full"
+                            required
+                            data-placeholder='{% trans "Select Provider" %}'
+                        >
+                            <option value="" data-hide-in-list>---------</option>
+                            {% for provider in providers %}
+                                <option value="{{ provider.pk }}">{{ provider.name }}</option>
+                            {% endfor %}
+                        </select>
+                    </div>
+                {% else %}
+                    <p class="text-xs text-gray-500">
+                        {% trans "No calling provider is available. Please contact your administrator." %}
+                    </p>
+                {% endif %}
+            </div>
+        </div>
+
+        <div class="flex justify-end p-5 pt-0 gap-2">
+            {% if providers %}{% btn _("Call Now") type="submit" %}{% endif %}
+        </div>
+    </form>
+</div>
+
+<script>
+    (function () {
+        var sel = document.getElementById('id_provider_id');
+        if (sel && window.$) {
+            $(sel).select2({ width: '100%', dropdownParent: $(sel).closest('.oh-modal-content') });
+        }
+    })();
+</script>

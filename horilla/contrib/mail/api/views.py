@@ -9,10 +9,15 @@ permissions, and swagger documentation.
 from drf_yasg import openapi
 from drf_yasg.utils import swagger_auto_schema
 from rest_framework import permissions, viewsets
+from rest_framework.decorators import action
 
 # First party imports (Horilla)
-from horilla.contrib.core.api.mixins import BulkOperationsMixin, SearchFilterMixin
-from horilla.contrib.core.api.permissions import IsCompanyMember, IsOwnerOrAdmin
+from horilla.api.mixins import BulkOperationsMixin, SearchFilterMixin
+from horilla.api.permissions import (
+    HorillaModelPermissions,
+    IsCompanyMember,
+    IsOwnerOrAdmin,
+)
 
 from ..models import (
     HorillaMail,
@@ -48,7 +53,12 @@ class HorillaMailConfigurationViewSet(
         "company", "created_by"
     )
     serializer_class = HorillaMailConfigurationSerializer
-    permission_classes = [permissions.IsAuthenticated, IsOwnerOrAdmin]
+    permission_classes = [
+        permissions.IsAuthenticated,
+        IsOwnerOrAdmin,
+        HorillaModelPermissions,
+    ]
+    scope_list_to_view_permission = True
     search_fields = [
         "type",
         "username",
@@ -73,11 +83,13 @@ class HorillaMailConfigurationViewSet(
         return super().list(request, *args, **kwargs)
 
     @swagger_auto_schema(operation_description=MAIL_BULK_UPDATE_DOCS)
+    @action(detail=False, methods=["post"])
     def bulk_update(self, request, *args, **kwargs):
         """Update multiple mail configurations."""
         return super().bulk_update(request, *args, **kwargs)
 
     @swagger_auto_schema(operation_description=MAIL_BULK_DELETE_DOCS)
+    @action(detail=False, methods=["post"])
     def bulk_delete(self, request, *args, **kwargs):
         """Delete multiple mail configurations."""
         return super().bulk_delete(request, *args, **kwargs)
@@ -90,7 +102,12 @@ class HorillaMailViewSet(SearchFilterMixin, BulkOperationsMixin, viewsets.ModelV
         "sender", "content_type", "created_by", "company"
     )
     serializer_class = HorillaMailSerializer
-    permission_classes = [permissions.IsAuthenticated, IsOwnerOrAdmin]
+    permission_classes = [
+        permissions.IsAuthenticated,
+        IsOwnerOrAdmin,
+        HorillaModelPermissions,
+    ]
+    scope_list_to_view_permission = True
     search_fields = ["subject", "to", "cc", "bcc", "mail_status"]
     filterset_fields = [
         "sender",
@@ -111,11 +128,13 @@ class HorillaMailViewSet(SearchFilterMixin, BulkOperationsMixin, viewsets.ModelV
         return super().list(request, *args, **kwargs)
 
     @swagger_auto_schema(operation_description=MAIL_BULK_UPDATE_DOCS)
+    @action(detail=False, methods=["post"])
     def bulk_update(self, request, *args, **kwargs):
         """Update multiple mail records."""
         return super().bulk_update(request, *args, **kwargs)
 
     @swagger_auto_schema(operation_description=MAIL_BULK_DELETE_DOCS)
+    @action(detail=False, methods=["post"])
     def bulk_delete(self, request, *args, **kwargs):
         """Delete multiple mail records."""
         return super().bulk_delete(request, *args, **kwargs)
@@ -130,7 +149,14 @@ class HorillaMailAttachmentViewSet(
         "mail", "created_by", "company"
     )
     serializer_class = HorillaMailAttachmentSerializer
-    permission_classes = [permissions.IsAuthenticated, IsOwnerOrAdmin]
+    permission_classes = [
+        permissions.IsAuthenticated,
+        IsOwnerOrAdmin,
+        HorillaModelPermissions,
+    ]
+    # Supporting model with no permissions of its own: see horilla.api.permissions.
+    permission_model = HorillaMail
+    scope_list_to_view_permission = True
     search_fields = ["mime_type"]
     filterset_fields = ["mail", "is_inline", "content_id", "company", "created_by"]
 
@@ -142,11 +168,13 @@ class HorillaMailAttachmentViewSet(
         return super().list(request, *args, **kwargs)
 
     @swagger_auto_schema(operation_description=MAIL_BULK_UPDATE_DOCS)
+    @action(detail=False, methods=["post"])
     def bulk_update(self, request, *args, **kwargs):
         """Update multiple mail attachments."""
         return super().bulk_update(request, *args, **kwargs)
 
     @swagger_auto_schema(operation_description=MAIL_BULK_DELETE_DOCS)
+    @action(detail=False, methods=["post"])
     def bulk_delete(self, request, *args, **kwargs):
         """Delete multiple mail attachments."""
         return super().bulk_delete(request, *args, **kwargs)
@@ -159,7 +187,12 @@ class HorillaMailTemplateViewSet(
 
     queryset = HorillaMailTemplate.objects.all().select_related("company", "created_by")
     serializer_class = HorillaMailTemplateSerializer
-    permission_classes = [permissions.IsAuthenticated, IsCompanyMember]
+    permission_classes = [
+        permissions.IsAuthenticated,
+        IsCompanyMember,
+        HorillaModelPermissions,
+    ]
+    scope_list_to_view_permission = True
     search_fields = ["title", "body"]
     filterset_fields = ["company", "content_type", "created_by"]
 
@@ -171,11 +204,13 @@ class HorillaMailTemplateViewSet(
         return super().list(request, *args, **kwargs)
 
     @swagger_auto_schema(operation_description=MAIL_BULK_UPDATE_DOCS)
+    @action(detail=False, methods=["post"])
     def bulk_update(self, request, *args, **kwargs):
         """Update multiple mail templates."""
         return super().bulk_update(request, *args, **kwargs)
 
     @swagger_auto_schema(operation_description=MAIL_BULK_DELETE_DOCS)
+    @action(detail=False, methods=["post"])
     def bulk_delete(self, request, *args, **kwargs):
         """Delete multiple mail templates."""
         return super().bulk_delete(request, *args, **kwargs)

@@ -5,6 +5,8 @@ import secrets
 
 from requests_oauthlib import OAuth2Session
 
+from horilla.contrib.utils.middlewares import get_active_company
+
 MS_AUTH_BASE = "https://login.microsoftonline.com/{tenant}/oauth2/v2.0/authorize"
 MS_TOKEN_BASE = "https://login.microsoftonline.com/{tenant}/oauth2/v2.0/token"
 MS_GRAPH_BASE = "https://graph.microsoft.com/v1.0"
@@ -14,25 +16,30 @@ MS_SCOPES = [
     "offline_access",
 ]
 
+# (connect timeout, read timeout) in seconds for every outbound call to Microsoft Graph.
+MS_GRAPH_TIMEOUT = (5, 15)
+
 
 def _get_redirect_uri(request):
     return request.build_absolute_uri("/meeting/teams/callback/")
 
 
-def get_or_create_config(user):
+def get_or_create_config(user, company=None):
     """Ensure a :class:`~horilla.contrib.meeting.models.MicrosoftTeamsOAuthConfig` exists for ``user``."""
     from horilla.contrib.meeting.models import MicrosoftTeamsOAuthConfig
 
-    config, _ = MicrosoftTeamsOAuthConfig.objects.get_or_create(
+    target_company = company or user.company
+    config, _ = MicrosoftTeamsOAuthConfig.all_objects.get_or_create(
         user=user,
-        defaults={"company": user.company},
+        company=target_company,
     )
     return config
 
 
 def start_oauth(request):
     """Return authorization_url. Saves state to config."""
-    config = get_or_create_config(request.user)
+    company = get_active_company(request)
+    config = get_or_create_config(request.user, company=company)
     if os.environ.get("OAUTHLIB_INSECURE_TRANSPORT") is None:
         os.environ["OAUTHLIB_INSECURE_TRANSPORT"] = "1"
     tenant = config.tenant_id or "common"
@@ -55,9 +62,9 @@ def handle_callback(request):
     from horilla.contrib.meeting.models import MicrosoftTeamsOAuthConfig
 
     try:
-        config = MicrosoftTeamsOAuthConfig.objects.get(oauth_state=state)
-    except MicrosoftTeamsOAuthConfig.DoesNotExist:
-        return None, "OAuth state mismatch. Please try again."
+        config = MicrosoftTeamsOAuthConfig.all_objects.get(oauth_state=state)
+    except Exception:
+        return None, "OAuth state mismatch or invalid OAuth state. Please try again."
 
     if os.environ.get("OAUTHLIB_INSECURE_TRANSPORT") is None:
         os.environ["OAUTHLIB_INSECURE_TRANSPORT"] = "1"
@@ -74,6 +81,7 @@ def handle_callback(request):
             MS_TOKEN_BASE.format(tenant=tenant),
             authorization_response=callback_url,
             client_secret=config.client_secret,
+            timeout=MS_GRAPH_TIMEOUT,
         )
     except Exception as e:
         return None, str(e)
@@ -82,9 +90,21 @@ def handle_callback(request):
     config.oauth_state = None
 
     try:
-        resp = oauth.get(f"{MS_GRAPH_BASE}/me")
+        resp = oauth.get(
+            f"{MS_GRAPH_BASE}/me?$select=mail,otherMails,userPrincipalName",
+            timeout=MS_GRAPH_TIMEOUT,
+        )
         data = resp.json()
-        config.connected_email = data.get("mail") or data.get("userPrincipalName", "")
+        other_mails = data.get("otherMails") or []
+        upn = data.get("userPrincipalName", "")
+        if "#EXT#" in upn:
+            # Guest/external account: UPN is a synthesized
+            # "<local>_<domain>#EXT#@<tenant>.onmicrosoft.com" placeholder,
+            # not the user's real address.
+            upn = upn.split("#EXT#")[0].replace("_", "@", 1)
+        config.connected_email = (
+            data.get("mail") or (other_mails[0] if other_mails else "") or upn
+        )
     except Exception:
         pass
 
@@ -127,13 +147,22 @@ def create_meeting(config, title, start_datetime, end_datetime):
         payload["endDateTime"] = _fmt(end_datetime)
 
     try:
-        resp = oauth.post(f"{MS_GRAPH_BASE}/me/onlineMeetings", json=payload)
+        resp = oauth.post(
+            f"{MS_GRAPH_BASE}/me/onlineMeetings",
+            json=payload,
+            timeout=MS_GRAPH_TIMEOUT,
+        )
         if resp.status_code == 403:
             return (
                 None,
                 "Microsoft Teams meeting creation requires a Microsoft 365 work or school account with a Teams license. Personal accounts are not supported by the Microsoft API.",
             )
-        resp.raise_for_status()
+        if not resp.ok:
+            try:
+                detail = resp.json().get("error", {}).get("message")
+            except Exception:
+                detail = resp.text
+            return None, detail or f"{resp.status_code} error from Microsoft Graph."
         data = resp.json()
         url = data.get("joinWebUrl") or data.get("joinUrl")
         return url, None

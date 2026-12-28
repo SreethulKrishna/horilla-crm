@@ -2,17 +2,21 @@
 Event create/update form view.
 """
 
+# Third-party imports (Django)
 from django.contrib import messages
-from django.contrib.auth.mixins import LoginRequiredMixin
-from django.utils.functional import cached_property  # type: ignore
 
+from horilla.auth.mixins import LoginRequiredMixin
 from horilla.contrib.core.models import HorillaContentType
 from horilla.contrib.generics.views import HorillaSingleFormView
-from horilla.http import Http404, HttpResponse
 from horilla.shortcuts import get_object_or_404
 from horilla.urls import reverse_lazy
 from horilla.utils.decorators import htmx_required, method_decorator
+from horilla.utils.functional import cached_property  # type: ignore
 
+# First-party imports (Horilla)
+from horilla.web import Http404, ScriptResponse
+
+# Local imports (Horilla)
 from ...forms import EventForm
 from ...models import Activity
 from .mixins import ActivityOwnerPermissionMixin
@@ -29,20 +33,6 @@ class EventCreateForm(
     modal_height = False
     full_width_fields = ["notes"]
     save_and_new = False
-    fields = [
-        "object_id",
-        "content_type",
-        "title",
-        "subject",
-        "owner",
-        "start_datetime",
-        "end_datetime",
-        "location",
-        "assigned_to",
-        "status",
-        "is_all_day",
-        "activity_type",
-    ]
 
     @cached_property
     def form_url(self):
@@ -64,10 +54,11 @@ class EventCreateForm(
             except Http404:
                 messages.error(
                     request,
-                    f"{self.model._meta.verbose_name.title()} not found or no longer exists.",
+                    f"{self.model._meta.verbose_name} not found or no longer exists.",
                 )
-                return HttpResponse(
-                    "<script>$('#reloadButton').click();closeModal();</script>"
+                return ScriptResponse(
+                    reload=True,
+                    close=True,
                 )
             object_id = object_id or activity.object_id
             model_name = model_name or activity.content_type.model
@@ -81,6 +72,7 @@ class EventCreateForm(
         return super().get(request, *args, **kwargs)
 
     def get_initial(self):
+        """Set initial event form values including all-day toggle and related record."""
         initial = super().get_initial()
         if self.request.method == "POST":
             initial["is_all_day"] = self.request.POST.get("is_all_day") == "on"
@@ -120,6 +112,4 @@ class EventCreateForm(
 
     def form_valid(self, form):
         super().form_valid(form)
-        return HttpResponse(
-            "<script>htmx.trigger('#EventTab','click');closeModal();</script>"
-        )
+        return ScriptResponse(extra="htmx.trigger('#EventTab','click');", close=True)

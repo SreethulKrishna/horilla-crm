@@ -2,18 +2,27 @@
 
 # Standard library imports
 import logging
+from datetime import timedelta
 
 # Third-party imports (Django)
-from django.utils.http import urlencode
+from django.db.models.functions import TruncMonth
 
-from horilla.contrib.dashboard.utils import DefaultDashboardGenerator
+# First party imports (Horilla)
+from horilla.contrib.dashboard.funnel import stage_reach_counts
+from horilla.contrib.dashboard.utils import (
+    SHARED_SCOPES,
+    DefaultDashboardGenerator,
+    format_chart_date,
+    format_compact_number,
+    stage_ids,
+)
 from horilla.contrib.utils.methods import get_section_info_for_model
-
-# First-party / Horilla imports
-from horilla.db.models import Count
+from horilla.db.models import Count, Sum
+from horilla.utils import timezone
 from horilla.utils.choices import TABLE_FALLBACK_FIELD_TYPES
+from horilla.utils.translation import gettext_lazy as _
 
-# Local application imports
+# Local imports
 from .models import Opportunity
 
 logger = logging.getLogger(__name__)
@@ -33,32 +42,25 @@ def create_opportunity_charts(self, queryset, model_info):
             )
 
             if source_data.exists():
-                labels = [item[source_field] or "Unknown" for item in source_data]
+                labels = [item[source_field] or _("Unknown") for item in source_data]
                 data = [item["count"] for item in source_data]
 
-                section_info = get_section_info_for_model(queryset.model)
-                urls = []
-                for item in source_data:
-                    value = item[source_field] or "Unknown"
-                    query = urlencode(
-                        {
-                            "section": section_info["section"],
-                            "apply_filter": "true",
-                            "field": source_field,
-                            "operator": "exact",
-                            "value": value,
-                        }
+                urls = [
+                    self.list_url(
+                        queryset.model,
+                        [(source_field, "exact", item[source_field] or "Unknown")],
                     )
-                    urls.append(f"{section_info['url']}?{query}")
+                    for item in source_data
+                ]
 
                 return {
-                    "title": "Opportunities by Lead Source",
+                    "title": _("Opportunities by Lead Source"),
                     "type": "column",
                     "data": {
                         "labels": labels,
                         "urls": urls,
                         "data": data,
-                        "labelField": "Lead Source",
+                        "labelField": _("Lead Source"),
                     },
                 }
 
@@ -78,13 +80,13 @@ def create_opportunity_charts(self, queryset, model_info):
             )
 
             if stage_data.exists():
-                labels = [item[stage_field] or "Unknown" for item in stage_data]
+                labels = [item[stage_field] or _("Unknown") for item in stage_data]
                 data = [item["count"] for item in stage_data]
 
                 return {
-                    "title": "Opportunities by Stage",
+                    "title": _("Opportunities by Stage"),
                     "type": "funnel",
-                    "data": {"labels": labels, "data": data, "labelField": "Stage"},
+                    "data": {"labels": labels, "data": data, "labelField": _("Stage")},
                 }
 
         if hasattr(queryset.model, "is_won"):
@@ -94,17 +96,17 @@ def create_opportunity_charts(self, queryset, model_info):
                 labels = []
                 data = []
                 for item in won_data:
-                    status = "Won" if item["is_won"] else "In Progress/Lost"
+                    status = _("Won") if item["is_won"] else _("In Progress/Lost")
                     labels.append(status)
                     data.append(item["count"])
 
                 return {
-                    "title": "Opportunity Win Rate",
+                    "title": _("Opportunity Win Rate"),
                     "type": "pie",
                     "data": {
                         "labels": labels,
                         "data": data,
-                        "labelField": "Status",
+                        "labelField": _("Status"),
                     },
                 }
 
@@ -117,7 +119,7 @@ def create_opportunity_charts(self, queryset, model_info):
                 )
             )
             if opportunities:
-                ranges = ["<10K", "10K-50K", "50K-100K", "100K+"]
+                ranges = [_("<10K"), _("10K-50K"), _("50K-100K"), _("100K+")]
                 range_counts = [0, 0, 0, 0]
 
                 for opp in opportunities:
@@ -132,12 +134,12 @@ def create_opportunity_charts(self, queryset, model_info):
                         range_counts[3] += 1
 
                 return {
-                    "title": "Opportunities by Value Range",
+                    "title": _("Opportunities by Value Range"),
                     "type": "column",
                     "data": {
                         "labels": ranges,
                         "data": range_counts,
-                        "labelField": "Value Range",
+                        "labelField": _("Value Range"),
                     },
                 }
 
@@ -181,31 +183,195 @@ def opportuntiy_table_fields(model_class):
     return fields
 
 
-def opportunity_table_func(generator, model_info):
-    """Generate table context for won opportunities."""
-    filter_kwargs = (
-        {"stage__name": "Closed Won"} if hasattr(model_info["model"], "stage") else {}
-    )
+def create_pipeline_by_stage_chart(self, queryset, model_info):
+    """Deals that reached each stage, in stage order, ending with closed won and lost."""
+    rows = [r for r in stage_reach_counts(queryset, "stage") if r["count"]]
+    if not rows:
+        return None
+    return {
+        "title": _("Deals by Stage"),
+        "type": "funnel",
+        "data": {
+            "labels": [row["name"] for row in rows],
+            "data": [row["count"] for row in rows],
+            "urls": [
+                self.list_url(
+                    queryset.model, [("stage", "exact", sorted(row["ids"])[0])]
+                )
+                for row in rows
+            ],
+            "labelField": _("Stage"),
+        },
+    }
 
+
+def create_won_revenue_trend_chart(self, queryset, model_info):
+    """Won revenue per month over the last 6 months."""
+    today = timezone.localdate()
+    month_start = today.replace(day=1)
+    start = month_start
+    for _i in range(5):
+        start = (start - timedelta(days=1)).replace(day=1)
+    rows = {
+        row["month"].date() if hasattr(row["month"], "date") else row["month"]: row[
+            "total"
+        ]
+        for row in queryset.filter(stage__stage_type="won", close_date__gte=start)
+        .annotate(month=TruncMonth("close_date"))
+        .values("month")
+        .annotate(total=Sum("amount"))
+    }
+    months = []
+    cursor = start
+    for _i in range(6):
+        months.append(cursor)
+        cursor = (cursor + timedelta(days=32)).replace(day=1)
+    if not any(rows.get(m) for m in months):
+        return None
+    section = get_section_info_for_model(queryset.model)
+    return {
+        "title": _("Won Revenue by Month"),
+        "type": "line",
+        "data": {
+            "labels": [format_chart_date(m, "%b %Y") for m in months],
+            "data": [float(rows.get(m) or 0) for m in months],
+            "urls": [section["url"]] * len(months),
+            "labelField": _("Won Revenue"),
+        },
+    }
+
+
+def create_my_win_loss_chart(self, queryset, model_info):
+    """The deals the user closed: won against lost."""
+    model = queryset.model
+    counts = {
+        row["stage__stage_type"]: row["total"]
+        for row in queryset.filter(stage__stage_type__in=["won", "lost"])
+        .values("stage__stage_type")
+        .annotate(total=Count("id"))
+    }
+    won, lost = counts.get("won", 0), counts.get("lost", 0)
+    if not won + lost:
+        return None
+    return {
+        "title": _("My Win / Loss"),
+        "type": "donut",
+        "description": _("Closed deals: %(rate)d%% won")
+        % {"rate": round(won / (won + lost) * 100)},
+        "data": {
+            "labels": [_("Won"), _("Lost")],
+            "data": [won, lost],
+            "urls": [
+                self.list_url(model, [("stage", "exact", stage_ids(model, kind))])
+                for kind in ("won", "lost")
+            ],
+            "labelField": _("Closed deals"),
+        },
+    }
+
+
+def opportunity_kpi_cards(generator, model_info):
+    """Number of open deals and of won deals."""
+    model_class = model_info["model"]
+    qs = generator.get_queryset(model_class)
+    section_info = get_section_info_for_model(model_class)
+    open_qs = qs.filter(stage__stage_type="open")
+    base = {"url": section_info["url"], "section": section_info["section"]}
+    return [
+        {
+            "key": "kpi.open_deals",
+            "scopes": SHARED_SCOPES,
+            "title": _("Open Deals"),
+            "value": format_compact_number(open_qs.count()),
+            "type": "text",
+            "icon": "fa-filter-circle-dollar",
+            "color": "purple",
+            **base,
+            "url": generator.list_url(
+                model_class, [("stage", "exact", stage_ids(model_class, "open"))]
+            ),
+        },
+        {
+            "key": "kpi.won_deals",
+            "scopes": SHARED_SCOPES,
+            "title": _("Won Deals"),
+            "value": format_compact_number(qs.filter(stage__stage_type="won").count()),
+            "type": "text",
+            "icon": "fa-trophy",
+            "color": "green",
+            **base,
+            "url": generator.list_url(
+                model_class, [("stage", "exact", stage_ids(model_class, "won"))]
+            ),
+        },
+    ]
+
+
+def opportunity_table_func(generator, model_info):
+    """Open deals expected to close within the next 30 days, soonest first."""
+    today = timezone.localdate()
     return generator.build_table_context(
         model_info=model_info,
-        title="Closed Won Opportunities",
-        filter_kwargs=filter_kwargs,
+        title=_("Deals Closing in the Next 30 Days"),
+        description=_("Open deals expected to close soon, earliest first"),
+        filter_kwargs={
+            "stage__stage_type": "open",
+            "close_date__gte": today,
+            "close_date__lte": today + timedelta(days=30),
+        },
         no_found_img="assets/img/not-found-list.svg",
-        no_record_msg="No closed won opportunities found.",
+        no_record_msg=_("No deals closing in the next 30 days."),
         view_id="opportunities_dashboard_list",
+        order_by=["close_date", "-amount"],
+        scopes=SHARED_SCOPES,
+        table_fields=[
+            {"name": "name", "verbose_name": _("Opportunity")},
+            {"name": "account", "verbose_name": _("Account")},
+            {"name": "amount", "verbose_name": _("Amount")},
+            {"name": "stage", "verbose_name": _("Stage")},
+            {"name": "close_date", "verbose_name": _("Close Date")},
+            # On a team's dashboard it matters whose deal it is.
+            *(
+                []
+                if generator.scope == "my"
+                else [{"name": "owner", "verbose_name": _("Owner")}]
+            ),
+        ],
     )
 
 
 DefaultDashboardGenerator.extra_models.append(
     {
         "model": Opportunity,
-        "name": "Opportunities",
+        "name": _("Opportunities"),
         "icon": "fa-handshake",
         "color": "purple",
-        "include_kpi": True,
-        "chart_func": create_opportunity_charts,
+        "order": 1,
+        "chart_titles": [_("Deals by Stage"), _("Won Revenue by Month")],
+        "chart_keys": ["chart.deals_by_stage", "chart.won_revenue_by_month"],
+        "table_keys": ["table.deals_closing"],
+        "kpi_func": opportunity_kpi_cards,
+        "chart_descriptions": [
+            _("Value of deals at each stage, including closed won and lost"),
+            _("Closed-won revenue over the last 6 months"),
+        ],
+        "chart_func": [create_pipeline_by_stage_chart, create_won_revenue_trend_chart],
         "table_func": opportunity_table_func,
         "table_fields_func": opportuntiy_table_fields,
+    }
+)
+
+
+# Personal charts: registered for My Dashboard only, so Admin and Manager are unchanged.
+DefaultDashboardGenerator.extra_models.append(
+    {
+        "model": Opportunity,
+        "name": _("Opportunities"),
+        "order": 1.6,
+        "scopes": ["my"],
+        "chart_func": create_my_win_loss_chart,
+        "chart_keys": ["chart.my_win_loss"],
+        "chart_titles": [_("My Win / Loss")],
+        "chart_descriptions": [_("Closed deals: won against lost")],
     }
 )

@@ -6,9 +6,9 @@ import re
 
 # Third-party imports (Django)
 from django.forms import BaseForm
+from django.forms import ImageField as FormImageField
 from django.templatetags.static import static
 from django.utils.encoding import force_str
-from django.utils.html import escape, format_html
 from django.utils.safestring import mark_safe
 
 from horilla.apps import apps
@@ -18,11 +18,25 @@ from horilla.contrib.core.utils import get_currency_display_value
 from horilla.db import models
 from horilla.db.models import Manager, QuerySet
 from horilla.urls import reverse
+from horilla.utils.html import escape, format_html
+from horilla.utils.text import enter_placeholder, select_placeholder, value_key
 from horilla.utils.translation import gettext_lazy as _
 
 # Local imports
 from ._registry import register
 from ._shared import _get_request_user_company, display_fk, format_datetime_value
+
+
+@register.filter
+def select_ph(label):
+    """Return the generic \"Select <Label>\" placeholder."""
+    return select_placeholder(label)
+
+
+@register.filter
+def enter_ph(label):
+    """Return the generic \"Enter <Label>\" placeholder."""
+    return enter_placeholder(label)
 
 
 def _format_string(string, instance):
@@ -104,6 +118,20 @@ def get_field(obj, field_path):
         return ""
 
 
+@register.filter
+def field_icon(obj, field_name):
+    """Return the Font Awesome icon class for ``field_name`` of ``obj``'s model."""
+    from horilla.contrib.generics.methods import get_field_icon
+
+    return get_field_icon(obj.__class__, field_name)
+
+
+@register.filter
+def detail_columns(columns, show_subtitle=True):
+    """Return the columns shown as icon rows: those after the title (and subtitle)."""
+    return columns[2:] if show_subtitle else columns[1:]
+
+
 @register.filter(name="format")
 def format_filter(string: str, instance: object):
     """
@@ -144,6 +172,23 @@ def get_item_form(dictionary, key):
 
 
 @register.filter
+def is_image_field(field):
+    """Return True if the bound field's underlying Field is a Django ImageField."""
+    return isinstance(getattr(field, "field", field), FormImageField)
+
+
+@register.filter
+def file_url(value):
+    """Return the URL of a stored file, or "" when there is none (e.g. a fresh upload)."""
+    if isinstance(value, str):
+        return value
+    try:
+        return value.url if value else ""
+    except (ValueError, AttributeError):
+        return ""
+
+
+@register.filter
 def join_comma(value):
     """Join list items with comma"""
     if isinstance(value, list):
@@ -173,6 +218,10 @@ def render_action_button(action, obj):
     If `disabled_if` is a callable that returns True for the given obj, the
     button is rendered as disabled (grayed out, no HTMX attrs).
     """
+    hidden_if = action.get("hidden_if")
+    if callable(hidden_if) and hidden_if(obj):
+        return mark_safe("")
+
     disabled_if = action.get("disabled_if")
     is_disabled = callable(disabled_if) and disabled_if(obj)
 
@@ -180,16 +229,24 @@ def render_action_button(action, obj):
         attrs = ""
         disabled_attr = mark_safe("disabled")
         disabled_classes = "opacity-50 cursor-not-allowed"
-        tooltip = _(action.get("disabled_title", action.get("action", "")))
+        fallback = action.get("action", "")
+        if callable(fallback):
+            fallback = fallback(obj)
+        tooltip = _(action.get("disabled_title", fallback))
     else:
         attrs = _format_string(action.get("attrs", ""), obj).strip()
         disabled_attr = mark_safe("")
         disabled_classes = ""
-        tooltip = _(action.get("action", ""))
+        action_label = action.get("action", "")
+        if callable(action_label):
+            action_label = action_label(obj)
+        tooltip = _(action_label)
 
     if "src" in action:
         img_class = action.get("img_class", "")
         src = action.get("src", "")
+        if callable(src):
+            src = src(obj)
         static_url = static(src)
         classes = img_class.split()
         size_classes = [c for c in classes if c.startswith("w-") or c.startswith("h-")]
@@ -198,7 +255,7 @@ def render_action_button(action, obj):
 
         # action_tooltip.js reads title for pill text (fixed; not clipped by overflow-hidden)
         return format_html(
-            "<button {} {} class='w-10 h-7 bg-dark-25 flex-1 flex justify-center border-r border-r-[white] hover:bg-dark-50 transition duration-300 items-center {}' title='{}' aria-label='{}'>"
+            "<button {} {} class='w-10 h-7 bg-dark-25 flex-1 flex justify-center border-e border-e-[white] hover:bg-dark-50 transition duration-300 items-center {}' title='{}' aria-label='{}'>"
             '<img src="{}" alt="" width="16" class="{}" />'
             "</button>",
             mark_safe(attrs),
@@ -214,7 +271,7 @@ def render_action_button(action, obj):
         icon_name = action.get("icon", "")
         icon_class = action.get("icon_class", "")
         return format_html(
-            '<button class="w-10 h-7 bg-dark-25 flex-1 flex justify-center border-r border-r-[white] hover:bg-dark-50 transition duration-300 items-center {}" aria-label="{}" {} {} title="{}">'
+            '<button class="w-10 h-7 bg-dark-25 flex-1 flex justify-center border-e border-e-[white] hover:bg-dark-50 transition duration-300 items-center {}" aria-label="{}" {} {} title="{}">'
             '<i class="{} {}"></i>'
             "</button>",
             disabled_classes,
@@ -281,6 +338,12 @@ def lookup(dictionary, key):
 
 
 @register.filter
+def import_key(value):
+    """Key of a file value in the data-import value mapping (see ``value_key``)."""
+    return value_key(value)
+
+
+@register.filter
 def get_field_value(obj, field_name):
     """
     Enhanced template filter to get field values with proper display for different field types
@@ -291,6 +354,10 @@ def get_field_value(obj, field_name):
             return getattr(obj, field_name, "")
 
         value = getattr(obj, field_name)
+
+        if field_name in getattr(obj.__class__, "CURRENCY_FIELDS", ()):
+            _request, user, _company = _get_request_user_company()
+            return get_currency_display_value(obj, field_name, user)
 
         if isinstance(field, models.ManyToManyField):
             return (
@@ -439,9 +506,9 @@ def get_add_url(obj, related_list):
     add_url = related_list.get("add_url", "")
     if add_url:
         try:
-            return reverse(add_url) + f"?{obj._meta.model_name}={obj.pk}"
+            return reverse(add_url)
         except Exception:
-            return add_url
+            return str(add_url)
     return ""
 
 
@@ -479,7 +546,7 @@ def verbose_name(obj, field_name):
     try:
         return obj._meta.get_field(field_name).verbose_name
     except Exception:
-        return field_name.replace("_", " ").title()
+        return humanize_field_name(field_name)
 
 
 @register.filter
@@ -510,11 +577,12 @@ def render_field_with_name(context, form, field_name, row_id=None, selected_valu
                 '<input type="text" '
                 'name="value_{}" '
                 'id="id_value_{}" '
-                'class="text-color-820 p-2 placeholder:text-xs pr-[40px] w-full border border-dark-50 rounded-md focus-visible:outline-0 placeholder:text-dark-100 text-sm [transition:.3s] focus:border-primary-600" '
-                'placeholder="Enter Value" '
+                'class="text-color-820 p-2 placeholder:text-xs pe-[40px] w-full border border-dark-50 rounded-md focus-visible:outline-0 placeholder:text-dark-100 text-sm [transition:.3s] focus:border-primary-600" '
+                'placeholder="{}" '
                 'value="{}">',
                 row_id,
                 row_id,
+                _("Enter Value"),
                 selected_value or "",
                 row_id,
                 row_id,
@@ -570,9 +638,20 @@ def render_field_with_name(context, form, field_name, row_id=None, selected_valu
 
 @register.filter
 def humanize_field_name(value):
-    """Convert an underscored field name into a human-readable title."""
+    """Convert an underscored field name into a human-readable title.
+
+    A field contributed by another app (e.g. a user-defined custom field) has
+    no model field to read a name from, so its owner supplies the label.
+    """
     if not value:
         return value
+    from horilla.contrib.generics.forms.condition_fields import (
+        get_condition_field_label,
+    )
+
+    extension_label = get_condition_field_label(value)
+    if extension_label:
+        return extension_label
     return " ".join(word.capitalize() for word in value.split("_"))
 
 
@@ -606,10 +685,10 @@ def get_field_verbose_name(component_or_condition, model_name_or_field_name):
         else:
             model = apps.get_model("your_app_name", model_name_or_field_name)
             field = model._meta.get_field(component_or_condition.field)
-        return field.verbose_name.title()
+        return field.verbose_name
     except Exception:
         field_name = getattr(component_or_condition, "field", model_name_or_field_name)
-        return field_name.replace("_", " ").title()
+        return humanize_field_name(field_name)
 
 
 @register.filter
@@ -656,3 +735,23 @@ def wrap_in_list(value):
     if isinstance(value, dict):
         return [value]
     return value
+
+
+@register.filter
+def extension_field(instance, field_name):
+    """
+    Value of a field contributed by another app (e.g. a custom field).
+
+    ``{{ instance|extension_field:"cf_1" }}``: the app that owns the field
+    resolves it, so email / notification templates can use fields that
+    aren't model columns. Empty when no app owns ``field_name``.
+    """
+    from horilla.contrib.generics.forms.condition_fields import (
+        get_condition_field_value,
+    )
+
+    try:
+        value = get_condition_field_value(field_name, instance)
+    except Exception:
+        return ""
+    return "" if value is None else value

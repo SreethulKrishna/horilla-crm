@@ -1,5 +1,6 @@
 """App configuration for the forecast module."""
 
+# First party imports (Horilla)
 from horilla.apps import AppLauncher
 from horilla.utils.translation import gettext_lazy as _
 
@@ -21,6 +22,8 @@ class ForecastConfig(AppLauncher):
         "registration",
         "signals",
         "menu",
+        "tour",
+        "dashboard",
     ]
 
     demo_data = {
@@ -28,7 +31,12 @@ class ForecastConfig(AppLauncher):
             (7, "load_data/forecast_type.json"),
         ],
         "order": 4,
+        "configurable": False,
     }
+
+    report_files = [
+        "report_data/reports.json",
+    ]
 
     def get_api_paths(self):
         """

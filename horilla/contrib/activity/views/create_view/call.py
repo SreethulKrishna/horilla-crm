@@ -2,17 +2,21 @@
 Call (log call) create/update form view.
 """
 
+# Third-party imports (Django)
 from django.contrib import messages
-from django.contrib.auth.mixins import LoginRequiredMixin
-from django.utils.functional import cached_property  # type: ignore
 
+from horilla.auth.mixins import LoginRequiredMixin
 from horilla.contrib.core.models import HorillaContentType
 from horilla.contrib.generics.views import HorillaSingleFormView
-from horilla.http import Http404, HttpResponse
 from horilla.shortcuts import get_object_or_404
 from horilla.urls import reverse_lazy
 from horilla.utils.decorators import htmx_required, method_decorator
+from horilla.utils.functional import cached_property  # type: ignore
 
+# First party imports (Horilla)
+from horilla.web import Http404, ScriptResponse
+
+# Local imports (Horilla)
 from ...forms import LogCallForm
 from ...models import Activity
 from .mixins import ActivityOwnerPermissionMixin
@@ -29,18 +33,6 @@ class CallCreateForm(
     modal_height = False
     full_width_fields = ["notes"]
     save_and_new = False
-    fields = [
-        "object_id",
-        "content_type",
-        "subject",
-        "owner",
-        "call_purpose",
-        "call_type",
-        "call_duration_display",
-        "status",
-        "notes",
-        "activity_type",
-    ]
 
     @cached_property
     def form_url(self):
@@ -51,12 +43,11 @@ class CallCreateForm(
         return reverse_lazy("activity:call_create_form")
 
     def get_initial(self):
+        """Set initial call log defaults including duration, related record, and owner."""
         initial = super().get_initial()
         object_id = self.request.GET.get("object_id")
         model_name = self.request.GET.get("model_name")
-        pk = self.kwargs.get("pk") or self.request.GET.get("id")
-        if not pk:
-            initial["call_duration_display"] = "00:00:00"
+        # pk = self.kwargs.get("pk") or self.request.GET.get("id")
         if object_id and model_name:
             initial["object_id"] = object_id
             content_type = HorillaContentType.objects.get(model=model_name.lower())
@@ -77,10 +68,11 @@ class CallCreateForm(
             except Http404:
                 messages.error(
                     request,
-                    f"{self.model._meta.verbose_name.title()} not found or no longer exists.",
+                    f"{self.model._meta.verbose_name} not found or no longer exists.",
                 )
-                return HttpResponse(
-                    "<script>$('#reloadButton').click();closeModal();</script>"
+                return ScriptResponse(
+                    reload=True,
+                    close=True,
                 )
             object_id = object_id or activity.object_id
             model_name = model_name or activity.content_type.model
@@ -95,6 +87,4 @@ class CallCreateForm(
 
     def form_valid(self, form):
         super().form_valid(form)
-        return HttpResponse(
-            "<script>htmx.trigger('#CallsTab','click');closeModal();</script>"
-        )
+        return ScriptResponse(extra="htmx.trigger('#CallsTab','click');", close=True)

@@ -5,65 +5,83 @@ import logging
 
 # Third-party imports (Django)
 from django.utils.encoding import force_str
-from django.views.generic import View
+
+from horilla.contrib.core.models import HorillaContentType
+from horilla.contrib.generics.forms.condition_fields import (
+    _get_related_field_choices,
+    get_condition_model_fields,
+)
 
 # First party imports (Horilla)
-from horilla.apps import apps
-from horilla.contrib.core.models import HorillaContentType
-from horilla.http import HttpResponse
 from horilla.shortcuts import render
-from horilla.utils.choices import DISPLAYABLE_FIELD_TYPES
 from horilla.utils.decorators import (
     htmx_required,
     method_decorator,
     permission_required_or_denied,
 )
 from horilla.utils.translation import gettext_lazy as _
+from horilla.views.generic import View
+from horilla.web import HttpResponse
 
 # Local imports
-from ..forms import get_dashboard_component_models
+from ..field_choice_helpers import (
+    add_current_metric_choice,
+    filter_company_column,
+    get_column_choices,
+    get_displayable_field_choices,
+    get_extra_condition_field_choices,
+    get_extra_grouping_choices,
+    get_metric_choices,
+    get_sort_choices,
+)
+from ..forms import SORT_BY_HELP, DashboardCreateForm
+from ..model_lookup import resolve_model_from_module
+from ..utils import DASHBOARD_COMPONENT_FORM_PERMS
 
 logger = logging.getLogger(__name__)
 
 
-def _resolve_model_from_module(module):
-    """
-    Resolve model class from module param (content type pk or registry key).
-    Prefer dashboard registry so we match the same model as the module dropdown.
-    """
-    if not module:
-        return None
-    if module.isdigit():
-        try:
-            content_type = HorillaContentType.objects.get(pk=module)
-            module = content_type.model
-        except HorillaContentType.DoesNotExist:
-            return None
-    module_key = (module or "").strip().lower()
-    if not module_key:
-        return None
-    for key, model_cls in get_dashboard_component_models():
-        if key == module_key:
-            return model_cls
-    # Fallback: first app with this model name
-    for app_config in apps.get_app_configs():
-        try:
-            return apps.get_model(app_label=app_config.label, model_name=module_key)
-        except LookupError:
-            continue
-    return None
+def _help_text(field_name):
+    """The hint the component form shows beside ``field_name``."""
+    return DashboardCreateForm.Meta.help_texts[field_name]
 
 
-def _append_grouping_choice(grouping_fields, field_name, field_label):
-    """Append (name, str_label) so templates/JSON never get lazy __proxy__."""
-    grouping_fields.append((field_name, force_str(field_label)))
+class ExtraFieldChoicesView(View):
+    """
+    Base of the dashboard field-picker views.
+
+    ``get_extra_choices`` is the extension point for fields that aren't model
+    columns: it returns extra ``(name, label)`` pairs for a picker.
+    ``purpose`` is "condition" (condition field list), "detail" (table
+    column), "grouping" (chart grouping) or "numeric" (metric). Extensions
+    override it.
+    """
+
+    def get_extra_choices(self, model, purpose):
+        """Extra ``(name, label)`` pairs for ``purpose``; none by default."""
+        return []
+
+    def get_displayable_choices(self, model, purpose):
+        """Model field choices for ``purpose`` followed by the extension's extras."""
+        return get_displayable_field_choices(model) + [
+            (name, force_str(label))
+            for name, label in self.get_extra_choices(model, purpose)
+        ]
+
+    def get_numeric_metric_choices(self, model, current_metric):
+        """Metric choices for ``model``, keeping ``current_metric`` selectable."""
+        extra_fields = self.get_extra_choices(model, "numeric") if model else ()
+        return add_current_metric_choice(
+            get_metric_choices(model, extra_fields), current_metric
+        )
 
 
 @method_decorator(htmx_required, name="dispatch")
 @method_decorator(
-    permission_required_or_denied("dashboard.add_dashboard"), name="dispatch"
+    permission_required_or_denied(DASHBOARD_COMPONENT_FORM_PERMS),
+    name="dispatch",
 )
-class ModuleFieldChoicesView(View):
+class ModuleFieldChoicesView(ExtraFieldChoicesView):
     """
     Class-based view to return field choices for a selected module via HTMX.
     """
@@ -94,37 +112,47 @@ class ModuleFieldChoicesView(View):
                 {"field_name": field_name, "field_id": field_id},
             )
 
-        try:
-            model = None
-            for app_config in apps.get_app_configs():
-                try:
-                    model = apps.get_model(
-                        app_label=app_config.label, model_name=module.lower()
-                    )
-                    break
-                except LookupError:
-                    continue
-            if not model:
-                return render(
-                    request,
-                    "partials/field_select_empty.html",
-                    {"field_name": field_name, "field_id": field_id},
-                )
-        except Exception:
+        model = resolve_model_from_module(module)
+        if not model:
             return render(
                 request,
                 "partials/field_select_empty.html",
                 {"field_name": field_name, "field_id": field_id},
             )
-        model_fields = []
-        for field in model._meta.get_fields():
-            if field.concrete or field.is_relation:
-                verbose_name = getattr(field, "verbose_name", field.name)
-                if field.is_relation:
-                    verbose_name = f"{verbose_name}"
-                model_fields.append((field.name, verbose_name))
 
-        field_choices = [("", "Select Field")] + model_fields
+        # Same rules as the generic condition field list: forward fields only
+        # (no reverse relations), editable or audit (created/updated at/by),
+        # and without the default excludes.
+        default_exclude = {
+            "id",
+            "pk",
+            "additional_info",
+        }
+        model_fields = []
+        for field in get_condition_model_fields(model, default_exclude):
+            verbose_name = (
+                getattr(field, "verbose_name", None)
+                or field.name.replace("_", " ").title()
+            )
+            model_fields.append((field.name, force_str(verbose_name)))
+
+        model_fields.extend(
+            (path, force_str(label))
+            for path, label in _get_related_field_choices(model)
+            if path not in default_exclude
+        )
+        model_fields.extend(
+            get_extra_condition_field_choices(
+                model, {name for name, _label in model_fields} | default_exclude
+            )
+        )
+        model_fields.extend(
+            (name, force_str(label))
+            for name, label in self.get_extra_choices(model, "condition")
+            if name not in default_exclude
+        )
+
+        field_choices = [("", "---------")] + model_fields
 
         return render(
             request,
@@ -141,9 +169,10 @@ class ModuleFieldChoicesView(View):
 
 @method_decorator(htmx_required, name="dispatch")
 @method_decorator(
-    permission_required_or_denied("dashboard.add_dashboard"), name="dispatch"
+    permission_required_or_denied(DASHBOARD_COMPONENT_FORM_PERMS),
+    name="dispatch",
 )
-class ColumnFieldChoicesView(View):
+class ColumnFieldChoicesView(ExtraFieldChoicesView):
     """
     View to return metric field choices for a selected module via HTMX.
     """
@@ -157,45 +186,36 @@ class ColumnFieldChoicesView(View):
                 '<select name="columns" id="id_columns" class="js-example-basic-multiple headselect" multiple ><option value="">---------</option></select>'
             )
 
-        model = _resolve_model_from_module(module)
+        model = resolve_model_from_module(module)
         if not model:
             return render(
                 request,
                 "partials/column_field_select_empty.html",
             )
 
-        column_fields = []
-        for field in model._meta.get_fields():
-            if field.concrete and not field.is_relation:
-                field_name = field.name
-                field_label = field.verbose_name or field.name
-
-                if hasattr(field, "get_internal_type"):
-                    field_type = field.get_internal_type()
-                    if field_type in DISPLAYABLE_FIELD_TYPES:
-                        column_fields.append((field_name, field_label))
-                    elif hasattr(field, "choices") and field.choices:
-                        column_fields.append((field_name, f"{field_label}"))
-            # Include ForeignKey fields for grouping
-            elif hasattr(field, "related_model") and field.many_to_one:
-                field_name = field.name
-                field_label = field.verbose_name or field.name
-                column_fields.append((field_name, f"{field_label}"))
-
-        field_choices = [("", "Add Columns")] + column_fields
+        column_fields = filter_company_column(
+            get_column_choices(model)
+            + [
+                (name, force_str(label))
+                for name, label in self.get_extra_choices(model, "detail")
+            ],
+            request,
+            request.GET.getlist("columns"),
+        )
 
         return render(
             request,
             "partials/column_field_select.html",
-            {"field_choices": field_choices},
+            {"field_choices": column_fields, "help_text": _help_text("columns")},
         )
 
 
 @method_decorator(htmx_required, name="dispatch")
 @method_decorator(
-    permission_required_or_denied("dashboard.add_dashboard"), name="dispatch"
+    permission_required_or_denied(DASHBOARD_COMPONENT_FORM_PERMS),
+    name="dispatch",
 )
-class GroupingFieldChoicesView(View):
+class GroupingFieldChoicesView(ExtraFieldChoicesView):
     """
     View to return grouping field choices for a selected module via HTMX.
     """
@@ -205,38 +225,25 @@ class GroupingFieldChoicesView(View):
         module = request.GET.get("module")
         current_grouping = (request.GET.get("grouping_field") or "").strip()
 
-        model = _resolve_model_from_module(module)
+        model = resolve_model_from_module(module)
         if not model:
             return render(
                 request,
                 "partials/grouping_field_select_empty.html",
             )
 
-        # Get fields suitable for grouping (labels forced to str for JSON/template safety)
-        grouping_fields = []
-        for field in model._meta.get_fields():
-            if field.concrete and not field.is_relation:
-                field_name = field.name
-                field_label = field.verbose_name or field.name
+        # A table has no grouping: the field holds the order its rows come in
+        is_table = request.GET.get("component_type") == "table_data"
+        if is_table:
+            grouping_fields = get_sort_choices(model)
+            label = force_str(_("Sort By"))
+        else:
+            grouping_fields = self.get_displayable_choices(model, "grouping")
+            grouping_fields += get_extra_grouping_choices(model)
+            label = force_str(_("Grouping Field"))
 
-                if hasattr(field, "get_internal_type"):
-                    field_type = field.get_internal_type()
-                    if field_type in DISPLAYABLE_FIELD_TYPES:
-                        _append_grouping_choice(
-                            grouping_fields, field_name, field_label
-                        )
-                    elif hasattr(field, "choices") and field.choices:
-                        _append_grouping_choice(
-                            grouping_fields, field_name, f"{field_label}"
-                        )
-
-            # Include ForeignKey fields for grouping
-            elif hasattr(field, "related_model") and field.many_to_one:
-                field_name = field.name
-                field_label = field.verbose_name or field.name
-                _append_grouping_choice(grouping_fields, field_name, field_label)
-
-        field_choices = [("", force_str(_("Select Grouping Field")))] + grouping_fields
+        field_choices = [("", force_str(_("Select %(label)s") % {"label": label}))]
+        field_choices += grouping_fields
 
         return render(
             request,
@@ -244,15 +251,20 @@ class GroupingFieldChoicesView(View):
             {
                 "field_choices": field_choices,
                 "current_grouping": current_grouping,
+                "label": label,
+                "help_text": (
+                    SORT_BY_HELP if is_table else _help_text("grouping_field")
+                ),
             },
         )
 
 
 @method_decorator(htmx_required, name="dispatch")
 @method_decorator(
-    permission_required_or_denied("dashboard.add_dashboard"), name="dispatch"
+    permission_required_or_denied(DASHBOARD_COMPONENT_FORM_PERMS),
+    name="dispatch",
 )
-class SecondaryGroupingFieldChoicesView(View):
+class SecondaryGroupingFieldChoicesView(ExtraFieldChoicesView):
     """
     View to return secondary grouping field choices for a selected module via HTMX.
     """
@@ -262,34 +274,14 @@ class SecondaryGroupingFieldChoicesView(View):
         module = request.GET.get("module")
         current_secondary = (request.GET.get("secondary_grouping") or "").strip()
 
-        model = _resolve_model_from_module(module)
+        model = resolve_model_from_module(module)
         if not model:
             return render(
                 request,
                 "partials/secondary_grouping_field_select_empty.html",
             )
 
-        grouping_fields = []
-        for field in model._meta.get_fields():
-            if field.concrete and not field.is_relation:
-                field_name = field.name
-                field_label = field.verbose_name or field.name
-
-                if hasattr(field, "get_internal_type"):
-                    field_type = field.get_internal_type()
-                    if field_type in DISPLAYABLE_FIELD_TYPES:
-                        _append_grouping_choice(
-                            grouping_fields, field_name, field_label
-                        )
-                    elif hasattr(field, "choices") and field.choices:
-                        _append_grouping_choice(
-                            grouping_fields, field_name, f"{field_label}"
-                        )
-
-            elif hasattr(field, "related_model") and field.many_to_one:
-                field_name = field.name
-                field_label = field.verbose_name or field.name
-                _append_grouping_choice(grouping_fields, field_name, field_label)
+        grouping_fields = self.get_displayable_choices(model, "grouping")
 
         field_choices = [
             ("", force_str(_("Select Secondary Grouping Field")))
@@ -301,15 +293,17 @@ class SecondaryGroupingFieldChoicesView(View):
             {
                 "field_choices": field_choices,
                 "current_secondary": current_secondary,
+                "help_text": _help_text("secondary_grouping"),
             },
         )
 
 
 @method_decorator(htmx_required, name="dispatch")
 @method_decorator(
-    permission_required_or_denied("dashboard.add_dashboard"), name="dispatch"
+    permission_required_or_denied(DASHBOARD_COMPONENT_FORM_PERMS),
+    name="dispatch",
 )
-class MetricFieldChoicesView(View):
+class MetricFieldChoicesView(ExtraFieldChoicesView):
     """
     View to return metric type choices for KPI components based on the selected module.
     """
@@ -321,68 +315,13 @@ class MetricFieldChoicesView(View):
         - Sum/Average/Minimum/Maximum of each numeric field on the model.
         Only active when component_type == 'kpi'.
         """
-        component_type = (request.GET.get("component_type") or "").strip()
+        _component_type = (request.GET.get("component_type") or "").strip()
 
         module = request.GET.get("module")
         current_metric = (request.GET.get("metric_type") or "").strip()
 
-        model = _resolve_model_from_module(module)
-        metric_choices = [("count", "Count of records")]
-
-        if model:
-            numeric_internal_types = {
-                "IntegerField",
-                "BigIntegerField",
-                "SmallIntegerField",
-                "PositiveIntegerField",
-                "PositiveSmallIntegerField",
-                "DecimalField",
-                "FloatField",
-            }
-
-            for field in model._meta.get_fields():
-                if not getattr(field, "concrete", False) or getattr(
-                    field, "is_relation", False
-                ):
-                    continue
-
-                field_type = (
-                    field.get_internal_type()
-                    if hasattr(field, "get_internal_type")
-                    else ""
-                )
-
-                if field_type not in numeric_internal_types:
-                    continue
-
-                field_name = field.name
-                field_label = getattr(field, "verbose_name", field_name)
-                field_label_str = force_str(field_label)
-
-                metric_choices.extend(
-                    [
-                        (f"sum__{field_name}", f"Sum of {field_label_str}"),
-                        (f"average__{field_name}", f"Average of {field_label_str}"),
-                        (f"min__{field_name}", f"Minimum of {field_label_str}"),
-                        (f"max__{field_name}", f"Maximum of {field_label_str}"),
-                    ]
-                )
-
-        # Ensure the currently selected metric is always included
-        if current_metric and current_metric not in {v for v, _ in metric_choices}:
-            parts = current_metric.split("__", 1)
-            if len(parts) == 2:
-                agg_key, field_name = parts
-                agg_label = (
-                    "Average"
-                    if agg_key == "average"
-                    else agg_key.replace("_", " ").title()
-                )
-                field_label = field_name.replace("_", " ").title()
-                label = f"{agg_label} of {field_label}"
-            else:
-                label = current_metric.replace("_", " ").title()
-            metric_choices.append((current_metric, label))
+        model = resolve_model_from_module(module)
+        metric_choices = self.get_numeric_metric_choices(model, current_metric)
 
         return render(
             request,
@@ -390,15 +329,17 @@ class MetricFieldChoicesView(View):
             {
                 "field_choices": metric_choices,
                 "current_metric": current_metric or "count",
+                "help_text": _help_text("metric_type"),
             },
         )
 
 
 @method_decorator(htmx_required, name="dispatch")
 @method_decorator(
-    permission_required_or_denied("dashboard.add_dashboard"), name="dispatch"
+    permission_required_or_denied(DASHBOARD_COMPONENT_FORM_PERMS),
+    name="dispatch",
 )
-class YAxisMetricFieldChoicesView(View):
+class YAxisMetricFieldChoicesView(ExtraFieldChoicesView):
     """
     View to return y-axis metric type choices for chart components based on the selected module.
     Uses the same logic as MetricFieldChoicesView but binds to the y_axis_metric_type field.
@@ -407,78 +348,13 @@ class YAxisMetricFieldChoicesView(View):
     def get(self, request, *args, **kwargs):
         """Method to handle GET request and return metric choices for y-axis based on the selected module."""
         component_type = (request.GET.get("component_type") or "").strip()
+        current_metric = (request.GET.get("y_axis_metric_type") or "").strip()
         # Only charts use the dedicated y-axis metric; others fall back to simple count.
         if component_type != "chart":
             metric_choices = [("count", "Count of records")]
-            current_metric = (request.GET.get("y_axis_metric_type") or "").strip()
-            return render(
-                request,
-                "partials/y_axis_metric_field_select.html",
-                {
-                    "field_choices": metric_choices,
-                    "current_metric": current_metric or "count",
-                },
-            )
-
-        module = request.GET.get("module")
-        current_metric = (request.GET.get("y_axis_metric_type") or "").strip()
-
-        model = _resolve_model_from_module(module)
-        metric_choices = [("count", "Count of records")]
-
-        if model:
-            numeric_internal_types = {
-                "IntegerField",
-                "BigIntegerField",
-                "SmallIntegerField",
-                "PositiveIntegerField",
-                "PositiveSmallIntegerField",
-                "DecimalField",
-                "FloatField",
-            }
-
-            for field in model._meta.get_fields():
-                if not getattr(field, "concrete", False) or getattr(
-                    field, "is_relation", False
-                ):
-                    continue
-
-                field_type = (
-                    field.get_internal_type()
-                    if hasattr(field, "get_internal_type")
-                    else ""
-                )
-
-                if field_type not in numeric_internal_types:
-                    continue
-
-                field_name = field.name
-                field_label = getattr(field, "verbose_name", field_name)
-                field_label_str = force_str(field_label)
-
-                metric_choices.extend(
-                    [
-                        (f"sum__{field_name}", f"Sum of {field_label_str}"),
-                        (f"average__{field_name}", f"Average of {field_label_str}"),
-                        (f"min__{field_name}", f"Minimum of {field_label_str}"),
-                        (f"max__{field_name}", f"Maximum of {field_label_str}"),
-                    ]
-                )
-
-        if current_metric and current_metric not in {v for v, _ in metric_choices}:
-            parts = current_metric.split("__", 1)
-            if len(parts) == 2:
-                agg_key, field_name = parts
-                agg_label = (
-                    "Average"
-                    if agg_key == "average"
-                    else agg_key.replace("_", " ").title()
-                )
-                field_label = field_name.replace("_", " ").title()
-                label = f"{agg_label} of {field_label}"
-            else:
-                label = current_metric.replace("_", " ").title()
-            metric_choices.append((current_metric, label))
+        else:
+            model = resolve_model_from_module(request.GET.get("module"))
+            metric_choices = self.get_numeric_metric_choices(model, current_metric)
 
         return render(
             request,
@@ -486,5 +362,9 @@ class YAxisMetricFieldChoicesView(View):
             {
                 "field_choices": metric_choices,
                 "current_metric": current_metric or "count",
+                "help_text": _help_text("y_axis_metric_type"),
+                # the Target Field list follows the module the same way
+                "target_choices": [c for c in metric_choices if c[0] != "count"],
+                "current_target": (request.GET.get("target_metric") or "").strip(),
             },
         )

@@ -1,5 +1,5 @@
 """
-Forms for User model in Horilla CRM.
+Forms for managing users in the Horilla core module.
 """
 
 # Standard library imports
@@ -14,13 +14,18 @@ from horilla.auth.models import User
 from horilla.contrib.generics.forms import (
     HorillaModelForm,
     HorillaMultiStepForm,
+    HorillaSelect,
     PasswordInputWithEye,
 )
 
 # First-party imports (Horilla)
 from horilla.core.exceptions import ValidationError
 from horilla.urls import reverse_lazy
-from horilla.utils.choices import get_subdivision_choices
+from horilla.utils.choices import (
+    get_subdivision_choices,
+    limit_language_choices_to_company,
+    resolve_subdivision_choice,
+)
 from horilla.utils.translation import gettext_lazy as _
 
 # Local imports
@@ -37,7 +42,16 @@ class UserFormClass(HorillaMultiStepForm):
 
         model = User
         fields = "__all__"
-        # exclude = ['profile']
+        exclude = [
+            "password",
+            "last_login",
+            "date_joined",
+            "is_superuser",
+            "username",
+            "is_staff",
+            "number_format",
+        ]
+        keep_on_form = ["is_active"]
 
     step_fields = {
         1: [
@@ -49,7 +63,7 @@ class UserFormClass(HorillaMultiStepForm):
             "is_active",
         ],
         2: ["country", "state", "city", "zip_code"],
-        3: ["department", "role", "company"],
+        3: ["department", "role"],
         4: [
             "language",
             "time_zone",
@@ -70,7 +84,7 @@ class UserFormClass(HorillaMultiStepForm):
                 queryset = queryset.exclude(pk=self.instance.pk)
 
             if queryset.exists():
-                raise forms.ValidationError("A user with this email already exists.")
+                raise ValidationError(_("A user with this email already exists."))
 
         return email
 
@@ -92,10 +106,9 @@ class UserFormClass(HorillaMultiStepForm):
 
         self.fields["state"] = forms.ChoiceField(
             choices=[],
+            label=self._meta.model._meta.get_field("state").verbose_name,
             required=False,
-            widget=forms.Select(
-                attrs={"id": "id_state", "class": "js-example-basic-single headselect"}
-            ),
+            widget=HorillaSelect(attrs={"id": "id_state"}),
         )
 
         if "country" in self.data:
@@ -105,36 +118,70 @@ class UserFormClass(HorillaMultiStepForm):
             self.fields["state"].choices = get_subdivision_choices(
                 self.instance.country.code
             )
+            self.fields["state"].initial = resolve_subdivision_choice(
+                self.fields["state"].choices, self.instance.state
+            )
+
+        limit_language_choices_to_company(self)
 
 
 class UserFormSingle(HorillaModelForm):
     """Form class for User model."""
 
+    field_order = [
+        "profile",
+        "email",
+        "first_name",
+        "last_name",
+        "contact_number",
+        "country",
+        "state",
+        "city",
+        "zip_code",
+        "department",
+        "role",
+        "language",
+        "time_zone",
+        "date_format",
+        "time_format",
+        "date_time_format",
+        "currency",
+        "is_active",
+    ]
+
     class Meta:
         """Meta options for UserFormSingle."""
 
         model = User
-        fields = [
-            "profile",
-            "email",
-            "first_name",
-            "last_name",
-            "contact_number",
-            "is_active",
-            "country",
-            "state",
-            "city",
-            "zip_code",
-            "department",
-            "role",
-            "company",
-            "language",
-            "time_zone",
-            "date_format",
-            "time_format",
-            "date_time_format",
-            "currency",
+        fields = "__all__"
+        exclude = [
+            "password",
+            "last_login",
+            "date_joined",
+            "is_superuser",
+            "username",
+            "is_staff",
+            "number_format",
+            "groups",
+            "user_permissions",
         ]
+        keep_on_form = ["is_active"]
+
+    def _company_currencies(self):
+        """Active currencies of the edited user's company (or the current user's)."""
+        company = getattr(self.instance, "company", None) if self.instance.pk else None
+        if company is None:
+            request = getattr(self, "request", None)
+            company = getattr(getattr(request, "user", None), "company", None)
+        if company is None:
+            return MultipleCurrency.all_objects.none()
+        return MultipleCurrency.all_objects.filter(company=company, is_active=True)
+
+    def _get_fresh_queryset(self, field_name, related_model):
+        """Currencies are limited by company, not by record permissions."""
+        if field_name == "currency":
+            return self._company_currencies()
+        return super()._get_fresh_queryset(field_name, related_model)
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
@@ -142,6 +189,9 @@ class UserFormSingle(HorillaModelForm):
         for field in ["first_name", "last_name", "email", "contact_number"]:
             if field in self.fields:
                 self.fields[field].required = True
+
+        if "currency" in self.fields:
+            self.fields["currency"].queryset = self._company_currencies()
 
         self.fields["country"].widget.attrs.update(
             {
@@ -154,10 +204,9 @@ class UserFormSingle(HorillaModelForm):
 
         self.fields["state"] = forms.ChoiceField(
             choices=[],
+            label=self._meta.model._meta.get_field("state").verbose_name,
             required=False,
-            widget=forms.Select(
-                attrs={"id": "id_state", "class": "js-example-basic-single headselect"}
-            ),
+            widget=HorillaSelect(attrs={"id": "id_state"}),
         )
 
         if "country" in self.data:
@@ -167,6 +216,75 @@ class UserFormSingle(HorillaModelForm):
             self.fields["state"].choices = get_subdivision_choices(
                 self.instance.country.code
             )
+            self.fields["state"].initial = resolve_subdivision_choice(
+                self.fields["state"].choices, self.instance.state
+            )
+
+        limit_language_choices_to_company(self)
+
+
+class UserDetailsInlineForm(UserFormSingle):
+    """Form used by the user detail page to edit a user's details in place."""
+
+    fieldsets = (
+        (
+            _("Personal Information"),
+            {
+                "fields": (
+                    "profile",
+                    "first_name",
+                    "last_name",
+                    "email",
+                    "contact_number",
+                )
+            },
+        ),
+        (
+            _("Address"),
+            {"fields": ("country", "state", "city", "zip_code")},
+        ),
+        (
+            _("Work Info"),
+            {"fields": ("department", "role")},
+        ),
+        (
+            _("Localization"),
+            {
+                "fields": (
+                    "language",
+                    "time_zone",
+                    "currency",
+                    "date_time_format",
+                    "date_format",
+                    "time_format",
+                )
+            },
+        ),
+    )
+
+    class Meta:
+        """Meta options for UserDetailsInlineForm."""
+
+        model = User
+        fields = [
+            "profile",
+            "first_name",
+            "last_name",
+            "email",
+            "contact_number",
+            "country",
+            "state",
+            "city",
+            "zip_code",
+            "department",
+            "role",
+            "language",
+            "time_zone",
+            "currency",
+            "date_time_format",
+            "date_format",
+            "time_format",
+        ]
 
 
 class UserFormClassSingle(HorillaModelForm):
@@ -209,7 +327,7 @@ class UserFormClassSingle(HorillaModelForm):
         self.fields["username"].widget.attrs.update(
             {
                 "class": "text-color-600 p-2 placeholder:text-xs pr-[40px] w-full border border-dark-50 rounded-md mt-1 focus-visible:outline-0 placeholder:text-dark-100 text-sm [transition:.3s] focus:border-primary-600",
-                "placeholder": "Enter username",
+                "placeholder": _("Enter Username"),
             }
         )
         self.fields["username"].required = True
@@ -286,6 +404,8 @@ class UserFormClassSingle(HorillaModelForm):
 class ChangeUserCompanyForm(HorillaModelForm):
     """Form for changing user's company with dynamic role, department, and currency filtering"""
 
+    field_order = ["company", "role", "department", "currency"]
+
     class Meta:
         """
         Meta class for change user company form
@@ -293,6 +413,7 @@ class ChangeUserCompanyForm(HorillaModelForm):
 
         model = User
         fields = ["company", "role", "department", "currency"]
+        keep_on_form = ["company"]
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
@@ -361,8 +482,6 @@ class ChangeUserCompanyForm(HorillaModelForm):
             company = None
             if self.data and self.data.get("company"):
                 try:
-                    from ..models import Company
-
                     company_id = self.data.get("company")
                     if isinstance(company_id, list):
                         company_id = company_id[-1] if company_id else None

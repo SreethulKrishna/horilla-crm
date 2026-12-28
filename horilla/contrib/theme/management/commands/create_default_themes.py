@@ -1,3 +1,7 @@
+"""
+Management command to seed default HorillaColorTheme records.
+"""
+
 # Third-party imports (Django)
 from django.core.management.base import BaseCommand
 
@@ -8,9 +12,12 @@ from ...utils import THEMES_DATA
 
 
 class Command(BaseCommand):
+    """Create default HorillaColorTheme records from THEMES_DATA."""
+
     help = "Create default color themes for the Horilla platform"
 
     def handle(self, *args, **options):
+        """Seed default color themes if none exist yet."""
         # Check if themes already exist
         if HorillaColorTheme.objects.exists():
             self.stdout.write(
@@ -45,7 +52,7 @@ class Command(BaseCommand):
             except Exception as e:
                 self.stdout.write(
                     self.style.ERROR(
-                        f'✗ Error creating theme {theme_data["name"]}: {str(e)}'
+                        f"✗ Error creating theme {theme_data['name']}: {str(e)}"
                     )
                 )
 

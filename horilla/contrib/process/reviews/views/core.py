@@ -6,14 +6,14 @@ from urllib.parse import urlencode
 
 # Third-party imports (Django)
 from django.contrib import messages
-from django.contrib.auth.mixins import LoginRequiredMixin
-from django.views import View
-from django.views.generic import TemplateView
+from django.core.exceptions import ValidationError
 
-# First party imports (Horilla)
 from horilla.apps import apps
 
 # First party imports (Horilla)
+from horilla.auth.mixins import LoginRequiredMixin
+from horilla.contrib.generics.forms.condition_fields import get_extension_field_choices
+from horilla.contrib.generics.methods import get_condition_value_display
 from horilla.contrib.generics.views import (
     HorillaListView,
     HorillaNavView,
@@ -21,8 +21,6 @@ from horilla.contrib.generics.views import (
     HorillaSingleFormView,
     HorillaView,
 )
-from horilla.db import models as db_models
-from horilla.http import HttpResponse
 from horilla.shortcuts import get_object_or_404, render
 from horilla.urls import reverse, reverse_lazy
 from horilla.utils.decorators import (
@@ -31,6 +29,8 @@ from horilla.utils.decorators import (
     permission_required_or_denied,
 )
 from horilla.utils.translation import gettext_lazy as _
+from horilla.views.generic import TemplateView, View
+from horilla.web import HxTriggerResponse, ScriptResponse
 
 # Local imports
 from ..filters import ReviewProcessFilter
@@ -41,7 +41,8 @@ from ..models import ReviewCondition, ReviewProcess, ReviewRule, ReviewRuleCondi
 class ReviewProcessView(LoginRequiredMixin, HorillaView):
     """Settings page container for Review Processes."""
 
-    template_name = "reviews/reviews_view.html"
+    template_name = "settings/settings_list_shell.html"
+    view_id = "review-process-view"
     nav_url = reverse_lazy("reviews:reviews_navbar_view")
     list_url = reverse_lazy("reviews:reviews_list_view")
 
@@ -55,11 +56,11 @@ class ReviewProcessNavbar(LoginRequiredMixin, HorillaNavView):
     """Navbar for Review Process list (with New button)."""
 
     nav_title = ReviewProcess._meta.verbose_name_plural
+    nav_description = _("Define the review cycles and stages your records go through.")
     search_url = reverse_lazy("reviews:reviews_list_view")
     main_url = reverse_lazy("reviews:reviews_view")
     filterset_class = ReviewProcessFilter
     nav_width = False
-    gap_enabled = False
     all_view_types = False
     recently_viewed_option = False
     filter_option = False
@@ -89,7 +90,6 @@ class ReviewProcessDetailNavbar(LoginRequiredMixin, HorillaNavView):
     search_url = reverse_lazy("reviews:reviews_list_view")
     main_url = reverse_lazy("reviews:reviews_view")
     nav_width = False
-    gap_enabled = False
     all_view_types = False
     recently_viewed_option = False
     filter_option = False
@@ -108,9 +108,9 @@ class ReviewProcessDetailNavbar(LoginRequiredMixin, HorillaNavView):
 
     @cached_property
     def new_button(self):
-        """Primary: edit review process (opens modal)."""
+        """Primary: add a review rule (opens modal)."""
 
-        if not self.request.user.has_perm("reviews.change_reviewprocess"):
+        if not self.request.user.has_perm("reviews.add_reviewprocess"):
             return None
         pk = self.request.GET.get("pk")
         if not pk:
@@ -118,6 +118,9 @@ class ReviewProcessDetailNavbar(LoginRequiredMixin, HorillaNavView):
         try:
             process_pk = int(pk)
         except (TypeError, ValueError):
+            return None
+        if process_pk < 0:
+            # The URL patterns only accept digits, so a negative id can't be reversed.
             return None
 
         return {
@@ -131,7 +134,7 @@ class ReviewProcessDetailNavbar(LoginRequiredMixin, HorillaNavView):
 
     @cached_property
     def second_button(self):
-        """Secondary: add or edit review rule (opens modal)."""
+        """Secondary: edit the review process (opens modal)."""
 
         if not self.request.user.has_perm("reviews.change_reviewprocess"):
             return None
@@ -141,6 +144,9 @@ class ReviewProcessDetailNavbar(LoginRequiredMixin, HorillaNavView):
         try:
             process_pk = int(pk)
         except (TypeError, ValueError):
+            return None
+        if process_pk < 0:
+            # The URL patterns only accept digits, so a negative id can't be reversed.
             return None
 
         return {
@@ -182,28 +188,29 @@ class ReviewProcessListView(LoginRequiredMixin, HorillaListView):
     save_to_list_option = False
     list_column_visibility = False
     bulk_select_option = False
-    table_width = False
     enable_sorting = False
-    table_height_as_class = "h-[calc(_100vh_-_260px_)]"
 
-    columns = ["title", "model", (_("Status"), "is_active_col")]
+    columns = [
+        "title",
+        "model",
+        (_("Execute on"), "get_execute_display"),
+        ("is_active", "is_active_col"),
+    ]
 
     @cached_property
     def col_attrs(self):
-        """Return column attributes for opportunity list view."""
+        """Return column attributes for the review process list view."""
         query_params = {}
         if "section" in self.request.GET:
             query_params["section"] = self.request.GET.get("section")
         query_string = urlencode(query_params)
         attrs = {
             "hx-get": f"{{get_detail_url}}?{query_string}",
-            "hx-target": "#mainContent",
+            "hx-target": "#review-process-view",
             "hx-swap": "outerHTML",
             "hx-push-url": "true",
-            "hx-select": "#mainContent",
+            "hx-select": "#review-process-detail-view",
             "permission": "reviews.view_reviewprocess",
-            "own_permission": "reviews.view_own_reviewprocess",
-            "owner_field": "owner",
         }
         return [
             {
@@ -279,6 +286,8 @@ class ReviewProcessFormView(LoginRequiredMixin, HorillaSingleFormView):
     save_and_new = False
 
     _toggle_field_names = (
+        "trigger_on_create",
+        "trigger_on_edit",
         "notify_on_submission",
         "notify_on_approval",
         "notify_on_rejection",
@@ -330,21 +339,24 @@ class ReviewProcessDeleteView(LoginRequiredMixin, HorillaSingleDeleteView):
     model = ReviewProcess
 
     def get_post_delete_response(self):
-        return HttpResponse("<script>htmx.trigger('#reloadButton','click');</script>")
+        return HxTriggerResponse()
 
 
 @method_decorator(htmx_required, name="dispatch")
 @method_decorator(
-    permission_required_or_denied("reviews.delete_reviewrule", modal=True),
+    permission_required_or_denied("reviews.delete_reviewprocess", modal=True),
     name="dispatch",
 )
 class ReviewRuleDeleteView(LoginRequiredMixin, HorillaSingleDeleteView):
     """Delete view for review rule."""
 
     model = ReviewRule
+    # ReviewRule is permission-exempt, so the generic delete_reviewrule check can
+    # never pass; the decorator above already requires delete on the review process.
+    check_delete_permission = False
 
     def get_post_delete_response(self):
-        return HttpResponse("<script>htmx.trigger('#reloadButton','click');</script>")
+        return HxTriggerResponse()
 
 
 @method_decorator(
@@ -388,59 +400,34 @@ class ReviewProcessDetailView(LoginRequiredMixin, TemplateView):
                 fields_and_m2m = list(model_class._meta.fields) + list(
                     model_class._meta.many_to_many
                 )
-                field_obj_map = {f.name: f for f in fields_and_m2m}
                 for f in fields_and_m2m:
                     verbose = (
                         getattr(f, "verbose_name", None)
                         or f.name.replace("_", " ").title()
                     )
                     field_label_map[f.name] = str(verbose).title()
-
-                def _display_value(field_name: str, raw_value):
-                    """
-                    Convert stored condition value into human-readable text.
-                    - Choices: show choice label
-                    - FK: show related object string
-                    - Everything else: raw value
-                    """
-                    if raw_value in (None, ""):
-                        return raw_value
-                    f = field_obj_map.get(field_name)
-                    if not f:
-                        return raw_value
-                    try:
-                        # Choices (includes e.g. CharField with choices)
-                        if getattr(f, "choices", None):
-                            choice_map = {str(k): str(v) for k, v in f.choices}
-                            return choice_map.get(str(raw_value), raw_value)
-                        # ForeignKey stored as pk
-                        if isinstance(f, db_models.ForeignKey):
-                            rel_model = getattr(f, "related_model", None)
-                            if rel_model:
-                                try:
-                                    rel_obj = rel_model.objects.filter(
-                                        pk=raw_value
-                                    ).first()
-                                except Exception:
-                                    rel_obj = None
-                                return (
-                                    str(rel_obj) if rel_obj is not None else raw_value
-                                )
-                    except Exception:
-                        return raw_value
-                    return raw_value
+                # Fields contributed by other apps (e.g. custom fields)
+                for ext_name, ext_label in get_extension_field_choices(model_class):
+                    field_label_map.setdefault(ext_name, str(ext_label))
 
                 for c in entry_criteria:
-                    c.value_display = _display_value(
-                        getattr(c, "field", ""), getattr(c, "value", None)
+                    c.value_display = get_condition_value_display(
+                        model_class, getattr(c, "field", ""), getattr(c, "value", None)
                     )
                 for rule in rules:
                     for c in rule.rule_criteria:
-                        c.value_display = _display_value(
+                        c.value_display = get_condition_value_display(
+                            model_class,
                             getattr(c, "field", ""),
                             getattr(c, "value", None),
                         )
         context["field_label_map"] = field_label_map
+        context["can_change_process"] = self.request.user.has_perm(
+            "reviews.change_reviewprocess"
+        )
+        context["can_delete_process"] = self.request.user.has_perm(
+            "reviews.delete_reviewprocess"
+        )
         return context
 
 
@@ -464,6 +451,17 @@ class ReviewRuleFormView(LoginRequiredMixin, HorillaSingleFormView):
     condition_order_by = ["order", "created_at"]
     condition_field_title = _("Condition")
 
+    @property
+    def permission_required(self):
+        """
+        ReviewRule is permission-exempt, so the generic form's own check would look
+        for a rule permission that doesn't exist. Rules follow the review process:
+        adding one needs add, editing one needs change.
+        """
+        if self.kwargs.get("pk"):
+            return ["reviews.change_reviewprocess"]
+        return ["reviews.add_reviewprocess"]
+
     def dispatch(self, request, *args, **kwargs):
         """
         Resolve review process / rule; on missing or bad id,
@@ -486,8 +484,9 @@ class ReviewRuleFormView(LoginRequiredMixin, HorillaSingleFormView):
                 self.reviews = get_object_or_404(ReviewProcess, pk=process_pk)
         except Exception as e:
             messages.error(request, str(e))
-            return HttpResponse(
-                "<script>$('#reloadButton').click();closeModal();</script>"
+            return ScriptResponse(
+                reload=True,
+                close=True,
             )
         return super().dispatch(request, *args, **kwargs)
 
@@ -551,19 +550,16 @@ class ReviewProcessToggleActiveView(LoginRequiredMixin, View):
         try:
             process = ReviewProcess.objects.get(pk=kwargs["pk"])
             if not request.user.has_perm("reviews.change_reviewprocess"):
-                return HttpResponse("<script>$('#reloadButton').click();</script>")
+                return ScriptResponse(reload=True)
             process.is_active = not process.is_active
             process.save(update_fields=["is_active"])
             status = _("activated") if process.is_active else _("deactivated")
             messages.success(request, f"{process.title} {status} successfully")
-        except Exception as e:
-            messages.error(
-                request,
-                _(
-                    "An active review process already exists for this model and company."
-                ),
-            )
-        return HttpResponse("<script>$('#reloadButton').click();</script>")
+        except ValidationError as exc:
+            messages.error(request, " ".join(exc.messages))
+        except Exception:
+            messages.error(request, _("Unable to update the review process status."))
+        return ScriptResponse(reload=True)
 
 
 @method_decorator(htmx_required, name="dispatch")

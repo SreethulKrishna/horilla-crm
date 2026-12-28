@@ -6,14 +6,14 @@ Process views for the approvals app.
 from functools import cached_property
 
 from django.contrib import messages
-from django.contrib.auth.mixins import LoginRequiredMixin
 
 # Third-party imports (Django)
 from django.db import IntegrityError
-from django.views import View
+
+from horilla.apps import apps
 
 # First party imports (Horilla)
-from horilla.apps import apps
+from horilla.auth.mixins import LoginRequiredMixin
 from horilla.contrib.generics.forms import condition_fields as condition_fields_module
 from horilla.contrib.generics.views import (
     HorillaListView,
@@ -21,9 +21,8 @@ from horilla.contrib.generics.views import (
     HorillaSingleFormView,
     HorillaView,
 )
-from horilla.contrib.utils.middlewares import _thread_local
+from horilla.contrib.utils.middlewares import get_active_company
 from horilla.db.models import Max
-from horilla.http import HttpResponse
 from horilla.shortcuts import get_object_or_404
 from horilla.urls import reverse_lazy
 from horilla.utils.decorators import (
@@ -32,6 +31,8 @@ from horilla.utils.decorators import (
     permission_required_or_denied,
 )
 from horilla.utils.translation import gettext_lazy as _
+from horilla.views.generic import View
+from horilla.web import ScriptResponse
 
 # Local imports
 from ..filters import ApprovalRuleFilter
@@ -45,13 +46,16 @@ from ..models import ApprovalCondition, ApprovalProcessRule, ApprovalRule, Appro
 
 
 @method_decorator(
-    permission_required_or_denied(["approvals.view_approvalrule"]),
+    permission_required_or_denied(
+        ["approvals.view_approvalrule"], wrapper_id="approval-process-view"
+    ),
     name="dispatch",
 )
 class ApprovalProcessView(LoginRequiredMixin, HorillaView):
     """Settings wrapper view for approval process module."""
 
-    template_name = "approval_process_view.html"
+    template_name = "settings/settings_list_shell.html"
+    view_id = "approval-process-view"
     nav_url = reverse_lazy("approvals:approval_process_navbar_view")
     list_url = reverse_lazy("approvals:approval_process_list_view")
 
@@ -65,7 +69,9 @@ class ApprovalProcessNavbar(LoginRequiredMixin, HorillaNavView):
     """Navbar for Approval Process list."""
 
     nav_title = _("Approval Processes")
+    nav_description = _("Set up approval rules and routing for your records.")
     search_url = reverse_lazy("approvals:approval_process_list_view")
+    filterset_class = ApprovalRuleFilter
     main_url = reverse_lazy("approvals:approval_process_view")
     model_name = "ApprovalRule"
     model_app_label = "approvals"
@@ -102,14 +108,12 @@ class ApprovalProcessListView(LoginRequiredMixin, HorillaListView):
     filterset_class = ApprovalRuleFilter
     save_to_list_option = False
     bulk_select_option = False
-    table_width = False
-    table_height_as_class = "h-[calc(_100vh_-_260px_)]"
     list_column_visibility = False
     columns = [
         "name",
-        (_("Model"), "model"),
+        "model",
         (_("Execute on"), "get_execute_display"),
-        (_("Active"), "is_active_col"),
+        ("is_active", "is_active_col"),
     ]
     actions = [
         {
@@ -178,17 +182,9 @@ class ApprovalProcessCreateUpdateView(LoginRequiredMixin, HorillaSingleFormView)
 
     model = ApprovalRule
     form_class = ApprovalRuleForm
-    fields = [
-        "name",
-        "model",
-        "trigger_on_create",
-        "trigger_on_edit",
-        "is_active",
-    ]
-    full_width_fields = ["name", "model"]
+    full_width_fields = ["description"]
     modal_height = False
     save_and_new = False
-    form_title = _("Approval Process")
 
     @cached_property
     def form_url(self):
@@ -214,7 +210,7 @@ class ApprovalProcessRuleCriteriaView(LoginRequiredMixin, HorillaSingleFormView)
     full_width_fields = []
     modal_height = False
     save_and_new = False
-    form_title = _("Rule criteria")
+    form_title = _("Rule Criteria")
     view_id = "approval-process-rule-criteria-form"
 
     condition_fields = ["field", "operator", "value", "logical_operator"]
@@ -267,7 +263,17 @@ class ApprovalProcessRuleCriteriaView(LoginRequiredMixin, HorillaSingleFormView)
 class ApprovalProcessRuleComposeView(LoginRequiredMixin, HorillaSingleFormView):
     """Modal: add a process rule with criteria, approvers, and rule automation JSON in one form."""
 
-    permission_required = ["approvals.change_approvalrule"]
+    @property
+    def permission_required(self):
+        """
+        ApprovalProcessRule is permission-exempt, so the generic form's own check
+        would look for a rule permission that doesn't exist. Rules follow the
+        approval process: adding one needs add, editing one needs change.
+        """
+        if self.kwargs.get("pk"):
+            return ["approvals.change_approvalrule"]
+        return ["approvals.add_approvalrule"]
+
     template_name = "approval_process_rule_compose.html"
     model = ApprovalProcessRule
     form_class = ApprovalProcessRuleComposeForm
@@ -307,7 +313,6 @@ class ApprovalProcessRuleComposeView(LoginRequiredMixin, HorillaSingleFormView):
     ]
     modal_height = True
     save_and_new = False
-    form_title = _("Add process rule")
     view_id = "approval-process-rule-compose-form"
 
     condition_fields = ["field", "operator", "value", "logical_operator"]
@@ -330,8 +335,9 @@ class ApprovalProcessRuleComposeView(LoginRequiredMixin, HorillaSingleFormView):
             self.process = get_object_or_404(ApprovalRule, pk=self.kwargs["process_pk"])
         except Exception as e:
             messages.error(request, e)
-            return HttpResponse(
-                "<script>$('#reloadButton').click();closeModal();</script>"
+            return ScriptResponse(
+                reload=True,
+                close=True,
             )
         return super().dispatch(request, *args, **kwargs)
 
@@ -370,7 +376,10 @@ class ApprovalProcessRuleComposeView(LoginRequiredMixin, HorillaSingleFormView):
             fields.append(
                 {
                     "name": f.name,
-                    "label": str(getattr(f, "verbose_name", f.name)).title(),
+                    "label": str(
+                        getattr(f, "verbose_name", None)
+                        or f.name.replace("_", " ").title()
+                    ),
                 }
             )
         # Fallback: include condition-field choices if model introspection yielded none/limited fields.
@@ -422,7 +431,7 @@ class ApprovalProcessRuleComposeView(LoginRequiredMixin, HorillaSingleFormView):
             self.get_model_name_from_content_type(self.request) or ""
         )
         context["form_title"] = (
-            _("Edit process rule") if is_update else _("Add process rule")
+            _("Update Process Rule") if is_update else _("Create Process Rule")
         )
         context["record_field_choices"] = self.get_record_field_choices()
         if self.request.method == "POST":
@@ -482,8 +491,44 @@ class ApprovalProcessRuleComposeView(LoginRequiredMixin, HorillaSingleFormView):
             self.get_context_data(form=form, step_formset=self.step_formset)
         )
 
+    def _duplicate_approver_error(self):
+        """Return an error message if the POSTed approver rows repeat the same approver."""
+        post = self.request.POST
+        try:
+            total = int(post.get("steps-TOTAL_FORMS", "0"))
+        except ValueError:
+            total = 0
+        seen = set()
+        valid_count = 0
+        for i in range(total):
+            if post.get(f"steps-{i}-DELETE") in ("on", "true", "1"):
+                continue
+            approver_type = (post.get(f"steps-{i}-approver_type") or "user").strip()
+            if approver_type == "owner_manager":
+                key, label = ("owner_manager", ""), _("Record owner")
+            elif approver_type == "role":
+                value = (post.get(f"steps-{i}-role_identifier") or "").strip()
+                key, label = ("role", value), _("Role")
+            else:
+                value = (post.get(f"steps-{i}-approver_user") or "").strip()
+                key, label = ("user", value), _("User")
+            if approver_type != "owner_manager" and not key[1]:
+                continue
+            valid_count += 1
+            if key in seen:
+                return _(
+                    "The same approver is added more than once (%(type)s). "
+                    "Each approver can be added only once per rule."
+                ) % {"type": label}
+            seen.add(key)
+        if not valid_count:
+            return _("Add at least one approver in 'Who should approve'.")
+        return None
+
     def form_valid(self, form):
-        if not self.request.user.is_authenticated:
+        duplicate_error = self._duplicate_approver_error()
+        if duplicate_error:
+            form.add_error(None, duplicate_error)
             return self.form_invalid(form)
         process = self.process
         was_update = bool(
@@ -514,11 +559,7 @@ class ApprovalProcessRuleComposeView(LoginRequiredMixin, HorillaSingleFormView):
         self.object.company = (
             getattr(self.object, "company", None)
             or form.cleaned_data.get("company")
-            or (
-                getattr(_thread_local, "request", None).active_company
-                if hasattr(_thread_local, "request")
-                else getattr(self.request.user, "company", None)
-            )
+            or get_active_company()
         )
         try:
             self.object.save()
@@ -546,7 +587,7 @@ class ApprovalProcessRuleComposeView(LoginRequiredMixin, HorillaSingleFormView):
             messages.success(self.request, _("Process rule updated successfully."))
         else:
             messages.success(self.request, _("Process rule created successfully."))
-        return HttpResponse("<script>closeModal();$('#reloadButton').click();</script>")
+        return ScriptResponse(close=True, reload=True)
 
     def _save_steps_from_post(self):
         """Persist approver rows from POST payload to avoid formset index/swap issues."""
@@ -644,7 +685,7 @@ class ApprovalProcessToggleView(LoginRequiredMixin, View):
                 else:
                     messages.success(request, f"{rule.name} {status} successfully")
                 rule.save()
-            return HttpResponse("<script>$('#reloadButton').click();</script>")
+            return ScriptResponse(reload=True)
         except Exception as exc:
             messages.error(request, exc)
-            return HttpResponse("<script>$('#reloadButton').click();</script>")
+            return ScriptResponse(reload=True)

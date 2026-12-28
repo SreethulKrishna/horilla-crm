@@ -7,22 +7,22 @@ import logging
 # Third-party imports (Django)
 from django.conf import settings
 from django.core.validators import MinValueValidator
-from django.db import transaction
 
-from horilla.apps import apps
 from horilla.contrib.core.models import HorillaContentType, HorillaCoreModel
 from horilla.contrib.reports.models import Report
 from horilla.contrib.utils.methods import render_template
-
-# First-party imports (Horilla)
-# First party imports (Horilla)
-from horilla.db import models
+from horilla.contrib.utils.middlewares import get_active_company
+from horilla.db import models, transaction
 from horilla.registry.limiters import limit_content_types
 from horilla.registry.permission_registry import permission_exempt_model
+
+# First party imports (Horilla)
 from horilla.urls import reverse_lazy
 from horilla.utils.choices import OPERATOR_CHOICES
 from horilla.utils.translation import gettext_lazy as _
 from horilla.utils.upload import upload_path
+
+from .model_lookup import get_model_by_name
 
 logger = logging.getLogger(__name__)
 
@@ -67,7 +67,7 @@ class DashboardFolder(HorillaCoreModel):
 
     def get_item_type(self):
         """Get the type of item for display purposes"""
-        return "Folder"
+        return _("Folder")
 
     def get_detail_view_url(self):
         """URL to view the folder details"""
@@ -109,7 +109,9 @@ class Dashboard(HorillaCoreModel):
         null=True,
         verbose_name=_("Folder"),
     )
-    is_default = models.BooleanField(default=False, verbose_name=_("Is Default"))
+    is_default = models.BooleanField(
+        default=False, db_index=True, verbose_name=_("Is Default")
+    )
     favourited_by = models.ManyToManyField(
         settings.AUTH_USER_MODEL,
         related_name="favourite_dashboards",
@@ -131,7 +133,7 @@ class Dashboard(HorillaCoreModel):
 
     def get_item_type(self):
         """Get the type of item for display purposes"""
-        return "Dashboard"
+        return _("Dashboard")
 
     def get_detail_view_url(self):
         """URL to view the dashboard details"""
@@ -201,7 +203,7 @@ class Dashboard(HorillaCoreModel):
         try:
             return cls.objects.filter(
                 dashboard_owner=user,
-                company=user.company,
+                company=get_active_company(),
                 is_default=True,
                 is_active=True,
             ).first()
@@ -210,8 +212,14 @@ class Dashboard(HorillaCoreModel):
             return None
 
 
+@permission_exempt_model
 class DashboardComponent(HorillaCoreModel):
-    """Individual components within a dashboard"""
+    """Individual components within a dashboard.
+
+    Permission-exempt: a component follows the permissions of its dashboard
+    (see `Dashboard.can_change`), so it has no add/change/delete permissions of
+    its own to assign.
+    """
 
     COMPONENT_TYPES = [
         ("chart", _("Charts")),
@@ -234,6 +242,11 @@ class DashboardComponent(HorillaCoreModel):
         ("area", _("Area Chart")),
         ("sankey", _("Sankey Chart")),
         ("radar", _("Radar Chart")),
+        # these draw the value against a target (see target_charts.py)
+        ("gauge", _("Gauge Chart")),
+        ("clustered_column", _("Clustered Column Chart")),
+        ("multi_line", _("Multi Line Chart")),
+        ("stacked_target", _("Stacked Target Chart")),
     ]
 
     dashboard = models.ForeignKey(
@@ -243,8 +256,17 @@ class DashboardComponent(HorillaCoreModel):
         verbose_name=_("Dashboard"),
     )
     name = models.CharField(max_length=255, verbose_name=_("Component Name"))
+    description = models.CharField(
+        max_length=255,
+        blank=True,
+        null=True,
+        verbose_name=_("Description"),
+    )
     component_type = models.CharField(
-        max_length=50, choices=COMPONENT_TYPES, verbose_name=_("Component Type")
+        max_length=50,
+        choices=COMPONENT_TYPES,
+        db_index=True,
+        verbose_name=_("Component Type"),
     )
     chart_type = models.CharField(
         max_length=50,
@@ -312,6 +334,35 @@ class DashboardComponent(HorillaCoreModel):
         null=True,
         blank=True,
         verbose_name=_("KPI Icon"),
+    )
+    row_limit = models.PositiveIntegerField(
+        blank=True,
+        null=True,
+        validators=[MinValueValidator(1)],
+        verbose_name=_("Row Limit"),
+        help_text=_("Show only this many rows. Leave empty to show all"),
+    )
+    divide_by = models.ForeignKey(
+        "self",
+        on_delete=models.SET_NULL,
+        blank=True,
+        null=True,
+        related_name="divisor_of",
+        verbose_name=_("Divide By"),
+        help_text=_(
+            "Divide each value by the same group's value in this other chart, "
+            "for example won revenue by spend"
+        ),
+    )
+    target_metric = models.CharField(
+        max_length=100,
+        blank=True,
+        null=True,
+        verbose_name=_("Target Field"),
+        help_text=_(
+            "Use a field of the same records as the target, for example Budget "
+            "Cost for Actual Cost. Each group gets its own target"
+        ),
     )
 
     component_owner = models.ForeignKey(
@@ -399,7 +450,6 @@ class DashboardComponent(HorillaCoreModel):
         try:
             if isinstance(self.columns, str):
                 if self.columns.startswith("["):
-
                     return json.loads(self.columns)
                 return [col.strip() for col in self.columns.split(",") if col.strip()]
             if isinstance(self.columns, list):
@@ -417,14 +467,7 @@ class DashboardComponent(HorillaCoreModel):
 
         try:
             model = None
-            for app_config in apps.get_app_configs():
-                try:
-                    model = apps.get_model(
-                        app_label=app_config.label, model_name=self.module.lower()
-                    )
-                    break
-                except LookupError:
-                    continue
+            model = get_model_by_name(self.module.model if self.module else None)
 
             if not model:
                 return []
@@ -465,6 +508,26 @@ class DashboardComponent(HorillaCoreModel):
             return []
 
 
+# A date condition can also be relative to today, besides the shared operators
+RELATIVE_DATE_OPERATOR_CHOICES = [
+    ("today", _("Today")),
+    ("yesterday", _("Yesterday")),
+    ("this_week", _("This Week")),
+    ("this_month", _("This Month")),
+    ("this_year", _("This Year")),
+    ("this_fiscal_period", _("This Fiscal Period")),
+    ("this_fiscal_quarter", _("This Fiscal Quarter")),
+    ("this_fiscal_year", _("This Fiscal Year")),
+    ("next_7_days", _("Next 7 Days")),
+    ("next_30_days", _("Next 30 Days")),
+    ("last_7_days", _("Last 7 Days")),
+    ("last_30_days", _("Last 30 Days")),
+    ("last_6_months", _("Last 6 Months")),
+    ("in_the_past", _("In the Past")),
+    ("until_next_7_days", _("Up to Next 7 Days")),
+]
+
+
 @permission_exempt_model
 class ComponentCriteria(HorillaCoreModel):
     """Additional criteria/filters for components"""
@@ -477,9 +540,18 @@ class ComponentCriteria(HorillaCoreModel):
     )
     field = models.CharField(max_length=100, verbose_name=_("Field Name"))
     operator = models.CharField(
-        max_length=50, choices=OPERATOR_CHOICES, verbose_name=_("Operator")
+        max_length=50,
+        choices=[*OPERATOR_CHOICES, *RELATIVE_DATE_OPERATOR_CHOICES],
+        verbose_name=_("Operator"),
     )
     value = models.CharField(max_length=255, blank=True, verbose_name=_("Value"))
+    # How this condition joins the ones before it (the first one's is ignored)
+    logical_operator = models.CharField(
+        max_length=3,
+        choices=[("and", _("AND")), ("or", _("OR"))],
+        default="and",
+        verbose_name=_("Logical Operator"),
+    )
     sequence = models.PositiveIntegerField(default=1, verbose_name=_("Sequence"))
 
     class Meta:
@@ -497,6 +569,9 @@ class DefaultHomeLayoutOrder(models.Model):
     """
     Store layout order per user: for default home (dashboard=null) or for a
     specific dashboard (dashboard set). Same model for both cases.
+
+    The default home has one layout per home dashboard scope (admin, manager or
+    my), because each scope shows a different set of components.
     """
 
     user = models.ForeignKey(
@@ -513,11 +588,21 @@ class DefaultHomeLayoutOrder(models.Model):
         related_name="user_layout_orders",
         verbose_name=_("Dashboard"),
     )
+    scope = models.CharField(
+        max_length=20,
+        blank=True,
+        default="",
+        verbose_name=_("Home dashboard"),
+        help_text=_(
+            "Which default home dashboard the order is for: admin, manager or my. "
+            "Empty for a custom dashboard."
+        ),
+    )
     order = models.JSONField(
         default=dict,
         blank=True,
         help_text=_(
-            'For default home: {"kpi": ["default-kpi-0", ...], "chartsAndTables": [...]}. '
+            'For default home: {"kpis": ["<component key>", ...], "cards": [...]}. '
             'For dashboard: {"kpi": [id, ...], "components": [id, ...]}.'
         ),
     )
@@ -527,16 +612,16 @@ class DefaultHomeLayoutOrder(models.Model):
         Meta class for DefaultHomeLayoutOrder. Enforce uniqueness of user-dashboard combination,
         """
 
-        unique_together = ("user", "dashboard")
+        unique_together = ("user", "dashboard", "scope")
         verbose_name = _("Default Home Layout Order")
         verbose_name_plural = _("Default Home Layout Orders")
         constraints = [
             models.UniqueConstraint(
-                fields=["user", "dashboard"],
+                fields=["user", "dashboard", "scope"],
                 name="unique_user_dashboard_layout_order",
             ),
             models.UniqueConstraint(
-                fields=["user"],
+                fields=["user", "scope"],
                 condition=models.Q(dashboard__isnull=True),
                 name="unique_user_default_home_layout_order",
             ),
@@ -549,3 +634,60 @@ class DefaultHomeLayoutOrder(models.Model):
                 "dashboard": self.dashboard,
             }
         return _("Default home layout order for %(user)s") % {"user": self.user}
+
+
+class DefaultHomeScopePreference(models.Model):
+    """The home dashboard (admin, manager or my) a user last switched to."""
+
+    user = models.OneToOneField(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name="home_scope_preference",
+        verbose_name=_("User"),
+    )
+    scope = models.CharField(max_length=20, verbose_name=_("Home dashboard"))
+
+    class Meta:
+        """Meta class for DefaultHomeScopePreference."""
+
+        verbose_name = _("Default Home Scope Preference")
+        verbose_name_plural = _("Default Home Scope Preferences")
+
+    def __str__(self):
+        return f"{self.user} - {self.scope}"
+
+
+class OnboardingState(models.Model):
+    """
+    Whether the home page "Get started" guide was dismissed, kept separately for
+    each company so dismissing it in one company never changes another. It is
+    shared by the company's superusers. No row means the guide is shown.
+    """
+
+    company = models.OneToOneField(
+        "core.Company",
+        on_delete=models.CASCADE,
+        related_name="onboarding_state",
+        verbose_name=_("Company"),
+    )
+    is_hidden = models.BooleanField(default=False, verbose_name=_("Hidden"))
+    updated_at = models.DateTimeField(auto_now=True, verbose_name=_("Updated At"))
+
+    class Meta:
+        """Meta class for OnboardingState: one row per company."""
+
+        verbose_name = _("Onboarding State")
+        verbose_name_plural = _("Onboarding States")
+
+    def __str__(self):
+        return f"{self.company}: {'hidden' if self.is_hidden else 'shown'}"
+
+    @classmethod
+    def is_hidden_for(cls, company):
+        """Whether the guide was dismissed for ``company``."""
+        return cls.objects.filter(company=company, is_hidden=True).exists()
+
+    @classmethod
+    def set_hidden(cls, company, hidden):
+        """Dismiss (``True``) or show again (``False``) the guide for ``company`` only."""
+        cls.objects.update_or_create(company=company, defaults={"is_hidden": hidden})

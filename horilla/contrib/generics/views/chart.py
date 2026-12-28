@@ -12,9 +12,8 @@ from urllib.parse import urlencode
 
 # Third-party imports (Django)
 from django.db.models.functions import TruncMonth
-from django.utils.text import slugify
 
-from horilla.contrib.core.models import HorillaContentType, KanbanGroupBy
+from horilla.contrib.core.models import GroupByPreference, HorillaContentType
 from horilla.contrib.core.utils import get_user_field_permission
 from horilla.contrib.utils.methods import get_section_info_for_model
 
@@ -32,6 +31,8 @@ from horilla.db.models import (
     Sum,
 )
 from horilla.urls import reverse
+from horilla.utils.html import js_json
+from horilla.utils.text import slugify
 from horilla.utils.translation import gettext_lazy as _
 
 # Local imports
@@ -68,12 +69,12 @@ CHART_METRIC_CHOICES = [
 class ChartConfigJSONEncoder(json.JSONEncoder):
     """Encode chart config for template: Decimal -> float, date -> str."""
 
-    def default(self, obj):
-        if isinstance(obj, Decimal):
-            return float(obj)
-        if hasattr(obj, "isoformat"):  # date, datetime
-            return obj.isoformat()
-        return super().default(obj)
+    def default(self, o):
+        if isinstance(o, Decimal):
+            return float(o)
+        if hasattr(o, "isoformat"):  # date, datetime
+            return o.isoformat()
+        return super().default(o)
 
 
 class HorillaChartView(HorillaListView):
@@ -84,6 +85,7 @@ class HorillaChartView(HorillaListView):
     """
 
     template_name = "chart_view.html"
+    supports_quick_filters = False
     bulk_select_option = False
     table_class = False
     paginate_by = None
@@ -93,6 +95,28 @@ class HorillaChartView(HorillaListView):
     chart_stack_by_param = "chart_stack_by"
     chart_value_field_param = "chart_y_field"
     chart_stack_by_single = "__single__"
+    # Card height; override when the chart sits inside another view (e.g. a tab),
+    # like HorillaKanbanView.height_kanban.
+    chart_card_height_class = "h-[calc(100vh_-_230px)]"
+    # X-axis (group by) field controls: exclude_chart_fields = "a,b" and
+    # include_chart_fields = ["a"]; fall back to the kanban attributes if unset.
+    exclude_chart_fields = ""
+    include_chart_fields = None
+    # Y-axis numeric field controls (override per view):
+    #   exclude_chart_numeric_fields = "a,b"   include_chart_numeric_fields = ["a"]
+    #   chart_numeric_metrics = {"field": ["avg", "min", "max"]}
+    exclude_chart_numeric_fields = ""
+    include_chart_numeric_fields = None
+    chart_numeric_metrics = None
+    chart_technical_numeric_fields = (
+        "latitude",
+        "longitude",
+        "sequence",
+        "order",
+        "position",
+        "rank",
+        "version",
+    )
     STACKED_CHART_TYPES = (
         "stacked_vertical",
         "stacked_horizontal",
@@ -102,18 +126,24 @@ class HorillaChartView(HorillaListView):
     )
 
     def _get_kanban_exclude_include_fields(self, view_type="group_by"):
-        exclude_str = getattr(self, "exclude_kanban_fields", "") or ""
+        exclude_str = (
+            getattr(self, "exclude_chart_fields", None)
+            or getattr(self, "exclude_kanban_fields", "")
+            or ""
+        )
         exclude_fields = [f.strip() for f in exclude_str.split(",") if f.strip()]
-        include_fields = getattr(self, "include_kanban_fields", None)
+        include_fields = getattr(self, "include_chart_fields", None)
+        if include_fields is None:
+            include_fields = getattr(self, "include_kanban_fields", None)
         return exclude_fields, include_fields
 
     def _field_is_chart_dimension(self, field):
         """
         True if we can aggregate queryset.values(field).
 
-        - Always allow FK and Date/DateTime fields (even when non-editable, like
-          auto_now_add timestamps such as created_at).
-        - Other field types must be editable and either boolean or have choices.
+        - Non-editable fields are never offered.
+        - FK and Date/DateTime fields are always allowed.
+        - Other field types must be boolean or have choices.
         """
         if isinstance(field, (ForeignKey, DateField, DateTimeField)):
             return True
@@ -147,11 +177,13 @@ class HorillaChartView(HorillaListView):
     def get_chart_dimension_choices(self):
         """
         (field_name, verbose_name) for every FK, choice, and boolean field
-        the user may use as chart dimension. Respects exclude_kanban_fields,
-        include_kanban_fields, and hidden field permissions.
+        the user may use as chart dimension. Respects exclude_chart_fields,
+        include_chart_fields (falling back to the kanban equivalents), and hidden field permissions.
         """
         exclude_fields, include_fields = self._get_kanban_exclude_include_fields()
         exclude_fields = list(exclude_fields) + ["country"]
+        if not self.request.session.get("show_all_companies", False):
+            exclude_fields.append("company")
         choices = []
         for field in self.model._meta.get_fields():
             if not getattr(field, "name", None):
@@ -160,11 +192,7 @@ class HorillaChartView(HorillaListView):
                 continue
             if not getattr(field, "concrete", True):
                 continue
-            # Allow non-editable Date/DateTime/FK fields (e.g. created_at),
-            # but skip other non-editable fields.
-            if getattr(field, "editable", True) is False and not isinstance(
-                field, (ForeignKey, DateField, DateTimeField)
-            ):
+            if getattr(field, "editable", True) is False:
                 continue
             if field.name in exclude_fields:
                 continue
@@ -186,8 +214,12 @@ class HorillaChartView(HorillaListView):
     def get_chart_numeric_choices(self):
         """
         (field_name, verbose_name) for numeric fields that can be used as
-        Y-axis. Respects hidden field permissions.
+        Y-axis. Respects exclude_chart_numeric_fields,
+        include_chart_numeric_fields and hidden field permissions.
         """
+        exclude_str = getattr(self, "exclude_chart_numeric_fields", "") or ""
+        exclude_fields = [f.strip() for f in exclude_str.split(",") if f.strip()]
+        include_fields = getattr(self, "include_chart_numeric_fields", None)
         choices = []
         for field in self.model._meta.get_fields():
             if not getattr(field, "name", None):
@@ -200,6 +232,10 @@ class HorillaChartView(HorillaListView):
                 continue
             if not self._field_is_numeric_for_chart(field):
                 continue
+            if field.name in exclude_fields or self._is_technical_numeric_field(field):
+                continue
+            if include_fields is not None and field.name not in include_fields:
+                continue
             choices.append(
                 (field.name, str(getattr(field, "verbose_name", None) or field.name))
             )
@@ -211,6 +247,23 @@ class HorillaChartView(HorillaListView):
             choices = [c for c in choices if c[0] in allowed]
         return choices
 
+    def _is_technical_numeric_field(self, field):
+        """True for numeric fields that are not meaningful to aggregate."""
+        name = field.name.lower()
+        return name in self.chart_technical_numeric_fields or name.endswith("_id")
+
+    def get_chart_metrics_for_field(self, field_name):
+        """
+        Aggregates (sum/avg/min/max) allowed for a numeric field. Views can
+        restrict them with chart_numeric_metrics = {"field": ["avg", "min"]};
+        fields not listed allow every metric.
+        """
+        configured = getattr(self, "chart_numeric_metrics", None) or {}
+        metrics = configured.get(field_name)
+        if not metrics:
+            return {m[0] for m in CHART_METRIC_CHOICES}
+        return set(metrics)
+
     def get_chart_y_axis_choices(self):
         """
         Y-axis options in  Record count + "Sum of X", "Average of X",
@@ -219,7 +272,10 @@ class HorillaChartView(HorillaListView):
         """
         choices = [("", _("Record count"))]
         for field_name, verbose_name in self.get_chart_numeric_choices():
+            allowed_metrics = self.get_chart_metrics_for_field(field_name)
             for mkey, mlabel in CHART_METRIC_CHOICES:
+                if mkey not in allowed_metrics:
+                    continue
                 value = f"{mkey}__{field_name}"
                 label = _("%(metric)s of %(field)s") % {
                     "metric": mlabel,
@@ -235,7 +291,7 @@ class HorillaChartView(HorillaListView):
         exclude_fields, include_fields = self._get_kanban_exclude_include_fields(
             view_type
         )
-        temp = KanbanGroupBy(model_name=model_name, app_label=app_label)
+        temp = GroupByPreference(model_name=model_name, app_label=app_label)
         choices = temp.get_model_groupby_fields(
             user=self.request.user,
             exclude_fields=exclude_fields,
@@ -253,7 +309,7 @@ class HorillaChartView(HorillaListView):
         """
         Effective dimension field:
         1) chart_group_by GET if valid and visible
-        2) else KanbanGroupBy group_by preference if in chart dimensions
+        2) else GroupByPreference if in chart dimensions
         3) else first allowed chart dimension
         """
         choices = self.get_chart_dimension_choices()
@@ -266,11 +322,10 @@ class HorillaChartView(HorillaListView):
 
         model_name = self.model.__name__
         app_label = self.model._meta.app_label
-        default_group = KanbanGroupBy.all_objects.filter(
+        default_group = GroupByPreference.all_objects.filter(
             model_name=model_name,
             app_label=app_label,
             user=self.request.user,
-            view_type="group_by",
         ).first()
         preferred = (
             default_group.field_name
@@ -327,10 +382,10 @@ class HorillaChartView(HorillaListView):
         """
         main_url = getattr(self, "main_url", None)
         if main_url:
-            base = str(main_url).split("?")[0].rstrip("/") + "/"
+            base = str(main_url).split("?", maxsplit=1)[0].rstrip("/") + "/"
         else:
             list_url = getattr(self, "search_url", None) or ""
-            base = str(list_url).split("?")[0] if list_url else ""
+            base = str(list_url).split("?", maxsplit=1)[0] if list_url else ""
         if not base:
             return "#"
 
@@ -379,10 +434,10 @@ class HorillaChartView(HorillaListView):
         """
         main_url = getattr(self, "main_url", None)
         if main_url:
-            base = str(main_url).split("?")[0].rstrip("/") + "/"
+            base = str(main_url).split("?", maxsplit=1)[0].rstrip("/") + "/"
         else:
             list_url = getattr(self, "search_url", None) or ""
-            base = str(list_url).split("?")[0] if list_url else ""
+            base = str(list_url).split("?", maxsplit=1)[0] if list_url else ""
         if not base:
             return "#"
 
@@ -428,7 +483,7 @@ class HorillaChartView(HorillaListView):
         - value_field: optional numeric field for Y-axis (sum); when omitted,
           the value is Count("pk").
         """
-        dim_field = self.model._meta.get_field(group_by)
+        dim_field = self.get_group_field(group_by)
         if not self._chart_field_supports_aggregation(dim_field):
             return None, _("This field cannot be used as chart dimension.")
 
@@ -534,8 +589,8 @@ class HorillaChartView(HorillaListView):
         Build stackedData for EChartsConfig: categories (X) + series (stack segments).
         Each series has name + data array aligned with categories.
         """
-        field_p = self.model._meta.get_field(primary)
-        field_s = self.model._meta.get_field(secondary)
+        field_p = self.get_group_field(primary)
+        field_s = self.get_group_field(secondary)
         if not self._chart_field_supports_aggregation(
             field_p
         ) or not self._chart_field_supports_aggregation(field_s):
@@ -681,7 +736,11 @@ class HorillaChartView(HorillaListView):
             if "__" in requested:
                 parts = requested.split("__", 1)
                 m, f = parts[0].lower(), parts[1]
-                if f in numeric_field_names and m in agg_map:
+                if (
+                    f in numeric_field_names
+                    and m in agg_map
+                    and m in self.get_chart_metrics_for_field(f)
+                ):
                     value_field = f
                     metric = m
             elif requested in numeric_field_names:
@@ -730,7 +789,7 @@ class HorillaChartView(HorillaListView):
         if chart_type not in self.allowed_chart_types:
             chart_type = self.default_chart_type
 
-        field = self.model._meta.get_field(group_by)
+        field = self.get_group_field(group_by)
         label_field = str(getattr(field, "verbose_name", None) or group_by)
 
         if chart_type in self.STACKED_CHART_TYPES:
@@ -756,7 +815,7 @@ class HorillaChartView(HorillaListView):
                     "urls": payload.get("urls") or [],
                 }
             else:
-                field_s = self.model._meta.get_field(stack_by)
+                field_s = self.get_group_field(stack_by)
                 label_s = str(getattr(field_s, "verbose_name", None) or stack_by)
                 config = {
                     "type": chart_type,
@@ -777,11 +836,13 @@ class HorillaChartView(HorillaListView):
                 "labelField": label_field,
                 "urls": payload.get("urls") or [],
             }
-        context["chart_config_json"] = json.dumps(config, cls=ChartConfigJSONEncoder)
+        context["chart_config_json"] = js_json(config, cls=ChartConfigJSONEncoder)
         context["chart_type"] = chart_type
         context["chart_type_choices"] = CHART_TYPE_CHOICES
         context["chart_error"] = None
         context["chart_dom_id"] = f"chart-view-{slugify(self.view_id or 'generic')}"
+        context["chart_card_height_class"] = self.chart_card_height_class
+        context["chart_has_data"] = bool(payload.get("labels"))
 
         model_label = str(
             getattr(self.model._meta, "verbose_name_plural", None)
@@ -802,7 +863,7 @@ class HorillaChartView(HorillaListView):
             if user and (
                 getattr(user, "is_superuser", False)
                 or user.has_perm("dashboard.change_dashboard")
-                or user.has_perm("dashboard.add_dashboard")
+                or user.has_perm("dashboard.change_own_dashboard")
             ):
                 try:
                     ct = HorillaContentType.objects.get_for_model(self.model)
@@ -834,7 +895,7 @@ class HorillaChartView(HorillaListView):
 
         main_url = getattr(self, "main_url", None)
         if main_url:
-            main_path = str(main_url).split("?")[0].rstrip("/") + "/"
+            main_path = str(main_url).split("?", maxsplit=1)[0].rstrip("/") + "/"
             push_params = self.request.GET.copy()
             push_params["layout"] = "chart"
             push_params[self.chart_group_by_param] = group_by
@@ -844,7 +905,7 @@ class HorillaChartView(HorillaListView):
             context["chart_push_url"] = (
                 f"{main_path}?{urlencode(push_params, doseq=True)}"
             )
-            context["chart_push_url_json"] = json.dumps(context["chart_push_url"])
+            context["chart_push_url_json"] = js_json(context["chart_push_url"])
         else:
             context["chart_push_url"] = None
             context["chart_push_url_json"] = "null"

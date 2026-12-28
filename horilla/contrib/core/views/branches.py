@@ -8,15 +8,13 @@ from urllib.parse import urlencode
 # Django imports
 # Third-party imports (Django)
 from django.contrib import messages
-from django.contrib.auth.mixins import LoginRequiredMixin
-from django.contrib.auth.views import redirect_to_login
-from django.utils.functional import cached_property
-from django.utils.html import format_html
 from django.utils.safestring import mark_safe
-from django.views.generic import DetailView, TemplateView
 
-# First party imports (Horilla)
+# First-party imports (Horilla)
+from horilla.auth.mixins import LoginRequiredMixin, login_redirect
 from horilla.contrib.generics.views import (
+    HorillaDetailView,
+    HorillaInlineEditNavMixin,
     HorillaListView,
     HorillaMultiStepFormView,
     HorillaNavView,
@@ -25,9 +23,8 @@ from horilla.contrib.generics.views import (
     HorillaTabView,
     HorillaView,
 )
-from horilla.http import HttpNotFound, HttpResponse, RefreshResponse
-
-# First-party imports (Horilla)
+from horilla.contrib.utils.middlewares import get_active_company
+from horilla.shortcuts import get_object_or_404
 from horilla.urls import reverse_lazy
 from horilla.utils.decorators import (
     htmx_required,
@@ -35,7 +32,11 @@ from horilla.utils.decorators import (
     permission_required,
     permission_required_or_denied,
 )
+from horilla.utils.functional import cached_property
+from horilla.utils.html import format_html
 from horilla.utils.translation import gettext_lazy as _
+from horilla.views.generic import TemplateView
+from horilla.web import HttpNotFound, HttpResponse, RefreshResponse, ScriptResponse
 
 from ..filters import CompanyFilter
 
@@ -43,10 +44,36 @@ from ..filters import CompanyFilter
 from ..forms import CompanyFormClassSingle, CompanyMultistepFormClass
 from ..models import Company
 from ..signals import company_created
+from .core import CompanyDetailsTab
+
+
+def refresh_company_dropdown_html():
+    """
+    Script that reloads the header company switcher.
+
+    Used when a ``company_created`` receiver replaces the default response (for
+    example with a follow-up setup modal the user may dismiss), so the new
+    company still shows up in the header straight away. It is rendered inside the
+    response container, before the receiver's own script, so it runs before that
+    script closes the modal. Its helper element is attached to ``document.body``
+    so it survives the modal being closed.
+    """
+    return mark_safe(
+        "<script>(function(){"
+        "var d=document.createElement('div');"
+        "d.setAttribute('hx-get',window.location.href);"
+        "d.setAttribute('hx-trigger','load');"
+        "d.setAttribute('hx-select','#dropdown-companies');"
+        "d.setAttribute('hx-target','#dropdown-companies');"
+        "d.setAttribute('hx-swap','outerHTML');"
+        "d.setAttribute('hx-push-url','false');"
+        "document.body.appendChild(d);htmx.process(d);"
+        "})();</script>"
+    )
 
 
 @method_decorator(
-    permission_required_or_denied("core.view_company"),
+    permission_required_or_denied("core.view_company", wrapper_id="branches-view"),
     name="dispatch",
 )
 class BranchesView(LoginRequiredMixin, HorillaView):
@@ -54,7 +81,8 @@ class BranchesView(LoginRequiredMixin, HorillaView):
     TemplateView for branches page.
     """
 
-    template_name = "branches/branches.html"
+    template_name = "settings/settings_list_shell.html"
+    view_id = "branches-view"
     nav_url = reverse_lazy("core:branches_nav_view")
     list_url = reverse_lazy("core:branches_list_view")
 
@@ -66,6 +94,7 @@ class BranchNavbar(LoginRequiredMixin, HorillaNavView):
     navbar view for users
     """
 
+    nav_description = _("Manage your organization's branches.")
     search_url = reverse_lazy("core:branches_list_view")
     main_url = reverse_lazy("core:branches_view")
     filterset_class = CompanyFilter
@@ -76,6 +105,7 @@ class BranchNavbar(LoginRequiredMixin, HorillaNavView):
     one_view_only = True
     reload_option = False
     all_view_types = False
+    enable_actions = True
 
     @cached_property
     def new_button(self):
@@ -86,7 +116,7 @@ class BranchNavbar(LoginRequiredMixin, HorillaNavView):
         """
         if self.request.user.has_perm("core.add_company"):
             return {
-                "url": f"""{ reverse_lazy('core:create_company_multi_step')}?new=true""",
+                "url": f"""{reverse_lazy("core:create_company")}?new=true""",
                 "attrs": {"id": "branch-create"},
             }
         return None
@@ -101,9 +131,9 @@ class BranchNavbar(LoginRequiredMixin, HorillaNavView):
         if self.request.user.has_perm("core.view_company"):
             return [
                 {
-                    "action": _("Add Column to List"),
+                    "action": _("List Fields"),
                     "attrs": f"""
-                            hx-get="{reverse_lazy('generics:column_selector')}?app_label={self.model_app_label}&model_name={self.model_name}&url_name={self.url_name}"
+                            hx-get="{reverse_lazy("generics:column_selector")}?app_label={self.model_app_label}&model_name={self.model_name}&url_name={self.url_name}"
                             onclick="openModal()"
                             hx-target="#modalBox"
                             hx-swap="innerHTML"
@@ -126,9 +156,19 @@ class BranchListView(LoginRequiredMixin, HorillaListView):
     search_url = reverse_lazy("core:branches_list_view")
     main_url = reverse_lazy("core:branches_view")
     bulk_update_two_column = True
-    table_width = False
     bulk_select_option = False
-    table_height_as_class = "h-[calc(_100vh_-_260px_)]"
+
+    @cached_property
+    def no_record_add_button(self):
+        """
+        Get the configuration for the "Add" button when no record exist.
+        """
+        if self.request.user.has_perm("core.add_company"):
+            return {
+                "url": f"""{reverse_lazy("core:create_company")}?new=true""",
+                "attrs": 'id="branch-create"',
+            }
+        return None
 
     columns = [
         (_("Name"), "get_avatar_with_name"),
@@ -204,33 +244,118 @@ class BranchListView(LoginRequiredMixin, HorillaListView):
     permission_required_or_denied("core.view_company"),
     name="dispatch",
 )
-class BranchDetailView(LoginRequiredMixin, DetailView):
+class BranchDetailView(HorillaDetailView):
     """
-    Detail view for user page
+    Detail view for branch (company) page.
     """
 
     template_name = "branches/branch_detail_view.html"
     model = Company
+    fieldsets = (
+        (
+            _("Branch Information"),
+            {
+                "fields": (
+                    "name",
+                    "email",
+                    "website",
+                    "contact_number",
+                    "no_of_employees",
+                    "annual_revenue",
+                ),
+                "icon": "fas fa-building",
+            },
+        ),
+        (
+            _("Address"),
+            {
+                "fields": (
+                    "city",
+                    "state",
+                    "country",
+                    "zip_code",
+                ),
+                "icon": "fas fa-map-marker-alt",
+            },
+        ),
+        (
+            _("Localization"),
+            {
+                "fields": (
+                    "time_zone",
+                    "language",
+                    "currency",
+                ),
+                "icon": "fas fa-globe",
+            },
+        ),
+    )
 
     def dispatch(self, request, *args, **kwargs):
         """Require auth, resolve object, and return HX-Refresh or 404 on error."""
         if not request.user.is_authenticated:
-            return redirect_to_login(request.get_full_path())
+            return login_redirect(request)
         try:
             self.object = self.get_object()
         except Exception as e:
             if request.headers.get("HX-Request") == "true":
                 messages.error(self.request, e)
                 return RefreshResponse(request)
-            raise HttpNotFound(e)
+            raise HttpNotFound(e) from e
         return super().dispatch(request, *args, **kwargs)
 
-    def get_context_data(self, **kwargs):
-        """Add current_obj (company) to template context."""
-        context = super().get_context_data(**kwargs)
-        current_obj = self.get_object()
-        context["current_obj"] = current_obj
-        return context
+
+@method_decorator(htmx_required, name="dispatch")
+@method_decorator(permission_required_or_denied("core.view_company"), name="dispatch")
+class BranchDetailNavbar(LoginRequiredMixin, HorillaInlineEditNavMixin, HorillaNavView):
+    """Navbar of the branch detail page: back arrow, branch name and Edit/Save/Cancel."""
+
+    model = Company
+    model_name = "Company"
+    model_app_label = "core"
+    navbar_indication = True
+    content_url_name = "core:branch_details_content"
+    edit_url_name = "core:branch_details_edit"
+    content_target = "#branch-detail-content"
+    form_id = "branch-details-form"
+
+    @property
+    def nav_title(self):
+        """Branch name."""
+        return self.nav_object.name
+
+    @property
+    def nav_avatar(self):
+        """Branch logo, or its generated avatar."""
+        company = self.nav_object
+        return company.icon.url if company.icon else company.get_avatar()
+
+    def get_navbar_indication_attrs(self):
+        """Back arrow to the branches list."""
+        return {
+            "hx-get": str(reverse_lazy("core:branches_view")),
+            "hx-target": "#branches-view",
+            "hx-select": "#branches-view",
+            "hx-swap": "outerHTML",
+            "hx-push-url": "true",
+            "title": str(_("All branches")),
+        }
+
+
+@method_decorator(htmx_required, name="dispatch")
+@method_decorator(permission_required_or_denied("core.view_company"), name="dispatch")
+class BranchDetailContent(CompanyDetailsTab):
+    """Branch detail sections, read-only or as an inline form (``branch_details_edit``)."""
+
+    template_name = "branches/branch_details_content.html"
+
+    def get_object(self):
+        """The branch named in the URL."""
+        return get_object_or_404(Company, pk=self.kwargs["pk"])
+
+    def on_saved(self, request, obj):
+        """Reload the page so the navbar, dropdown and sections all refresh."""
+        return ScriptResponse(reload=True, msgs=True)
 
 
 @method_decorator(htmx_required, name="dispatch")
@@ -276,6 +401,7 @@ class BranchDeleteView(LoginRequiredMixin, HorillaSingleDeleteView):
             "core.view_company",
             "core.view_fiscalyear",
             "core.view_businesshour",
+            "core.view_shifthour",
             "core.view_holiday",
             "core.view_multiplecurrency",
             "core.view_recyclebinpolicy",
@@ -285,17 +411,17 @@ class BranchDeleteView(LoginRequiredMixin, HorillaSingleDeleteView):
 )
 class CompanyInformationTabView(LoginRequiredMixin, HorillaTabView):
     """
-    A generic class-based view for rendering the company information settings page.
+    Company information settings tab shell.
+
+    Third-party apps append tabs with ``TabExtension`` /
+    ``_inherit_tab`` (see ``horilla.extension.tab``). Override ``get_tabs``.
     """
 
     view_id = "company-information-view"
     background_class = "bg-primary-100 rounded-md"
 
-    @cached_property
-    def tabs(self):
-        """
-        Get the list of tabs for the company information view.
-        """
+    def get_tabs(self):
+        """Build the core company information tab list."""
         tabs = []
 
         # Company Details Tab
@@ -320,17 +446,6 @@ class CompanyInformationTabView(LoginRequiredMixin, HorillaTabView):
                 }
             )
 
-        # Business hours & shift hours tab
-        if self.request.user.has_perm("core.view_businesshour"):
-            tabs.append(
-                {
-                    "title": _("Working hours"),
-                    "url": reverse_lazy("core:business_hour_view"),
-                    "target": "business-hour-content",
-                    "id": "business-hour-view",
-                }
-            )
-
         # Holidays Tab
         if self.request.user.has_perm("core.view_holiday"):
             tabs.append(
@@ -339,6 +454,19 @@ class CompanyInformationTabView(LoginRequiredMixin, HorillaTabView):
                     "url": reverse_lazy("core:holiday_view"),
                     "target": "holidays-view-content",
                     "id": "holidays-view",
+                }
+            )
+
+        # Business hours & shift hours tab
+        if self.request.user.has_any_perms(
+            ["core.view_businesshour", "core.view_shifthour"]
+        ):
+            tabs.append(
+                {
+                    "title": _("Working Hours"),
+                    "url": reverse_lazy("core:business_hour_view"),
+                    "target": "business-hour-content",
+                    "id": "business-hour-view",
                 }
             )
 
@@ -383,7 +511,7 @@ class CompanyInformationView(LoginRequiredMixin, TemplateView):
         Get context data for company information view.
         """
         context = super().get_context_data(**kwargs)
-        company = getattr(self.request, "active_company", None)
+        company = get_active_company(self.request)
         context["has_company"] = bool(company)
         return context
 
@@ -396,10 +524,25 @@ class CompanyMultiFormView(LoginRequiredMixin, HorillaMultiStepFormView):
     model = Company
     view_id = "company-form-view"
     save_and_new = False
-    single_step_url_name = {
-        "create": "core:create_company",
-        "edit": "core:edit_company",
-    }
+
+    form_mode = [
+        {
+            "title": _("Single-Step Form"),
+            "url_name": {
+                "create": "core:create_company",
+                "edit": "core:edit_company",
+            },
+            "active": False,
+        },
+        {
+            "title": _("Multi-Step Form"),
+            "url_name": {
+                "create": "core:create_company_multi_step",
+                "edit": "core:edit_company_multi_step",
+            },
+            "active": True,
+        },
+    ]
 
     def get_signal_kwargs(self):
         """
@@ -441,17 +584,16 @@ class CompanyMultiFormView(LoginRequiredMixin, HorillaMultiStepFormView):
             if isinstance(response, HttpResponse):
                 wrapped_response = HttpResponse(
                     format_html(
-                        '<div id="{}-container">{}</div>',
+                        '<div id="{}-container">{}{}</div>',
                         self.view_id,
+                        refresh_company_dropdown_html(),
                         mark_safe(response.content.decode()),
                     )
                 )
                 return wrapped_response
 
         if self.request.GET.get("details") == "true":
-            return HttpResponse(
-                "<script>$('#reloadButton').click();closeModal();</script>"
-            )
+            return ScriptResponse(reload=True, close=True)
 
         branches_view_url = reverse_lazy("core:branches_view")
         response_html = format_html(
@@ -503,10 +645,24 @@ class CompanyFormView(LoginRequiredMixin, HorillaSingleFormView):
         """
         return {}
 
-    multi_step_url_name = {
-        "create": "core:create_company_multi_step",
-        "edit": "core:edit_company_multi_step",
-    }
+    form_mode = [
+        {
+            "title": _("Single-Step Form"),
+            "url_name": {
+                "create": "core:create_company",
+                "edit": "core:edit_company",
+            },
+            "active": True,
+        },
+        {
+            "title": _("Multi-Step Form"),
+            "url_name": {
+                "create": "core:create_company_multi_step",
+                "edit": "core:edit_company_multi_step",
+            },
+            "active": False,
+        },
+    ]
 
     @cached_property
     def form_url(self):
@@ -535,17 +691,16 @@ class CompanyFormView(LoginRequiredMixin, HorillaSingleFormView):
             if isinstance(response, HttpResponse):
                 wrapped_response = HttpResponse(
                     format_html(
-                        '<div id="{}-container">{}</div>',
+                        '<div id="{}-container">{}{}</div>',
                         self.view_id,
+                        refresh_company_dropdown_html(),
                         mark_safe(response.content.decode()),
                     )
                 )
                 return wrapped_response
 
         if self.request.GET.get("details") == "true":
-            return HttpResponse(
-                "<script>$('#reloadButton').click();closeModal();</script>"
-            )
+            return ScriptResponse(reload=True, close=True)
         branches_view_url = reverse_lazy("core:branches_view")
 
         response_html = format_html(

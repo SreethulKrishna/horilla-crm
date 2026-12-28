@@ -5,28 +5,26 @@ supporting dynamic field visibility and permissions.
 
 # Standard library imports
 import logging
-
-from django.contrib import messages
+from functools import update_wrapper
 
 # Third-party imports (Django)
-from django.views.generic import DetailView
+from django.contrib import messages
 
 from horilla.contrib.core.models import DetailFieldVisibility
-
-# First party imports (Horilla)
 from horilla.contrib.core.utils import get_field_permissions_for_model
 from horilla.core.exceptions import FieldDoesNotExist
-from horilla.http import HttpResponse
 
 # First-party (Horilla)
 from horilla.shortcuts import render
 from horilla.urls import reverse, reverse_lazy
 from horilla.utils.decorators import htmx_required, method_decorator
 from horilla.utils.translation import gettext_lazy as _
+from horilla.views.generic import DetailView
+from horilla.web import ScriptResponse
 
 # Local imports
 from .core import HorillaTabView
-from .details import HorillaDetailView
+from .details import HorillaDetailView, check_record_access
 
 logger = logging.getLogger(__name__)
 
@@ -38,20 +36,50 @@ class HorillaDetailTabView(HorillaTabView):
     """
 
     view_id = "generic-details-tab-view"
+    is_detail_view = True
     object_id = None
+    model = (
+        None  # Subclasses must set this before calling super()._prepare_detail_tabs()
+    )
     urls = {}
-    tab_class = "h-[calc(_100vh_-_475px_)] overflow-hidden"
+    tab_class = "h-[calc(_100vh_-_455px_)] overflow-hidden"
 
     def setup(self, request, *args, **kwargs):
+        """Initialize detail tabs from configured URLs and object_id."""
         super().setup(request, *args, **kwargs)
+        # Subclasses read ``object_id`` straight from the query string and turn it
+        # into tab URLs, which only accept digits. Treat any other value as absent.
+        object_id = request.GET.get("object_id")
+        if object_id is not None and not (object_id.isascii() and object_id.isdigit()):
+            query = request.GET.copy()
+            query.pop("object_id")
+            request.GET = query
         self._prepare_detail_tabs()
+
+    def _can_access_record_tabs(self) -> bool:
+        """
+        Return True if the user is allowed to see the tab content for the current record.
+
+        A user may access all tabs (Activity, Notes & Attachments, Related Lists)
+        for a record if they have the unconditional view permission for the model,
+        OR if they are the record owner and have the view_own permission.
+        """
+        user = self.request.user
+        if user.is_superuser:
+            return True
+        if not self.model or not self.object_id:
+            return True
+        try:
+            obj = self.model.objects.get(pk=self.object_id)
+            return check_record_access(user, obj)
+        except Exception:
+            return False
 
     def _prepare_detail_tabs(self) -> None:
         """Fill ``self.tabs`` from ``self.urls`` and ``self.object_id`` (subclasses set those, then ``super()``)."""
         pipeline_field = self.request.GET.get("pipeline_field")
         if not pipeline_field:
-            self.tab_class = "h-[calc(_100vh_-_390px_)] overflow-hidden"
-        user = self.request.user
+            self.tab_class = "h-[calc(_100vh_-_370px_)] overflow-hidden"
         self.tabs = []
         if self.object_id:
             if "details" in self.urls:
@@ -85,18 +113,6 @@ class HorillaDetailTabView(HorillaTabView):
                         "id": "activity",
                     }
                 )
-            if "cadences" in self.urls:
-                self.tabs.append(
-                    {
-                        "title": _("Cadence"),
-                        "url": reverse_lazy(
-                            self.urls["cadences"], kwargs={"pk": self.object_id}
-                        ),
-                        "target": "tab-cadence-content",
-                        "id": "cadence",
-                    }
-                )
-
             if "related_lists" in self.urls:
                 self.tabs.append(
                     {
@@ -107,11 +123,7 @@ class HorillaDetailTabView(HorillaTabView):
                     }
                 )
 
-            if "notes_attachments" in self.urls and (
-                user.has_perm("core.view_horillaattachment")
-                or user.has_perm("core.view_own_horillaattachment")
-            ):
-
+            if "notes_attachments" in self.urls and self._can_access_record_tabs():
                 self.tabs.append(
                     {
                         "title": _("Notes & Attachments"),
@@ -144,15 +156,101 @@ class HorillaDetailSectionView(DetailView):
     context_object_name = "obj"
     body = []
     edit_field = True
+    # Static names. Readers and extensions use get_non_editable_fields().
     non_editable_fields = []
+    # Optional model form: Edit Details reuses its ``hx-*`` widget wiring
+    # (e.g. stage change refreshing a read-only field) on the inline fields.
+    form_class = None
     base_excluded_fields = HorillaDetailView.base_excluded_fields
     excluded_fields = []
     include_fields = []
+
+    def get_non_editable_fields(self):
+        """
+        Field names that never show the edit control.
+
+        ``non_editable_fields`` is the static list on the class. Override this
+        and call ``super()`` to add a name, including one that depends on the
+        user or the record. Assigning ``self.non_editable_fields`` is unsupported.
+        """
+        for cls in type(self).__mro__:
+            if "non_editable_fields" not in cls.__dict__:
+                continue
+            value = cls.__dict__["non_editable_fields"]
+            if isinstance(value, (list, tuple)):
+                return list(value)
+        return []
+
+    _view_registry = {}
+
+    def __init_subclass__(cls, **kwargs):
+        """
+        Automatically register child classes with their models.
+        This allows _inherit_detail_section discovery to find the concrete
+        section view for a model, the same way HorillaDetailView._view_registry
+        works for header/detail views.
+        """
+        super().__init_subclass__(**kwargs)
+        if hasattr(cls, "model") and cls.model:
+            HorillaDetailSectionView._view_registry[cls.model] = cls
+
+    @classmethod
+    def as_view(cls, **initkwargs):
+        """
+        Wrap the view so _inherit_detail_section resolves on each request.
+
+        Target apps register URLs in ``AppLauncher.ready()`` before extension apps
+        import their view modules; resolving only at URL-import time would miss
+        extensions. Mirrors HorillaDetailView.as_view() exactly.
+        """
+        if getattr(cls, "__horilla_detail_section_composed__", False):
+            return super().as_view(**initkwargs)
+
+        base_view = super().as_view(**initkwargs)
+
+        def view(request, *args, **kwargs):
+            from horilla.extension.detail_section.bootstrap import (
+                registry_fingerprint as detail_section_fingerprint,
+            )
+            from horilla.extension.detail_section.resolve import (
+                resolve_detail_section_view_class,
+            )
+
+            resolved = resolve_detail_section_view_class(cls)
+            fingerprint = detail_section_fingerprint()
+
+            if resolved is not cls:
+                if (
+                    getattr(view, "_extended_handler", None) is None
+                    or getattr(view, "_extended_cls", None) is not resolved
+                    or getattr(view, "_detail_section_ext_fingerprint", None)
+                    != fingerprint
+                ):
+                    view._extended_cls = resolved
+                    view._extended_handler = resolved.as_view(**initkwargs)
+                    view._detail_section_ext_fingerprint = fingerprint
+                return view._extended_handler(request, *args, **kwargs)
+            return base_view(request, *args, **kwargs)
+
+        update_wrapper(view, base_view)
+        view.view_class = cls
+        view.view_initkwargs = initkwargs
+        return view
 
     def get_excluded_fields(self):
         """Return effective excluded fields: base list plus any extra from subclasses."""
         base = list(self.base_excluded_fields)
         extra = [f for f in (self.excluded_fields or []) if f not in base]
+        request = getattr(self, "request", None)
+        if request is not None and hasattr(request, "session"):
+            excluded = base + extra
+            if request.session.get("show_all_companies", False):
+                # Company is shown only when "all companies" is enabled, even if
+                # the view lists it in excluded_fields.
+                return [f for f in excluded if f != "company"]
+            if "company" not in excluded:
+                return excluded + ["company"]
+            return excluded
         return base + extra
 
     def check_object_permission(self, request, obj):
@@ -162,36 +260,10 @@ class HorillaDetailSectionView(DetailView):
 
         Returns True if permission granted, False otherwise.
         """
-        user = request.user
-
-        # Automatically generate permissions from model meta
-        app_label = self.model._meta.app_label
-        model_name = self.model._meta.model_name
-        view_permission = f"{app_label}.view_{model_name}"
-        view_own_permission = f"{app_label}.view_own_{model_name}"
-
-        has_view_permission = user.has_perm(view_permission)
-        if has_view_permission:
-            return True
-
-        # Check if user is the owner (automatically detect from model's OWNER_FIELDS)
-        is_owner = False
-        owner_fields = getattr(self.model, "OWNER_FIELDS", [])
-
-        if owner_fields:
-            # Check against all owner fields defined in the model
-            for owner_field in owner_fields:
-                filter_kwargs = {owner_field: user, "pk": obj.pk}
-                if self.model.objects.filter(**filter_kwargs).exists():
-                    is_owner = True
-                    break
-
-        # If user is owner, check if they have view_own permission
-        if is_owner:
-            has_view_own_permission = user.has_perm(view_own_permission)
-            return has_view_own_permission
-
-        return False
+        # Same rule as every other tab of the record: global view permission,
+        # or view_own on a record the user (or a subordinate) owns, or a
+        # per-record grant such as an opportunity team role.
+        return check_record_access(request.user, obj)
 
     def get(self, request, *args, **kwargs):
         """
@@ -201,7 +273,7 @@ class HorillaDetailSectionView(DetailView):
             self.object = self.get_object()
         except Exception as e:
             messages.error(self.request, e)
-            return HttpResponse("<script>$('#reloadButton').click();</script>")
+            return ScriptResponse(reload=True)
 
         # Permission check
         if not self.check_object_permission(request, self.object):
@@ -221,22 +293,39 @@ class HorillaDetailSectionView(DetailView):
             excluded_fields.append(pipeline_field)
 
         if self.include_fields:
-            return [
-                (field.verbose_name, field.name)
+            fields_by_name = {
+                field.name: field
                 for field in self.model._meta.get_fields()
-                if field.name in self.include_fields
-                and field.name not in excluded_fields
-                and hasattr(field, "verbose_name")
+                if hasattr(field, "verbose_name")
+            }
+            return [
+                (fields_by_name[name].verbose_name, name)
+                for name in self.include_fields
+                if name in fields_by_name and name not in excluded_fields
             ]
         return [
             (field.verbose_name, field.name)
             for field in self.model._meta.get_fields()
-            if field.name not in excluded_fields and hasattr(field, "verbose_name")
+            if field.name not in excluded_fields
+            and hasattr(field, "verbose_name")
+            and getattr(field, "editable", True)
         ]
 
-    def get_context_data(self, **kwargs):
-        """Add body (with detail field visibility), header_fields, and related list data to context."""
-        context = super().get_context_data(**kwargs)
+    def prepare_include_fields(self):
+        """
+        Hook for subclasses to set ``self.include_fields`` from per-object state
+        (e.g. Activity varying it by ``activity_type``) before ``get_default_body()``
+        runs. Called both when rendering the Details tab and when building the
+        "Edit Details" bulk-edit form, so both stay in sync.
+        """
+
+    def get_effective_body(self):
+        """
+        Return the (verbose_name, field_name) body to render: saved
+        ``DetailFieldVisibility.details_fields`` for this ``detail_url_name`` if
+        present, otherwise ``self.body`` or the type-aware default body.
+        """
+        self.prepare_include_fields()
         body = self.body or self.get_default_body()
         detail_url_name = self.request.GET.get("detail_url_name")
         if detail_url_name:
@@ -255,11 +344,16 @@ class HorillaDetailSectionView(DetailView):
                         body.append((mf.verbose_name, str(fn)))
                     except FieldDoesNotExist:
                         pass
-        context["body"] = body
+        return body
+
+    def get_context_data(self, **kwargs):
+        """Add body (with detail field visibility), header_fields, and related list data to context."""
+        context = super().get_context_data(**kwargs)
+        context["body"] = self.get_effective_body()
         context["model_name"] = self.model._meta.model_name
         context["app_label"] = self.model._meta.app_label
         context["edit_field"] = self.edit_field
-        context["non_editable_fields"] = self.non_editable_fields
+        context["non_editable_fields"] = self.get_non_editable_fields()
 
         # field permissions context
         field_permissions = get_field_permissions_for_model(
@@ -270,4 +364,7 @@ class HorillaDetailSectionView(DetailView):
         pipeline_field = self.request.GET.get("pipeline_field")
         if pipeline_field:
             context["pipeline_field"] = pipeline_field
+        detail_url_name = self.request.GET.get("detail_url_name")
+        if detail_url_name:
+            context["detail_url_name"] = detail_url_name
         return context

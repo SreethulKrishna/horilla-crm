@@ -12,11 +12,11 @@ from drf_yasg.utils import swagger_auto_schema
 from rest_framework import permissions, viewsets
 from rest_framework.decorators import action
 
-from horilla.contrib.core.api.docs import BULK_DELETE_DOCS, BULK_UPDATE_DOCS
-from horilla.contrib.core.api.mixins import BulkOperationsMixin, SearchFilterMixin
+from horilla.api.docs import BULK_DELETE_DOCS, BULK_UPDATE_DOCS
+from horilla.api.mixins import BulkOperationsMixin, SearchFilterMixin
 
 # First party imports (Horilla)
-from horilla.contrib.core.api.permissions import IsCompanyMember
+from horilla.api.permissions import HorillaModelPermissions, IsCompanyMember
 
 # Local imports
 from ..models import ComponentCriteria, Dashboard, DashboardComponent, DashboardFolder
@@ -79,7 +79,12 @@ class DashboardFolderViewSet(
 
     queryset = DashboardFolder.objects.all()
     serializer_class = DashboardFolderSerializer
-    permission_classes = [permissions.IsAuthenticated, IsCompanyMember]
+    permission_classes = [
+        permissions.IsAuthenticated,
+        IsCompanyMember,
+        HorillaModelPermissions,
+    ]
+    scope_list_to_view_permission = True
 
     search_fields = [
         "name",
@@ -99,14 +104,17 @@ class DashboardFolderViewSet(
         operation_description=DASHBOARD_FOLDER_LIST_DOCS,
     )
     def list(self, request, *args, **kwargs):
+        """List dashboard folders with search and filter capabilities."""
         return super().list(request, *args, **kwargs)
 
     @swagger_auto_schema(operation_description=DASHBOARD_FOLDER_DETAIL_DOCS)
     def retrieve(self, request, *args, **kwargs):
+        """Retrieve a single dashboard folder."""
         return super().retrieve(request, *args, **kwargs)
 
     @swagger_auto_schema(operation_description=DASHBOARD_FOLDER_CREATE_DOCS)
     def create(self, request, *args, **kwargs):
+        """Create a new dashboard folder."""
         return super().create(request, *args, **kwargs)
 
     @swagger_auto_schema(
@@ -129,7 +137,12 @@ class DashboardViewSet(SearchFilterMixin, BulkOperationsMixin, viewsets.ModelVie
 
     queryset = Dashboard.objects.all()
     serializer_class = DashboardSerializer
-    permission_classes = [permissions.IsAuthenticated, IsCompanyMember]
+    permission_classes = [
+        permissions.IsAuthenticated,
+        IsCompanyMember,
+        HorillaModelPermissions,
+    ]
+    scope_list_to_view_permission = True
 
     search_fields = [
         "name",
@@ -151,14 +164,17 @@ class DashboardViewSet(SearchFilterMixin, BulkOperationsMixin, viewsets.ModelVie
         operation_description=DASHBOARD_LIST_DOCS,
     )
     def list(self, request, *args, **kwargs):
+        """List dashboards with search and filter capabilities."""
         return super().list(request, *args, **kwargs)
 
     @swagger_auto_schema(operation_description=DASHBOARD_DETAIL_DOCS)
     def retrieve(self, request, *args, **kwargs):
+        """Retrieve a single dashboard."""
         return super().retrieve(request, *args, **kwargs)
 
     @swagger_auto_schema(operation_description=DASHBOARD_CREATE_DOCS)
     def create(self, request, *args, **kwargs):
+        """Create a new dashboard."""
         return super().create(request, *args, **kwargs)
 
     @swagger_auto_schema(
@@ -183,7 +199,12 @@ class DashboardComponentViewSet(
 
     queryset = DashboardComponent.objects.all()
     serializer_class = DashboardComponentSerializer
-    permission_classes = [permissions.IsAuthenticated, IsCompanyMember]
+    permission_classes = [
+        permissions.IsAuthenticated,
+        IsCompanyMember,
+        HorillaModelPermissions,
+    ]
+    scope_list_to_view_permission = True
 
     search_fields = [
         "name",
@@ -209,14 +230,17 @@ class DashboardComponentViewSet(
         operation_description=DASHBOARD_COMPONENT_LIST_DOCS,
     )
     def list(self, request, *args, **kwargs):
+        """List dashboard components with search and filter capabilities."""
         return super().list(request, *args, **kwargs)
 
     @swagger_auto_schema(operation_description=DASHBOARD_COMPONENT_DETAIL_DOCS)
     def retrieve(self, request, *args, **kwargs):
+        """Retrieve a single dashboard component."""
         return super().retrieve(request, *args, **kwargs)
 
     @swagger_auto_schema(operation_description=DASHBOARD_COMPONENT_CREATE_DOCS)
     def create(self, request, *args, **kwargs):
+        """Create a new dashboard component."""
         return super().create(request, *args, **kwargs)
 
     @swagger_auto_schema(
@@ -241,7 +265,12 @@ class ComponentCriteriaViewSet(
 
     queryset = ComponentCriteria.objects.all()
     serializer_class = ComponentCriteriaSerializer
-    permission_classes = [permissions.IsAuthenticated, IsCompanyMember]
+    permission_classes = [
+        permissions.IsAuthenticated,
+        IsCompanyMember,
+        HorillaModelPermissions,
+    ]
+    scope_list_to_view_permission = True
 
     search_fields = [
         "field",
@@ -262,14 +291,17 @@ class ComponentCriteriaViewSet(
         operation_description=COMPONENT_CRITERIA_LIST_DOCS,
     )
     def list(self, request, *args, **kwargs):
+        """List component criteria with search and filter capabilities."""
         return super().list(request, *args, **kwargs)
 
     @swagger_auto_schema(operation_description=COMPONENT_CRITERIA_DETAIL_DOCS)
     def retrieve(self, request, *args, **kwargs):
+        """Retrieve a single component criteria record."""
         return super().retrieve(request, *args, **kwargs)
 
     @swagger_auto_schema(operation_description=COMPONENT_CRITERIA_CREATE_DOCS)
     def create(self, request, *args, **kwargs):
+        """Create a new component criteria record."""
         return super().create(request, *args, **kwargs)
 
     @swagger_auto_schema(

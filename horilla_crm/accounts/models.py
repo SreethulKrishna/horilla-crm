@@ -4,36 +4,29 @@ Models for managing accounts in the CRM system, including account details,
 
 # Third-party imports (Django)
 from django.conf import settings
-from django.db.models.signals import pre_save
 from django.dispatch import receiver
 
+# First party imports (Horilla)
 from horilla.apps import apps
 from horilla.contrib.core.models import HorillaCoreModel
 from horilla.contrib.utils.middlewares import _thread_local
-
-# First-party / Horilla imports
+from horilla.core.exceptions import ValidationError
 from horilla.db import models
+from horilla.db.models.signals import pre_save
 from horilla.urls import reverse_lazy
+from horilla.utils.choices import INDUSTRY_CHOICES, LEAD_SOURCE_CHOICES
 from horilla.utils.translation import gettext_lazy as _
 
-# First-party / Horilla apps
+# Local imports
 from horilla_crm.scoring_rules.utils import compute_score
 
 
 class Account(HorillaCoreModel):
     """Model representing a business account."""
 
-    ACCOUNT_SOURCE_CHOICES = [
-        ("website", _("Website")),
-        ("referral", _("Referral")),
-        ("event", _("Event")),
-        ("campaign", _("Campaign")),
-        ("phone", _("Phone")),
-        ("email", _("Email")),
-        ("social media", _("Social Media")),
-        ("partner", _("Partner")),
-        ("other", _("Other")),
-    ]
+    IMPORT_MATCH_FIELDS = "name"
+
+    ACCOUNT_SOURCE_CHOICES = LEAD_SOURCE_CHOICES
 
     ACCOUNT_TYPE_CHOICES = [
         ("prospect", _("Prospect")),
@@ -45,17 +38,7 @@ class Account(HorillaCoreModel):
         ("other", _("Other")),
     ]
 
-    INDUSTRY_CHOICES = [
-        ("finance", _("Finance")),
-        ("healthcare", _("Healthcare")),
-        ("manufacturing", _("Manufacturing")),
-        ("agriculture", _("Agriculture")),
-        ("construction", _("Construction")),
-        ("banking", _("Banking")),
-        ("education", _("Education")),
-        ("insurance", _("Insurance")),
-        ("other", _("Other")),
-    ]
+    INDUSTRY_CHOICES = INDUSTRY_CHOICES
 
     OWNERSHIP_CHOICES = [
         ("public", _("Public")),
@@ -143,7 +126,9 @@ class Account(HorillaCoreModel):
     number_of_employees = models.IntegerField(
         null=True, blank=True, verbose_name=_("Number of Employees")
     )
-    phone = models.CharField(max_length=40, blank=True, verbose_name=_("Phone"))
+    contact_number = models.CharField(
+        max_length=40, blank=True, verbose_name=_("Contact Number")
+    )
     fax = models.CharField(max_length=40, blank=True, verbose_name=_("Fax"))
     website = models.URLField(max_length=255, blank=True, verbose_name=_("Website"))
     operating_hours = models.CharField(
@@ -160,7 +145,55 @@ class Account(HorillaCoreModel):
 
     OWNER_FIELDS = ["account_owner"]
 
+    def get_history_sources(self):
+        """
+        Converted leads whose activities, notes and emails also show here: the ones
+        that became one of this account's contacts or opportunities.
+        """
+        from horilla.db.models import Q
+
+        lead_model = apps.get_model("leads", "Lead")
+        return list(
+            lead_model.objects.filter(
+                Q(converted_opportunity__account=self)
+                | Q(converted_contact__account_relationships__account=self)
+            ).distinct()
+        )
+
     CURRENCY_FIELDS = ["annual_revenue"]
+
+    # Icons shown beside values on kanban and card views
+    FIELD_ICONS = {
+        "account_owner": "fa-user-tie",
+        "contact_number": "fa-phone",
+        "account_source": "fa-bullseye",
+        "industry": "fa-industry",
+        "annual_revenue": "fa-money-bill-wave",
+        "name": "fa-building",
+        "account_number": "fa-hashtag",
+        "account_type": "fa-tag",
+        "site": "fa-location-dot",
+        "billing_city": "fa-city",
+        "billing_state": "fa-location-dot",
+        "billing_district": "fa-map",
+        "billing_zip": "fa-location-dot",
+        "shipping_city": "fa-city",
+        "shipping_state": "fa-location-dot",
+        "shipping_district": "fa-map",
+        "shipping_zip": "fa-location-dot",
+        "is_customer_portal": "fa-door-open",
+        "customer_priority": "fa-flag",
+        "parent_account": "fa-sitemap",
+        "is_partner": "fa-handshake",
+        "description": "fa-align-left",
+        "number_of_employees": "fa-users",
+        "fax": "fa-fax",
+        "website": "fa-globe",
+        "operating_hours": "fa-clock",
+        "ownership": "fa-briefcase",
+        "rating": "fa-star",
+        "account_score": "fa-star",
+    }
 
     class Meta:
         """Meta options for the Account model."""
@@ -168,11 +201,43 @@ class Account(HorillaCoreModel):
         verbose_name = _("Account")
         verbose_name_plural = _("Accounts")
 
+    def clean(self):
+        """Validate that parent_account does not create a circular hierarchy."""
+        if self.parent_account_id:
+            ancestor = self.parent_account
+            while ancestor is not None:
+                if ancestor.pk == self.pk:
+                    raise ValidationError(
+                        {
+                            "parent_account": _(
+                                "Invalid parent account. This relationship would create a circular hierarchy."
+                            )
+                        }
+                    )
+                ancestor = ancestor.parent_account
+
+    def save(self, *args, **kwargs):
+        if self.parent_account_id:
+            ancestor = self.parent_account
+            visited = set()
+            while ancestor is not None:
+                if ancestor.pk in visited or ancestor.pk == self.pk:
+                    raise ValidationError(
+                        _(
+                            "Invalid parent account. This relationship would create a circular hierarchy."
+                        )
+                    )
+                visited.add(ancestor.pk)
+                ancestor = ancestor.parent_account
+        super().save(*args, **kwargs)
+
     def get_edit_url(self):
         """
         This method to get edit url
         """
-        return reverse_lazy("accounts:account_edit_form_view", kwargs={"pk": self.pk})
+        return reverse_lazy(
+            "accounts:account_single_edit_form_view", kwargs={"pk": self.pk}
+        )
 
     def get_duplicate_url(self):
         """
@@ -319,6 +384,25 @@ class PartnerAccountRelationship(HorillaCoreModel):
 
     def __str__(self):
         return f"{self.account} ({self.role})"
+
+    # No owner of its own: ``*_own_`` permissions follow the parent
+    # ``account`` record (its owner and its granted access).
+    @classmethod
+    def granted_access_filter(cls, user, action):
+        """Q matching records whose parent account the user may access."""
+        from horilla.contrib.generics.views.helpers.queryset_utils import (
+            parent_granted_access_filter,
+        )
+
+        return parent_granted_access_filter(cls, "account", user, action)
+
+    def has_granted_access(self, user, action):
+        """True if the user may access the parent account."""
+        from horilla.contrib.generics.views.helpers.queryset_utils import (
+            parent_has_granted_access,
+        )
+
+        return parent_has_granted_access(self, "account", user, action)
 
     def get_account_partner(self):
         """

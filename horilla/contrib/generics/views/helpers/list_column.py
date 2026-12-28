@@ -6,34 +6,65 @@ Utilities and views for resolving default columns and column visibility selectio
 
 # Standard library imports
 import inspect
+import json
 import logging
 import re
 from urllib.parse import urlparse
 
 # Third-party imports (Django)
-from django.contrib.auth.mixins import LoginRequiredMixin
+from django.contrib import messages
 from django.core.cache import cache
+from django.core.exceptions import FieldDoesNotExist
 from django.db.models.fields import Field
-from django.template import Context, Template
 from django.utils import translation
 from django.utils.encoding import force_str
-from django.views import View
-from django.views.generic import FormView
+
+from horilla.apps import apps
 
 # First party imports (Horilla)
-from horilla.apps import apps
+from horilla.auth.mixins import LoginRequiredMixin
 from horilla.contrib.core.models import ListColumnVisibility
 from horilla.contrib.core.utils import filter_hidden_fields
-from horilla.http import HttpResponse, JsonResponse
+from horilla.urls import reverse
 from horilla.utils.decorators import htmx_required, method_decorator
 from horilla.utils.translation import gettext_lazy as _
-
-from ...forms import ColumnSelectionForm
+from horilla.web import ScriptResponse
 
 # Local imports
 from ..list import HorillaListView
+from .detail_field import FieldSelectorView
 
 logger = logging.getLogger(__name__)
+
+
+def _get_path_context(request):
+    """Return the path context string used as a key for column visibility lookups.
+
+    Prefers HX-Current-URL (the real browser URL during HTMX requests) over
+    HTTP_REFERER so that modals opened from navbar/sub-views still resolve to
+    the correct page context.
+    """
+    hx_current = request.headers.get("HX-Current-URL", "")
+    url = hx_current or request.META.get("HTTP_REFERER", "")
+    path_context = urlparse(url).path.strip("/").replace("/", "_")
+    return re.sub(r"_\d+$", "", path_context)
+
+
+def _get_generic_fk_component_fields(model):
+    """Return the ct_field/fk_field names backing any GenericForeignKey on model.
+
+    These (e.g. content_type/object_id) are implementation details of a GFK
+    like related_object and shouldn't be offered as separate columns when the
+    GFK itself is already a selectable field.
+    """
+    component_fields = set()
+    for f in model._meta.get_fields():
+        ct_field = getattr(f, "ct_field", None)
+        fk_field = getattr(f, "fk_field", None)
+        if ct_field and fk_field:
+            component_fields.add(ct_field)
+            component_fields.add(fk_field)
+    return component_fields
 
 
 def get_default_columns_from_view(url_name, app_label, model_name, request):
@@ -102,13 +133,10 @@ def get_default_columns_from_view(url_name, app_label, model_name, request):
         # Check if it's a HorillaListView and has columns defined
         if issubclass(view_class, HorillaListView):
             try:
-                model = apps.get_model(app_label=app_label, model_name=model_name)
+                apps.get_model(app_label=app_label, model_name=model_name)
 
-                # Get columns from the view class
-                # Columns might be defined as class attribute
                 if hasattr(view_class, "columns") and view_class.columns:
                     columns = view_class.columns
-                    # Extract field names from columns
                     default_field_names = []
                     for col in columns:
                         if isinstance(col, (list, tuple)) and len(col) >= 2:
@@ -123,54 +151,259 @@ def get_default_columns_from_view(url_name, app_label, model_name, request):
         logger.debug("Error resolving URL name %s: %s", url_name, str(e))
         return None
 
+
+def _resolve_list_view_class(url_name):
+    """Resolve a url_name to its HorillaListView subclass, or None."""
+    try:
+        from horilla.urls import get_resolver
+
+        resolver = get_resolver()
+        if ":" in url_name:
+            app_name, pattern_name = url_name.split(":", 1)
+        else:
+            pattern_name = url_name
+            app_name = None
+
+        def _find(patterns, name, app):
+            for p in patterns:
+                if getattr(p, "name", None) == name:
+                    if app is None or getattr(p, "app_name", None) == app:
+                        return getattr(p, "callback", None)
+                if hasattr(p, "url_patterns"):
+                    r = _find(p.url_patterns, name, app)
+                    if r:
+                        return r
+            return None
+
+        view_func = _find(resolver.url_patterns, pattern_name, app_name)
+        if not view_func:
+            return None
+        view_class = getattr(view_func, "view_class", None) or getattr(
+            view_func, "cls", None
+        )
+        if not view_class or not issubclass(view_class, HorillaListView):
+            return None
+        return view_class
+    except Exception as e:
+        logger.debug("Error resolving view class for %s: %s", url_name, str(e))
+        return None
+
+
+def get_view_exclude_columns(url_name):
+    """Return the resolved view's declared ``exclude_columns``, or an empty list.
+
+    Lets any HorillaListView scope down the model-field fallback in the column
+    selector (e.g. a shared model backing several distinct sub-types) using the
+    same ``exclude_columns`` attribute it already uses for auto-generated columns.
+    """
+    view_class = _resolve_list_view_class(url_name)
+    if view_class is None:
+        return []
+    return list(getattr(view_class, "exclude_columns", None) or [])
+
+
+def get_view_columns(url_name, app_label, model_name):
+    """Return the full [[label, field_name], ...] column list from a view class.
+
+    Used to populate the column selector with the view-defined columns (including
+    method-based columns like status_col, related_object) that don't exist on the
+    model's _meta field list.
+    """
+    try:
+        view_class = _resolve_list_view_class(url_name)
+        if view_class is None:
+            return None
+        columns = getattr(view_class, "columns", None)
+        if not columns:
+            return None
+
+        model = None
+        try:
+            model = apps.get_model(app_label=app_label, model_name=model_name)
+        except Exception:
+            model = None
+
+        def _resolve_verbose_name(name):
+            """Look up a field's verbose_name, unwrapping get_x_display first."""
+            if model is None:
+                return None
+            lookup_name = name
+            if lookup_name.startswith("get_") and lookup_name.endswith("_display"):
+                lookup_name = lookup_name[len("get_") : -len("_display")]
+            try:
+                field = model._meta.get_field(lookup_name)
+                return force_str(field.verbose_name)
+            except Exception:
+                return None
+
+        result = []
+        # Force English so the stored label is the stable key {% trans %}
+        # re-translates at render time, not whatever language is active now.
+        with translation.override("en"):
+            for col in columns:
+                if isinstance(col, (list, tuple)) and len(col) >= 2:
+                    # col[0] is often the underlying field name (snake_case),
+                    # not a real display label (e.g. ("status", "status_col")).
+                    # Resolve it to the model field's verbose_name when it
+                    # matches one; otherwise keep the tuple's own label as-is.
+                    label = col[0]
+                    if isinstance(label, str) and label == label.lower():
+                        verbose_name = _resolve_verbose_name(label)
+                        if verbose_name is not None:
+                            label = verbose_name
+                    result.append([force_str(label), col[1]])
+                elif isinstance(col, str):
+                    verbose_name = _resolve_verbose_name(col)
+                    if verbose_name is None:
+                        verbose_name = col.replace("_", " ").title()
+                    result.append([verbose_name, col])
+        return result
+    except Exception as e:
+        logger.debug("Error in get_view_columns for %s: %s", url_name, str(e))
+        return None
+
     return None
 
 
 @method_decorator(htmx_required, name="dispatch")
-class ListColumnSelectFormView(LoginRequiredMixin, FormView):
-    """View for selecting and adding columns to list views."""
+class ListColumnSelectFormView(FieldSelectorView):
+    """Pick and order the columns of a list view.
 
-    template_name = "add_column_to_list.html"
-    form_class = ColumnSelectionForm
+    Built on :class:`FieldSelectorView` (model lookup, save/reset routing and the
+    shared modal). The saved selection lives in ``ListColumnVisibility``, keyed by
+    URL name and page context, and also records which custom columns were removed.
+    The reset route is this same view mounted with ``reset_only=True``.
+    """
 
-    def get_form_kwargs(self):
-        """Pass model, app_label, path_context, user, and url_name to the column selection form."""
-        kwargs = super().get_form_kwargs()
-        app_label = self.request.POST.get(
-            "app_label", self.request.GET.get("app_label")
-        )
-        model_name = self.request.POST.get(
-            "model_name", self.request.GET.get("model_name")
-        )
-        url_name = self.request.POST.get("url_name", self.request.GET.get("url_name"))
+    template_name = "field_selector_modal.html"
+    # (get_context_data rebinds ``_`` locally, so the title is set here.)
+    modal_title = _("List Fields")
+    selector_url_name = "generics:column_selector"
+
+    def dispatch(self, request, *args, **kwargs):
+        """Require view permission before configuring related-list columns."""
+        url_name = request.POST.get("url_name", request.GET.get("url_name"))
+        if url_name == "related_list_content":
+            app_label = request.POST.get("app_label", request.GET.get("app_label"))
+            model_name = request.POST.get("model_name", request.GET.get("model_name"))
+            if app_label and model_name:
+                user = request.user
+                if not user.is_superuser and not user.has_perm(
+                    f"{app_label}.view_{model_name.lower()}"
+                ):
+                    messages.error(
+                        request,
+                        _(
+                            "You don't have permission to configure columns for this list."
+                        ),
+                    )
+                    return ScriptResponse(msgs=True, reload=True, close=True)
+        return super().dispatch(request, *args, **kwargs)
+
+    def _load_scope(self, data):
+        super()._load_scope(data)
+        self.path_context = _get_path_context(self.request)
+
+    def _saved_row(self, request, model):
+        """The user's saved ``ListColumnVisibility`` for this list, or ``None``."""
+        return ListColumnVisibility.all_objects.filter(
+            user=request.user,
+            app_label=model._meta.app_label,
+            model_name=self._scope_model_name,
+            context=self.path_context,
+            url_name=self.url_name,
+        ).first()
+
+    @property
+    def _scope_model_name(self):
+        """Model name as posted (``ListColumnVisibility`` rows are keyed by it)."""
+        data = self.request.POST if self.request.method == "POST" else self.request.GET
+        model_name = data.get("model_name")
         model_name = model_name.strip('"') if model_name else model_name
         if model_name and "." in model_name:
             model_name = model_name.split(".")[-1]
+        return model_name
 
-        path_context = (
-            urlparse(self.request.META.get("HTTP_REFERER", ""))
-            .path.strip("/")
-            .replace("/", "_")
+    def _build_all_fields(self, model, app_label, model_name, url_name):
+        """Every selectable ``[label, name]`` the user may see, plus the model-field fallback.
+
+        Returns ``(all_fields, model_fields, view_exclude_columns)``.
+        """
+        instance = model()
+        generic_fk_component_fields = _get_generic_fk_component_fields(model)
+        # A view's exclude_columns scopes down the model-field fallback below, so
+        # a model shared by several distinct list views (e.g. one view per
+        # sub-type) only offers the fields relevant to it.
+        view_exclude_columns = (
+            set(get_view_exclude_columns(url_name)) if url_name else set()
         )
-        path_context = re.sub(r"_\d+$", "", path_context)
-        user = self.request.user
+        model_fields = [
+            [
+                force_str(f.verbose_name or f.name.title()),
+                (
+                    f.name
+                    if not getattr(f, "choices", None)
+                    else f"get_{f.name}_display"
+                ),
+            ]
+            for f in model._meta.get_fields()
+            if isinstance(f, Field)
+            and f.name not in ["history"]
+            and f.name not in generic_fk_component_fields
+            and f.name not in view_exclude_columns
+        ]
+        all_fields = (
+            getattr(instance, "columns", model_fields)
+            if hasattr(instance, "columns")
+            else model_fields
+        )
 
-        if app_label and model_name and url_name:
-            try:
-                model = apps.get_model(app_label=app_label, model_name=model_name)
-                kwargs["model"] = model
-                kwargs["app_label"] = app_label
-                kwargs["path_context"] = path_context
-                kwargs["user"] = user
-                kwargs["model_name"] = model_name
-                kwargs["url_name"] = url_name
-            except LookupError:
-                self.form_error = "Invalid model specified."
-        return kwargs
+        # Put the view's declared columns first (they're what the list is built
+        # around), but still fall back to the full model field list so fields
+        # outside the view's default columns remain selectable.
+        if url_name:
+            view_cols = get_view_columns(url_name, app_label, model_name)
+            if view_cols:
+                seen_field_names = {
+                    f[1]
+                    for f in view_cols
+                    if isinstance(f, (list, tuple)) and len(f) >= 2
+                }
+                # A view column (e.g. status_col) can carry the same label as the
+                # model field it customizes (e.g. Status from a get_x_display
+                # fallback). The view's column is authoritative for display, so
+                # drop the model-derived entry instead of listing both.
+                seen_labels = {
+                    force_str(f[0]).strip().casefold()
+                    for f in view_cols
+                    if isinstance(f, (list, tuple)) and len(f) >= 2
+                }
+                all_fields = list(view_cols) + [
+                    f
+                    for f in model_fields
+                    if isinstance(f, (list, tuple))
+                    and len(f) >= 2
+                    and f[1] not in seen_field_names
+                    and force_str(f[0]).strip().casefold() not in seen_labels
+                ]
+
+        # Drop fields the user may not see.
+        if all_fields:
+            field_names = [
+                f[1] for f in all_fields if isinstance(f, (list, tuple)) and len(f) >= 2
+            ]
+            allowed_names = filter_hidden_fields(self.request.user, model, field_names)
+            all_fields = [
+                f
+                for f in all_fields
+                if (f[1] if isinstance(f, (list, tuple)) and len(f) >= 2 else None)
+                in allowed_names
+            ]
+        return all_fields, model_fields, view_exclude_columns
 
     def get_context_data(self, **kwargs):
         """Add app_label, model_name, url_name, path_context, and column visibility data to context."""
-        context = super().get_context_data(**kwargs)
+        context = {"view": self}
         app_label = self.request.GET.get(
             "app_label", self.request.POST.get("app_label")
         )
@@ -182,12 +415,7 @@ class ListColumnSelectFormView(LoginRequiredMixin, FormView):
         model_name = model_name.strip('"') if model_name else model_name
         if model_name and "." in model_name:
             model_name = model_name.split(".")[-1]
-        path_context = (
-            urlparse(self.request.META.get("HTTP_REFERER", ""))
-            .path.strip("/")
-            .replace("/", "_")
-        )
-        path_context = re.sub(r"_\d+$", "", path_context)
+        path_context = _get_path_context(self.request)
         context["app_label"] = app_label
         context["model_name"] = model_name
         context["url_name"] = url_name
@@ -197,54 +425,14 @@ class ListColumnSelectFormView(LoginRequiredMixin, FormView):
         removed_custom_field_lists = []
         visibility = None
         model = None
+        view_exclude_columns = set()
 
         if app_label and model_name:
             try:
                 model = apps.get_model(app_label=app_label, model_name=model_name)
-                instance = model()
-                model_fields = [
-                    [
-                        force_str(f.verbose_name or f.name.title()),
-                        (
-                            f.name
-                            if not getattr(f, "choices", None)
-                            else f"get_{f.name}_display"
-                        ),
-                    ]
-                    for f in model._meta.get_fields()
-                    if isinstance(f, Field) and f.name not in ["history"]
-                ]
-                all_fields = (
-                    getattr(instance, "columns", model_fields)
-                    if hasattr(instance, "columns")
-                    else model_fields
+                all_fields, _model_fields, view_exclude_columns = (
+                    self._build_all_fields(model, app_label, model_name, url_name)
                 )
-
-                # Filter out hidden fields based on field permissions
-                if all_fields:
-                    field_names = [
-                        f[1]
-                        for f in all_fields
-                        if isinstance(f, (list, tuple)) and len(f) >= 2
-                    ]
-
-                    # filter_hidden_fields now handles display methods internally
-                    visible_field_names_from_perms = filter_hidden_fields(
-                        self.request.user, model, field_names
-                    )
-
-                    # Filter all_fields - only keep fields that are visible
-                    filtered_all_fields = []
-                    for f in all_fields:
-                        field_name = (
-                            f[1]
-                            if isinstance(f, (list, tuple)) and len(f) >= 2
-                            else None
-                        )
-                        if field_name and field_name in visible_field_names_from_perms:
-                            filtered_all_fields.append(f)
-
-                    all_fields = filtered_all_fields
 
                 session_key = (
                     f"visible_fields_{app_label}_{model_name}_{path_context}_{url_name}"
@@ -280,6 +468,28 @@ class ListColumnSelectFormView(LoginRequiredMixin, FormView):
 
                     # Get removed_custom_field_lists and filter hidden fields
                     removed_custom_field_lists = visibility.removed_custom_fields or []
+                else:
+                    # No saved record — populate visible_fields from the view's default columns
+                    if url_name:
+                        default_field_names = get_default_columns_from_view(
+                            url_name, app_label, model_name, self.request
+                        )
+                        if default_field_names:
+                            all_fields_map = {
+                                f[1]: f[0]
+                                for f in all_fields
+                                if isinstance(f, (list, tuple)) and len(f) >= 2
+                            }
+                            visible_fields = [
+                                [
+                                    all_fields_map.get(
+                                        fn, fn.replace("_", " ").title()
+                                    ),
+                                    fn,
+                                ]
+                                for fn in default_field_names
+                                if fn in all_fields_map
+                            ]
                     # Filter out hidden fields from removed_custom_field_lists
                     if removed_custom_field_lists:
                         removed_field_names = [
@@ -308,13 +518,78 @@ class ListColumnSelectFormView(LoginRequiredMixin, FormView):
             except LookupError:
                 context["error"] = "Invalid model specified."
 
+        # Keep the selector in sync with the list view's company-column handling
+        # (see HorillaListColumnMixin._add_company_column_if_needed): the company
+        # column is only shown when "all companies" is enabled.
+        company_names = ("company", "company__name")
+        if model:
+            if self.request.session.get("show_all_companies", False):
+                try:
+                    company_field = model._meta.get_field("company")
+                except FieldDoesNotExist:
+                    company_field = None
+                if company_field is not None and url_name:
+                    has_company = any(
+                        isinstance(f, (list, tuple))
+                        and len(f) >= 2
+                        and f[1] in company_names
+                        for f in visible_fields
+                    )
+                    company_removed = any(
+                        isinstance(f, (list, tuple))
+                        and len(f) >= 2
+                        and f[1] == "company__name"
+                        for f in removed_custom_field_lists
+                    )
+                    if (
+                        not has_company
+                        and not company_removed
+                        and "company" not in view_exclude_columns
+                    ):
+                        visible_fields = list(visible_fields) + [
+                            [
+                                force_str(
+                                    getattr(company_field, "verbose_name", "Company")
+                                ),
+                                "company__name",
+                            ]
+                        ]
+            else:
+                visible_fields = [
+                    f
+                    for f in visible_fields
+                    if not (
+                        isinstance(f, (list, tuple))
+                        and len(f) >= 2
+                        and f[1] in company_names
+                    )
+                ]
+                all_fields = [
+                    f
+                    for f in all_fields
+                    if not (
+                        isinstance(f, (list, tuple))
+                        and len(f) >= 2
+                        and f[1] in company_names
+                    )
+                ]
+                removed_custom_field_lists = [
+                    f
+                    for f in removed_custom_field_lists
+                    if not (
+                        isinstance(f, (list, tuple))
+                        and len(f) >= 2
+                        and f[1] in company_names
+                    )
+                ]
+
         context["visible_fields"] = visible_fields
 
         visible_field_names = [
             f[1] if isinstance(f, (list, tuple)) and len(f) >= 2 else f
             for f in visible_fields
         ]
-        # For choice fields: view/store uses raw name (e.g. lead_source) but all_fields
+        # For choice fields: view/store uses raw name (e.g. role) but all_fields
         # uses get_x_display; treat both as visible so the field does not appear in both panels
         visible_field_names_set = set(visible_field_names)
         for name in visible_field_names:
@@ -329,16 +604,27 @@ class ListColumnSelectFormView(LoginRequiredMixin, FormView):
             if isinstance(field_name, (list, tuple)) and len(field_name) >= 2:
                 field_name = field_name[1]
             if "__" in str(field_name):
-                parent_field = str(field_name).split("__")[0]
+                parent_field = str(field_name).split("__", maxsplit=1)[0]
                 related_field_parents.add(parent_field)
-        exclude_fields = self.request.GET.get("exclude")
+        exclude_fields = self.request.GET.get("exclude") or self.request.POST.get(
+            "exclude"
+        )
         exclude_fields_list = exclude_fields.split(",") if exclude_fields else []
         context["exclude_fields"] = exclude_fields
         sensitive_fields = ["id", "additional_info"]
 
         # Build available_fields - all_fields and removed_custom_field_lists are already filtered for hidden fields
-        # But do one final check to ensure no hidden fields slip through
-        combined_fields = all_fields + removed_custom_field_lists
+        # But do one final check to ensure no hidden fields slip through.
+        # A removed view column (e.g. status_col) is also in all_fields; list it once.
+        all_field_names = {
+            f[1] for f in all_fields if isinstance(f, (list, tuple)) and len(f) >= 2
+        }
+        combined_fields = all_fields + [
+            f
+            for f in removed_custom_field_lists
+            if (f[1] if isinstance(f, (list, tuple)) and len(f) >= 2 else f)
+            not in all_field_names
+        ]
 
         if model and combined_fields:
             # Final safety check: filter hidden fields one more time
@@ -423,263 +709,159 @@ class ListColumnSelectFormView(LoginRequiredMixin, FormView):
 
         context["has_custom_visibility"] = has_custom_visibility
 
-        if hasattr(self, "form_error"):
-            context["error"] = self.form_error
+        # The generic field picker takes (label, name, icon, slot) rows and its
+        # post/reset targets from the context.
+        for key in ("visible_fields", "available_fields"):
+            context[key] = [
+                [f[0], f[1], "", ""]
+                for f in context.get(key, [])
+                if isinstance(f, (list, tuple)) and len(f) >= 2
+            ]
+        context.update(
+            {
+                "modal_title": self.modal_title,
+                "selector_url": reverse("generics:column_selector"),
+                "form_target": "#fieldSelectorForm",
+                "form_swap": "outerHTML",
+                "model_name_value": f"{app_label}.{model_name}",
+                "reset_url": reverse("generics:reset_columns_to_default"),
+                "reset_vals": json.dumps(
+                    {
+                        "app_label": app_label,
+                        "model_name": f"{app_label}.{model_name}",
+                        "url_name": url_name,
+                    }
+                ),
+            }
+        )
         return context
 
-    def form_valid(self, form):
-        """Save selected visible columns and return JSON/HTMX response."""
+    def _clean_selection(self, request, model, names):
+        """Label the posted column names, keeping ones outside the model's own fields.
+
+        Unlike the other selectors this does not drop names missing from the
+        selectable fields: view columns and custom (``cf_*``) columns are valid too.
+        """
         with translation.override("en"):
-            app_label = self.request.POST.get("app_label")
-            model_name = self.request.POST.get("model_name")
-            url_name = self.request.POST.get("url_name")
-            if model_name and "." in model_name:
-                model_name = model_name.split(".")[-1]
-            field_names = self.request.POST.getlist("visible_fields")
-
-            if not app_label or not model_name:
-                return JsonResponse(
-                    {
-                        "status": "error",
-                        "message": "Missing app_label or model_name",
-                        "htmx": '<div id="error-message">Missing app_label or model_name</div>',
-                    }
-                )
-
-            path_context = (
-                urlparse(self.request.META.get("HTTP_REFERER", ""))
-                .path.strip("/")
-                .replace("/", "_")
+            app_label = model._meta.app_label
+            model_name = self._scope_model_name
+            if names:
+                names = filter_hidden_fields(request.user, model, names)
+            all_fields, model_fields, _view_excluded = self._build_all_fields(
+                model, app_label, model_name, self.url_name
             )
-            path_context = re.sub(r"_\d+$", "", path_context)
-            try:
-                model = apps.get_model(app_label=app_label, model_name=model_name)
-
-                # Filter out hidden fields from field_names before processing
-                if field_names:
-                    field_names = filter_hidden_fields(
-                        self.request.user, model, field_names
-                    )
-                instance = model()
-                model_fields = [
-                    [
-                        force_str(f.verbose_name or f.name.title()),
-                        (
-                            f.name
-                            if not getattr(f, "choices", None)
-                            else f"get_{f.name}_display"
-                        ),
-                    ]
-                    for f in model._meta.get_fields()
-                    if isinstance(f, Field) and f.name not in ["history"]
-                ]
-                all_fields = (
-                    getattr(instance, "columns", model_fields)
-                    if hasattr(instance, "columns")
-                    else model_fields
-                )
-
-                # Filter out hidden fields based on field permissions
-                if all_fields:
-                    field_names_list = [
-                        f[1]
-                        for f in all_fields
-                        if isinstance(f, (list, tuple)) and len(f) >= 2
-                    ]
-                    visible_field_names_from_perms = filter_hidden_fields(
-                        self.request.user, model, field_names_list
-                    )
-                    all_fields = [
-                        f
-                        for f in all_fields
-                        if (
-                            f[1]
-                            if isinstance(f, (list, tuple)) and len(f) >= 2
-                            else None
-                        )
-                        in visible_field_names_from_perms
-                    ]
-
-                all_field_names = {item[1] for item in all_fields}
-                visibility = ListColumnVisibility.all_objects.filter(
-                    user=self.request.user,
-                    app_label=app_label,
-                    model_name=model_name,
-                    context=path_context,
-                    url_name=url_name,
-                ).first()
-                custom_fields = []
-                if visibility:
-                    visible_fields_from_db = visibility.visible_fields
-                    # Filter visible_fields from DB to exclude hidden fields
-                    if visible_fields_from_db:
-                        visible_field_names_list = [
-                            f[1] if isinstance(f, (list, tuple)) and len(f) >= 2 else f
-                            for f in visible_fields_from_db
-                        ]
-                        visible_field_names_from_perms = filter_hidden_fields(
-                            self.request.user, model, visible_field_names_list
-                        )
-                        visible_fields_from_db = [
-                            f
-                            for f in visible_fields_from_db
-                            if (
-                                f[1]
-                                if isinstance(f, (list, tuple)) and len(f) >= 2
-                                else f
-                            )
-                            in visible_field_names_from_perms
-                        ]
-
-                    for display_name, field_name in visible_fields_from_db:
-                        if field_name not in all_field_names and field_name not in [
-                            f[1]
-                            for f in model_fields
-                            if isinstance(f, (list, tuple)) and len(f) >= 2
-                        ]:
-                            custom_fields.append([display_name, field_name])
-                all_fields = all_fields + custom_fields
-                verbose_name_map = {f[1]: f[0] for f in all_fields}
-
-                # Include removed custom fields in the verbose name map to preserve original display names
-                removed_custom_field_lists = (
-                    visibility.removed_custom_fields if visibility else []
-                )
-                # Filter out hidden fields from removed_custom_field_lists
-                if removed_custom_field_lists:
-                    removed_field_names = [
+            all_field_names = {item[1] for item in all_fields}
+            visibility = self._saved_row(request, model)
+            custom_fields = []
+            if visibility:
+                saved = visibility.visible_fields
+                if saved:
+                    saved_names = [
                         f[1] if isinstance(f, (list, tuple)) and len(f) >= 2 else f
-                        for f in removed_custom_field_lists
+                        for f in saved
                     ]
-                    visible_removed_field_names = filter_hidden_fields(
-                        self.request.user, model, removed_field_names
-                    )
-                    removed_custom_field_lists = [
+                    allowed = filter_hidden_fields(request.user, model, saved_names)
+                    saved = [
                         f
-                        for f in removed_custom_field_lists
+                        for f in saved
                         if (f[1] if isinstance(f, (list, tuple)) and len(f) >= 2 else f)
-                        in visible_removed_field_names
+                        in allowed
                     ]
-
-                for display_name, field_name in removed_custom_field_lists:
-                    verbose_name_map[field_name] = display_name
-
-                model_field_names = {
-                    f.name for f in model._meta.get_fields() if isinstance(f, Field)
-                }
-
-                visible_fields = [
-                    [force_str(verbose_name_map.get(f, f.replace("_", " ").title())), f]
-                    for f in field_names
-                ]
-
-                previous_visible_fields = (
-                    visibility.visible_fields if visibility else []
-                )
-                previous_non_model_fields = [
+                model_field_names_list = [
                     f[1]
-                    for f in previous_visible_fields
-                    if f[1] not in model_field_names and not f[1].startswith("get_")
+                    for f in model_fields
+                    if isinstance(f, (list, tuple)) and len(f) >= 2
                 ]
-                removed_non_model_fields = [
-                    [force_str(verbose_name_map.get(f, f.replace("_", " ").title())), f]
-                    for f in previous_non_model_fields
-                    if f not in field_names
-                ]
-
-                existing_removed = (
-                    visibility.removed_custom_fields if visibility else []
-                )
-                # Only add to removed_custom_fields if not already there
-                for removed_field in removed_non_model_fields:
-                    if not any(
-                        existing[1] == removed_field[1] for existing in existing_removed
+                for display_name, field_name in saved:
+                    if (
+                        field_name not in all_field_names
+                        and field_name not in model_field_names_list
                     ):
-                        existing_removed.append(removed_field)
+                        custom_fields.append([display_name, field_name])
+            all_fields = all_fields + custom_fields
+            verbose_name_map = {f[1]: f[0] for f in all_fields}
 
-                # Remove fields from removed_custom_fields if they're being added back
-                updated_removed_custom_fields = [
-                    field for field in existing_removed if field[1] not in field_names
+            # Removed custom fields keep their original display names.
+            removed = visibility.removed_custom_fields if visibility else []
+            if removed:
+                removed_names = [
+                    f[1] if isinstance(f, (list, tuple)) and len(f) >= 2 else f
+                    for f in removed
                 ]
-
-                session_key = (
-                    f"visible_fields_{app_label}_{model_name}_{path_context}_{url_name}"
+                allowed_removed = filter_hidden_fields(
+                    request.user, model, removed_names
                 )
-                self.request.session[session_key] = field_names
-                self.request.session.modified = True
+                removed = [
+                    f
+                    for f in removed
+                    if (f[1] if isinstance(f, (list, tuple)) and len(f) >= 2 else f)
+                    in allowed_removed
+                ]
+            for display_name, field_name in removed:
+                verbose_name_map[field_name] = display_name
 
-                ListColumnVisibility.all_objects.filter(
-                    user=self.request.user,
-                    app_label=app_label,
-                    model_name=model_name,
-                    context=path_context,
-                    url_name=url_name,
-                ).delete()
-                ListColumnVisibility.all_objects.create(
-                    user=self.request.user,
-                    app_label=app_label,
-                    model_name=model_name,
-                    visible_fields=visible_fields,
-                    removed_custom_fields=updated_removed_custom_fields,
-                    context=path_context,
-                    url_name=url_name,
-                )
+            self._label_map = verbose_name_map
+            return [
+                [force_str(verbose_name_map.get(f, f.replace("_", " ").title())), f]
+                for f in names
+            ]
 
-                cache_key = f"visible_columns_{self.request.user.id}_{app_label}_{model_name}_{path_context}_{url_name}"
-                cache.delete(cache_key)
+    def _save_selection(self, request, model, fields):
+        """Store the chosen columns and remember which custom ones were removed."""
+        with translation.override("en"):
+            app_label = model._meta.app_label
+            model_name = self._scope_model_name
+            url_name = self.url_name
+            path_context = self.path_context
+            field_names = [f[1] for f in fields]
+            verbose_name_map = getattr(self, "_label_map", {})
+            visibility = self._saved_row(request, model)
 
-                return HttpResponse(
-                    "<script>$('#reloadButton').click();closeModal();</script>"
-                )
-            except LookupError:
-                return JsonResponse(
-                    {
-                        "status": "error",
-                        "message": "Invalid model",
-                        "htmx": '<div id="error-message">Invalid model</div>',
-                    }
-                )
+            model_field_names = {
+                f.name for f in model._meta.get_fields() if isinstance(f, Field)
+            }
+            previous_visible_fields = visibility.visible_fields if visibility else []
+            previous_non_model_fields = [
+                f[1]
+                for f in previous_visible_fields
+                if f[1] not in model_field_names and not f[1].startswith("get_")
+            ]
+            removed_non_model_fields = [
+                [force_str(verbose_name_map.get(f, f.replace("_", " ").title())), f]
+                for f in previous_non_model_fields
+                if f not in field_names
+            ]
 
-    def form_invalid(self, form):
-        """Render form with error message when column selection is invalid."""
-        context = self.get_context_data(form=form)
-        context["error"] = "Form submission failed. Please review the selected fields."
-        return self.render_to_response(context)
+            existing_removed = visibility.removed_custom_fields if visibility else []
+            # Only add to removed_custom_fields if not already there
+            for removed_field in removed_non_model_fields:
+                if not any(
+                    existing[1] == removed_field[1] for existing in existing_removed
+                ):
+                    existing_removed.append(removed_field)
 
+            # The company column is auto-added when "all companies" is on;
+            # remember an explicit removal so it is not added back.
+            if (
+                request.session.get("show_all_companies", False)
+                and "company" not in field_names
+                and "company__name" not in field_names
+                and "company" in model_field_names
+                and not any(e[1] == "company__name" for e in existing_removed)
+            ):
+                existing_removed.append(["Company", "company__name"])
 
-@method_decorator(htmx_required, name="dispatch")
-class ResetColumnToDefaultView(LoginRequiredMixin, View):
-    """View for resetting column visibility to default settings."""
+            # Fields added back are no longer "removed".
+            updated_removed_custom_fields = [
+                field for field in existing_removed if field[1] not in field_names
+            ]
 
-    def post(self, request, *args, **kwargs):
-        """
-        Reset column visibility to default by deleting ListColumnVisibility record.
-
-        Expects query parameters: app_label, model_name, url_name
-        """
-        app_label = request.POST.get("app_label") or request.GET.get("app_label")
-        model_name = request.POST.get("model_name") or request.GET.get("model_name")
-        url_name = request.POST.get("url_name") or request.GET.get("url_name")
-
-        if not app_label or not model_name:
-            return HttpResponse(
-                "<div id='error-message'>Missing app_label or model_name</div>",
-                status=400,
+            session_key = (
+                f"visible_fields_{app_label}_{model_name}_{path_context}_{url_name}"
             )
+            request.session[session_key] = field_names
+            request.session.modified = True
 
-        # Clean model_name if it contains app_label
-        model_name = model_name.strip('"') if model_name else model_name
-        if model_name and "." in model_name:
-            model_name = model_name.split(".")[-1]
-
-        path_context = (
-            urlparse(request.META.get("HTTP_REFERER", ""))
-            .path.strip("/")
-            .replace("/", "_")
-        )
-        path_context = re.sub(r"_\d+$", "", path_context)
-
-        try:
             ListColumnVisibility.all_objects.filter(
                 user=request.user,
                 app_label=app_label,
@@ -687,27 +869,41 @@ class ResetColumnToDefaultView(LoginRequiredMixin, View):
                 context=path_context,
                 url_name=url_name,
             ).delete()
-
-            session_key = (
-                f"visible_fields_{app_label}_{model_name}_{path_context}_{url_name}"
+            ListColumnVisibility.all_objects.create(
+                user=request.user,
+                app_label=app_label,
+                model_name=model_name,
+                visible_fields=fields,
+                removed_custom_fields=updated_removed_custom_fields,
+                context=path_context,
+                url_name=url_name,
             )
-            if session_key in request.session:
-                del request.session[session_key]
-                request.session.modified = True
-
-            cache_key = (
-                f"visible_columns_{request.user.id}_{app_label}_{model_name}_"
-                f"{path_context}_{url_name}"
+            cache.delete(
+                self._visible_columns_cache_key(request, app_label, model_name)
             )
-            cache.delete(cache_key)
 
-            # Return response that reloads the page
-            return HttpResponse(
-                "<script>$('#reloadButton').click();closeModal();</script>"
-            )
-        except Exception as e:
-            logger.error("Error resetting columns to default: %s", str(e))
-            msg = Template(
-                "<div id='error-message'>Error resetting columns: {{ message }}</div>"
-            ).render(Context({"message": str(e)}))
-            return HttpResponse(msg, status=500)
+    def _visible_columns_cache_key(self, request, app_label, model_name):
+        return (
+            f"visible_columns_{request.user.id}_{app_label}_{model_name}_"
+            f"{self.path_context}_{self.url_name}"
+        )
+
+    def _reset_selection(self, request, model):
+        """Forget the saved columns so the view's defaults apply again."""
+        app_label = model._meta.app_label
+        model_name = self._scope_model_name
+        ListColumnVisibility.all_objects.filter(
+            user=request.user,
+            app_label=app_label,
+            model_name=model_name,
+            context=self.path_context,
+            url_name=self.url_name,
+        ).delete()
+        session_key = f"visible_fields_{app_label}_{model_name}_{self.path_context}_{self.url_name}"
+        if session_key in request.session:
+            del request.session[session_key]
+            request.session.modified = True
+        cache.delete(self._visible_columns_cache_key(request, app_label, model_name))
+
+    def _saved_response(self):
+        return ScriptResponse(reload=True, close=True)

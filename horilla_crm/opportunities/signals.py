@@ -8,32 +8,68 @@ import threading
 from decimal import Decimal
 
 # Third-party imports (Django)
-from django.db.models.signals import post_save, pre_save
 from django.dispatch import Signal, receiver
 
-# First-party / Horilla imports
+# First party imports (Horilla)
 from horilla.apps import apps
 from horilla.auth.models import User
 from horilla.contrib.core.models import TeamRole
-from horilla.contrib.core.signals import company_currency_changed
+from horilla.contrib.core.signals import (
+    company_currency_changed,
+    initialize_database_go_home,
+)
 from horilla.contrib.keys.models import ShortcutKey
 from horilla.contrib.keys.utils import resolve_page_url
 from horilla.db import models
+from horilla.db.models.signals import post_save, pre_save
 from horilla.shortcuts import render
-from horilla.urls import reverse_lazy
+from horilla.urls import reverse
+from horilla.utils.translation import gettext_lazy as _
+from horilla.web.response import ScriptResponse
+
+# Local imports
 from horilla_crm.leads.signals import lead_stage_created
 from horilla_crm.opportunities.models import (
+    DEFAULT_OPPORTUNITY_INIT_STAGES,
     Opportunity,
     OpportunityContactRole,
     OpportunitySettings,
     OpportunitySplit,
     OpportunitySplitType,
+    OpportunityStage,
     OpportunityTeamMember,
 )
 
 _thread_locals = threading.local()
 
 opp_stage_created = Signal()
+
+
+def _opportunity_stage_type(probability):
+    """Map probability to opportunity stage_type."""
+    if probability == 100:
+        return "won"
+    if probability == 0:
+        return "lost"
+    return "open"
+
+
+@receiver(initialize_database_go_home)
+def ensure_default_opportunity_stages_on_go_home(sender, company, request, **kwargs):
+    """Create default opportunity stages when init wizard exits early to home."""
+    if OpportunityStage.objects.filter(company=company).exists():
+        return
+
+    user = request.user if request.user.is_authenticated else User.objects.first()
+    for stage in DEFAULT_OPPORTUNITY_INIT_STAGES:
+        OpportunityStage.objects.create(
+            company=company,
+            created_by=user,
+            name=stage["name"],
+            order=stage["order"],
+            probability=stage["probability"],
+            stage_type=stage["stage_type"],
+        )
 
 
 @receiver(lead_stage_created)
@@ -55,14 +91,8 @@ def handle_lead_stage_group_created(
             request, "opportunity_stage/oppor_stages_initialize.html", context
         )
 
-    url = reverse_lazy(
-        "opportunities:load_opp_stages", kwargs={"company_id": company.id}
-    )
-    response = render(
-        request,
-        "opportunity_stage/reload_and_load_url_script.html",
-        {"load_url": str(url)},
-    )
+    url = reverse("opportunities:load_opp_stages", kwargs={"company_id": company.id})
+    response = ScriptResponse.reload_close_and_load_content_modal(url)
     response["X-Debug"] = "Modal transition in progress"
     return response
 
@@ -143,6 +173,23 @@ def track_owner_change(sender, instance, **kwargs):
             instance._old_owner_id = None
     else:
         instance._old_owner_id = None
+
+
+@receiver(pre_save, sender=Opportunity)
+def track_amount_change(sender, instance, **kwargs):
+    """
+    Track the amount before save so automations (e.g. Big Deal Alert) can
+    tell whether this save newly crosses a threshold, as opposed to an
+    unrelated edit to an opportunity that already qualified.
+    """
+    if instance.pk:
+        try:
+            old_instance = Opportunity.objects.get(pk=instance.pk)
+            instance._old_amount = old_instance.amount
+        except Opportunity.DoesNotExist:
+            instance._old_amount = None
+    else:
+        instance._old_amount = None
 
 
 @receiver(post_save, sender=Opportunity)

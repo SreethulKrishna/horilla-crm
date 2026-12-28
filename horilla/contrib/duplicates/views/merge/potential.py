@@ -6,19 +6,24 @@ from urllib.parse import urlencode
 
 # Third-party imports (Django)
 from django.contrib import messages
-from django.contrib.auth.mixins import LoginRequiredMixin
+
+# First party imports (Horilla)
+from horilla.auth.mixins import LoginRequiredMixin
 
 # First party imports (Horilla)
 from horilla.contrib.core.models.base import HorillaContentType
 from horilla.contrib.generics.views import HorillaListView
-
-# First party imports (Horilla)
+from horilla.contrib.generics.views.details import (
+    check_record_access,
+    check_record_change_access,
+)
 from horilla.db import models
 from horilla.db.models import Case, QuerySet, When
-from horilla.http.response import RedirectResponse
+from horilla.shortcuts import render
 from horilla.urls import reverse_lazy
 from horilla.utils.decorators import htmx_required, method_decorator
 from horilla.utils.translation import gettext_lazy as _
+from horilla.web.response import RedirectResponse
 
 # Local imports
 from ...duplicate_checker import check_duplicates
@@ -36,11 +41,10 @@ class PotentialDuplicatesTabView(LoginRequiredMixin, HorillaListView):
     bulk_update_option = False
     bulk_delete_enabled = False
     bulk_export_option = False
-    table_width = False
-    table_height_as_class = "h-[calc(_100vh_-_530px_)]"
     bulk_select_option = True
     list_column_visibility = False
     clear_session_button_enabled = False
+    track_list_navigation = False
 
     # Limit selection to 3 items
     max_selection_limit = 3
@@ -132,6 +136,19 @@ class PotentialDuplicatesTabView(LoginRequiredMixin, HorillaListView):
                 _("Invalid request for potential duplicates."),
             )
             return RedirectResponse(request)
+
+        # The tab is part of the record, so it opens for whoever may view the
+        # record (global, own + owner, or a grant), like its other tabs.
+        if not check_record_access(request.user, self.main_object):
+            return render(request, "403.html", status=403)
+
+        # A locked record (e.g. a converted lead) is shown but cannot be merged,
+        # and merging needs the right to change the record.
+        if getattr(
+            self.main_object, "is_record_locked", False
+        ) or not check_record_change_access(request.user, self.main_object):
+            self.bulk_select_option = False
+            self.custom_bulk_actions = []
 
         return super().dispatch(request, *args, **kwargs)
 

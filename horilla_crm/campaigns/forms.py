@@ -1,4 +1,4 @@
-﻿"""
+"""
 Forms for managing campaigns and campaign members.
 Includes multi-step campaign forms, member assignment forms, and child campaign selection forms.
 Handles dynamic field visibility and validation to maintain campaign integrity.
@@ -8,14 +8,30 @@ Handles dynamic field visibility and validation to maintain campaign integrity.
 from django import forms
 
 from horilla.contrib.core.mixins import OwnerQuerysetMixin
-from horilla.contrib.generics.forms import HorillaModelForm, HorillaMultiStepForm
+from horilla.contrib.generics.forms import (
+    HorillaModelForm,
+    HorillaMultiStepForm,
+    HorillaSelect,
+)
 
-# First-party / Horilla imports
+# First party imports (Horilla)
+from horilla.core.exceptions import ValidationError
 from horilla.urls import reverse_lazy
+from horilla.utils.text import select_placeholder_lazy
 from horilla.utils.translation import gettext_lazy as _
 
 # Local imports
 from .models import Campaign, CampaignMember
+
+
+def _would_create_cycle(campaign_instance, new_parent):
+    """Return True if setting new_parent as the parent of campaign_instance creates a cycle."""
+    ancestor = new_parent
+    while ancestor is not None:
+        if ancestor.pk == campaign_instance.pk:
+            return True
+        ancestor = ancestor.parent_campaign
+    return False
 
 
 class CampaignFormClass(OwnerQuerysetMixin, HorillaMultiStepForm):
@@ -46,10 +62,18 @@ class CampaignFormClass(OwnerQuerysetMixin, HorillaMultiStepForm):
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
-        # Make created_by and updated_by optional in intermediate steps
-        if self.current_step < len(self.step_fields):
-            self.fields["created_by"].required = False
-            self.fields["updated_by"].required = False
+
+    def clean_parent_campaign(self):
+        """Reject parent campaigns that would create a circular hierarchy."""
+        parent_campaign = self.cleaned_data.get("parent_campaign")
+        if parent_campaign and self.instance.pk:
+            if _would_create_cycle(self.instance, parent_campaign):
+                raise ValidationError(
+                    _(
+                        "Invalid parent campaign. This relationship would create a circular hierarchy."
+                    )
+                )
+        return parent_campaign
 
 
 class CampaignSingleForm(OwnerQuerysetMixin, HorillaModelForm):
@@ -90,6 +114,18 @@ class CampaignSingleForm(OwnerQuerysetMixin, HorillaModelForm):
             "responses_in_campaign",
         ]
 
+    def clean_parent_campaign(self):
+        """Reject parent campaigns that would create a circular hierarchy."""
+        parent_campaign = self.cleaned_data.get("parent_campaign")
+        if parent_campaign and self.instance.pk:
+            if _would_create_cycle(self.instance, parent_campaign):
+                raise ValidationError(
+                    _(
+                        "Invalid parent campaign. This relationship would create a circular hierarchy."
+                    )
+                )
+        return parent_campaign
+
 
 class CampaignMemberForm(HorillaModelForm):
     """
@@ -106,7 +142,7 @@ class CampaignMemberForm(HorillaModelForm):
         model = CampaignMember
         fields = "__all__"
         widgets = {
-            "member_type": forms.Select(
+            "member_type": HorillaSelect(
                 attrs={
                     "class": "form-select",
                     "hx-get": reverse_lazy("campaigns:add_campaign_members"),
@@ -146,6 +182,16 @@ class CampaignMemberForm(HorillaModelForm):
         elif member_type == "contact":
             self.fields["lead"].widget = forms.HiddenInput()
 
+    def clean(self):
+        """Require the lead or the contact that the member type calls for."""
+        cleaned_data = super().clean()
+        member_type = cleaned_data.get("member_type")
+        if member_type == "lead" and not cleaned_data.get("lead"):
+            self.add_error("lead", _("Select a lead."))
+        elif member_type == "contact" and not cleaned_data.get("contact"):
+            self.add_error("contact", _("Select a contact."))
+        return cleaned_data
+
     def save(self, commit=True):
         """Persist member type to model field before saving."""
         instance = super().save(commit=False)
@@ -163,10 +209,12 @@ class ChildCampaignForm(forms.Form):
     campaign = forms.ModelChoiceField(
         queryset=Campaign.objects.none(),
         label=_("Select Campaign"),
-        widget=forms.Select(
+        widget=HorillaSelect(
             attrs={
                 "class": "select2-pagination w-full text-sm",
-                "data-placeholder": "Select Campaign",
+                "data-placeholder": select_placeholder_lazy(
+                    Campaign._meta.verbose_name
+                ),
                 "data-url": reverse_lazy(
                     "generics:model_select2",
                     kwargs={"app_label": "campaigns", "model_name": "Campaign"},
@@ -175,7 +223,6 @@ class ChildCampaignForm(forms.Form):
                 "id": "id_campaign",
             }
         ),
-        help_text=_("Select campaign"),
     )
 
     parent_campaign = forms.ModelChoiceField(
@@ -242,17 +289,17 @@ class ChildCampaignForm(forms.Form):
         """
         campaign = self.cleaned_data.get("campaign")
         if not campaign:
-            raise forms.ValidationError(_("Please select campaign."))
+            raise ValidationError(_("Please select campaign."))
 
         if campaign.parent_campaign:
-            raise forms.ValidationError(
+            raise ValidationError(
                 _("This campaign already has a parent campaign assigned.")
             )
 
         # Get parent from hidden field instead of request
         parent_campaign = self.cleaned_data.get("parent_campaign")
         if parent_campaign and str(campaign.id) == str(parent_campaign.id):
-            raise forms.ValidationError(_("An campaign cannot be its own parent."))
+            raise ValidationError(_("An campaign cannot be its own parent."))
 
         return campaign
 
@@ -262,6 +309,6 @@ class ChildCampaignForm(forms.Form):
         campaign = cleaned_data.get("campaign")
 
         if not campaign:
-            raise forms.ValidationError(_("Please select a valid campaign."))
+            raise ValidationError(_("Please select a valid campaign."))
 
         return cleaned_data

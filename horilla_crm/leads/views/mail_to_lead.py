@@ -3,10 +3,8 @@
 # Standard library imports
 from functools import cached_property
 
-# Third-party imports (Django)
-from django.contrib.auth.mixins import LoginRequiredMixin
-
-# First-party / Horilla imports
+# First party imports (Horilla)
+from horilla.auth.mixins import LoginRequiredMixin
 from horilla.contrib.generics.views import (
     HorillaListView,
     HorillaNavView,
@@ -14,7 +12,6 @@ from horilla.contrib.generics.views import (
     HorillaSingleFormView,
     HorillaView,
 )
-from horilla.http import HttpResponse
 from horilla.urls import reverse_lazy
 from horilla.utils.decorators import (
     htmx_required,
@@ -23,8 +20,9 @@ from horilla.utils.decorators import (
     permission_required_or_denied,
 )
 from horilla.utils.translation import gettext_lazy as _
+from horilla.web import HxTriggerResponse
 
-# First-party / Horilla apps
+# Local imports
 from horilla_crm.leads.forms import EmailToLeadForm
 from horilla_crm.leads.models import EmailToLeadConfig
 
@@ -34,7 +32,8 @@ class MailToLeadView(LoginRequiredMixin, HorillaView):
     TemplateView for company information settings page.
     """
 
-    template_name = "mail_to_lead/mail_to_lead.html"
+    template_name = "settings/settings_list_shell.html"
+    view_id = "mail-to-lead-view"
     nav_url = reverse_lazy("leads:mail_to_lead_nav_bar")
     list_url = reverse_lazy("leads:mail_to_lead_list_view")
 
@@ -42,14 +41,14 @@ class MailToLeadView(LoginRequiredMixin, HorillaView):
 @method_decorator(htmx_required, name="dispatch")
 @method_decorator(permission_required("leads.view_emailtoleadconfig"), name="dispatch")
 class MailToLeadNavbar(LoginRequiredMixin, HorillaNavView):
-    """Navbar for Mail to lead"""
+    """Navbar for Email to Record"""
 
-    nav_title = _("Mail to Lead")
+    nav_title = _("Email to Record")
+    nav_description = _("Automatically create leads or contacts from incoming emails.")
     search_url = reverse_lazy("leads:mail_to_lead_list_view")
     main_url = reverse_lazy("leads:mail_to_lead_view")
     nav_width = False
     search_option = False
-    gap_enabled = False
     all_view_types = False
     recently_viewed_option = False
     filter_option = False
@@ -62,7 +61,7 @@ class MailToLeadNavbar(LoginRequiredMixin, HorillaNavView):
         """New button configuration"""
         if self.request.user.has_perm("leads.add_emailtoleadconfig"):
             return {
-                "url": f"""{ reverse_lazy('leads:mail_to_lead_create_view')}?new=true""",
+                "url": f"""{reverse_lazy("leads:mail_to_lead_create_view")}?new=true""",
                 "attrs": {"id": "mail-to-lead-create"},
             }
         return None
@@ -74,7 +73,7 @@ class MailToLeadNavbar(LoginRequiredMixin, HorillaNavView):
 )
 class MailToLeadListView(LoginRequiredMixin, HorillaListView):
     """
-    Mail to lead list view
+    Email to Record list view
     """
 
     model = EmailToLeadConfig
@@ -83,16 +82,14 @@ class MailToLeadListView(LoginRequiredMixin, HorillaListView):
     main_url = reverse_lazy("leads:mail_to_lead_view")
     save_to_list_option = False
     bulk_select_option = False
-    table_width = False
     enable_sorting = False
-    table_height_as_class = "h-[calc(_100vh_-_260px_)]"
     list_column_visibility = False
 
     def no_record_add_button(self):
         """Button to show when no records exist"""
         if self.request.user.has_perm("leads.add_emailtoleadconfig"):
             return {
-                "url": f"""{ reverse_lazy('leads:mail_to_lead_create_view')}?new=true""",
+                "url": f"""{reverse_lazy("leads:mail_to_lead_create_view")}?new=true""",
                 "attrs": 'id="mail-to-lead-create"',
             }
         return None
@@ -109,7 +106,7 @@ class MailToLeadListView(LoginRequiredMixin, HorillaListView):
                 .verbose_name,
                 "mail__get_type_display",
             ),
-            (instance._meta.get_field("lead_owner").verbose_name, "lead_owner"),
+            (instance._meta.get_field("owner").verbose_name, "owner"),
         ]
 
     actions = [
@@ -143,9 +140,6 @@ class MailToLeadListView(LoginRequiredMixin, HorillaListView):
 
 
 @method_decorator(htmx_required, name="dispatch")
-@method_decorator(
-    permission_required_or_denied("leads.add_emailtoleadconfig"), name="dispatch"
-)
 class MailToLeadFormView(LoginRequiredMixin, HorillaSingleFormView):
     """View to create or edit a mail to lead configuration instance."""
 
@@ -173,4 +167,4 @@ class EmailToLeadConfigDeleteView(LoginRequiredMixin, HorillaSingleDeleteView):
     model = EmailToLeadConfig
 
     def get_post_delete_response(self):
-        return HttpResponse("<script>htmx.trigger('#reloadButton','click');</script>")
+        return HxTriggerResponse()

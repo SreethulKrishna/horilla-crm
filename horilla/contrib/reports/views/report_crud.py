@@ -7,19 +7,17 @@ from functools import cached_property
 # Third-party imports (Django)
 from django import forms
 from django.contrib import messages
-from django.contrib.auth.mixins import LoginRequiredMixin
-from django.contrib.auth.views import redirect_to_login
-from django.views import View
+from django.template.loader import render_to_string
 from django.views.decorators.http import require_POST
-from django.views.generic import DetailView
-
-from horilla.contrib.core.models import HorillaContentType
-from horilla.contrib.generics.forms import HorillaModelForm
-from horilla.contrib.generics.views import HorillaSingleFormView
-from horilla.http import Http404, HttpNotFound, HttpResponse, RefreshResponse
-from horilla.shortcuts import get_object_or_404, redirect, render
 
 # First party imports (Horilla)
+from horilla.auth.mixins import LoginRequiredMixin, login_redirect
+from horilla.contrib.core.models import HorillaContentType
+from horilla.contrib.core.utils import get_allowed_user_ids
+from horilla.contrib.generics.forms import HorillaModelForm, HorillaSelect
+from horilla.contrib.generics.templatetags.horilla_tags.components import error_box
+from horilla.contrib.generics.views import HorillaSingleFormView
+from horilla.shortcuts import get_object_or_404, render
 from horilla.urls import reverse_lazy
 from horilla.utils.decorators import (
     htmx_required,
@@ -27,10 +25,19 @@ from horilla.utils.decorators import (
     permission_required_or_denied,
 )
 from horilla.utils.translation import gettext_lazy as _
+from horilla.views.generic import DetailView, View
+from horilla.web import (
+    Http404,
+    HttpNotFound,
+    HttpResponse,
+    RefreshResponse,
+    ScriptResponse,
+)
 
 # Local imports
 from ..forms import ReportForm
 from ..models import Report, ReportFolder
+from ..utils import detail_virtual_fields
 from ..views.report_detail import ReportDetailView
 from ..views.toolkit.report_helper import (
     TEMP_REPORT_FIELDS,
@@ -112,7 +119,7 @@ class ChangeChartTypeView(LoginRequiredMixin, HorillaSingleFormView):
         for field_name in temp_report.row_groups_list:
             try:
                 field = temp_report.model_class._meta.get_field(field_name)
-                verbose_name = field.verbose_name.title()
+                verbose_name = field.verbose_name
                 field_choices.append((field_name, f"{verbose_name} (Row Group)"))
             except Exception:
                 field_choices.append((field_name, f"{field_name.title()} (Row Group)"))
@@ -120,7 +127,7 @@ class ChangeChartTypeView(LoginRequiredMixin, HorillaSingleFormView):
         for field_name in temp_report.column_groups_list:
             try:
                 field = temp_report.model_class._meta.get_field(field_name)
-                verbose_name = field.verbose_name.title()
+                verbose_name = field.verbose_name
                 field_choices.append((field_name, f"{verbose_name} (Column Group)"))
             except Exception:
                 field_choices.append(
@@ -161,28 +168,37 @@ class ChangeChartTypeView(LoginRequiredMixin, HorillaSingleFormView):
                 choices=chart_choices,
                 label=_("Chart type"),
                 required=True,
-                widget=forms.Select(attrs={"class": "w-full p-2 border rounded"}),
+                widget=HorillaSelect(attrs={"class": "w-full p-2 border rounded"}),
             )
 
             chart_field = forms.ChoiceField(
                 choices=field_choices,
                 label=_("X-axis (Group by)"),
                 required=False,
-                widget=forms.Select(attrs={"class": "w-full p-2 border rounded"}),
+                widget=HorillaSelect(attrs={"class": "w-full p-2 border rounded"}),
             )
 
             chart_field_stacked = forms.ChoiceField(
                 choices=field_choices,
                 label=_("Stack by (second group)"),
                 required=False,
-                widget=forms.Select(attrs={"class": "w-full p-2 border rounded"}),
+                widget=HorillaSelect(attrs={"class": "w-full p-2 border rounded"}),
             )
 
             chart_value_field = forms.ChoiceField(
                 choices=numeric_choices,
                 label=_("Y-axis (Value)"),
                 required=False,
-                widget=forms.Select(attrs={"class": "w-full p-2 border rounded"}),
+                widget=HorillaSelect(attrs={"class": "w-full p-2 border rounded"}),
+            )
+
+            # Not a model field: joined with the first measure into
+            # chart_value_field ("sum__budget,sum__cost") on save.
+            chart_value_field_2 = forms.ChoiceField(
+                choices=numeric_choices,
+                label=_("Second Y-axis (compare with)"),
+                required=False,
+                widget=HorillaSelect(attrs={"class": "w-full p-2 border rounded"}),
             )
 
             class Meta:
@@ -248,6 +264,11 @@ class ChangeChartTypeView(LoginRequiredMixin, HorillaSingleFormView):
             initial["chart_field_stacked"] = report.chart_field_stacked or ""
             initial["chart_value_field"] = report.chart_value_field or ""
 
+        # A second measure lives after a comma in chart_value_field
+        first, _sep, second = (initial.get("chart_value_field") or "").partition(",")
+        initial["chart_value_field"] = first.strip()
+        initial["chart_value_field_2"] = second.split(",")[0].strip()
+
         # HTMX re-render: keep the user’s current selection (e.g. chart type change)
         if self.request.method == "GET":
             for key in (
@@ -255,6 +276,7 @@ class ChangeChartTypeView(LoginRequiredMixin, HorillaSingleFormView):
                 "chart_field",
                 "chart_field_stacked",
                 "chart_value_field",
+                "chart_value_field_2",
             ):
                 val = self.request.GET.get(key)
                 if val is not None:
@@ -267,6 +289,10 @@ class ChangeChartTypeView(LoginRequiredMixin, HorillaSingleFormView):
         chart_field_value = form.cleaned_data.get("chart_field")
         chart_field_stacked_value = form.cleaned_data.get("chart_field_stacked")
         chart_value_field_value = form.cleaned_data.get("chart_value_field")
+        second_value = form.cleaned_data.get("chart_value_field_2")
+        if chart_value_field_value and second_value:
+            if second_value != chart_value_field_value:
+                chart_value_field_value = f"{chart_value_field_value},{second_value}"
 
         session_key = f"report_preview_{report.pk}"
         preview_data = self.request.session.get(session_key, {})
@@ -292,7 +318,7 @@ class ChangeChartTypeView(LoginRequiredMixin, HorillaSingleFormView):
                 ]
             )
 
-        return HttpResponse("<script>$('#reloadButton').click();closeModal();</script>")
+        return ScriptResponse(reload=True, close=True)
 
     @cached_property
     def form_url(self):
@@ -304,36 +330,10 @@ class ChangeChartTypeView(LoginRequiredMixin, HorillaSingleFormView):
 
 
 @method_decorator(htmx_required, name="dispatch")
-@method_decorator(
-    permission_required_or_denied(["reports.view_report", "reports.view_own_report"]),
-    name="dispatch",
-)
-class ChangeChartFieldView(LoginRequiredMixin, HorillaSingleFormView):
-    """
-    Deprecated in favour of ChangeChartTypeView (kept for backward compatibility
-    but not used in the UI). Submits immediately to reload the report.
-    """
-
-    model = Report
-    fields = ["chart_type", "chart_field", "chart_field_stacked"]
-    modal_height = False
-    full_width_fields = ["chart_type", "chart_field", "chart_field_stacked"]
-
-    def form_valid(self, form):
-        report = get_object_or_404(Report, pk=self.kwargs["pk"])
-        for field in ["chart_type", "chart_field", "chart_field_stacked"]:
-            if field in form.cleaned_data:
-                setattr(report, field, form.cleaned_data[field])
-        report.save(update_fields=["chart_type", "chart_field", "chart_field_stacked"])
-        return HttpResponse("<script>$('#reloadButton').click();closeModal();</script>")
-
-
-@method_decorator(htmx_required, name="dispatch")
 class CreateReportView(LoginRequiredMixin, HorillaSingleFormView):
     """View for creating new reports with module, columns, and folder selection."""
 
     model = Report
-    fields = ["name", "module", "folder", "selected_columns", "report_owner"]
     modal_height = False
     form_class = ReportForm
     hidden_fields = ["report_owner"]
@@ -354,8 +354,8 @@ class CreateReportView(LoginRequiredMixin, HorillaSingleFormView):
         return initial
 
     def form_invalid(self, form):
-        module_id = self.request.POST.get("module") or (
-            form.instance.module.id if form.instance.module else None
+        module_id = self.request.POST.get("module") or getattr(
+            form.instance, "module_id", None
         )
         selected_values = self.request.POST.getlist("selected_columns") or (
             form.instance.selected_columns.split(",")
@@ -371,7 +371,8 @@ class CreateReportView(LoginRequiredMixin, HorillaSingleFormView):
                 choices = [
                     (field["name"], f"{field['verbose_name']}") for field in fields
                 ]
-            except HorillaContentType.DoesNotExist:
+            except (HorillaContentType.DoesNotExist, ValueError, TypeError):
+                # Missing or non-numeric module id: the form already reports it
                 choices = []
 
         form.fields["selected_columns"].choices = choices
@@ -413,10 +414,11 @@ class UpdateReportView(LoginRequiredMixin, HorillaSingleFormView):
             except Http404:
                 messages.error(
                     request,
-                    f"{self.model._meta.verbose_name.title()} not found or no longer exists.",
+                    f"{self.model._meta.verbose_name} not found or no longer exists.",
                 )
-                return HttpResponse(
-                    "<script>$('#reloadButton').click();closeModal();</script>"
+                return ScriptResponse(
+                    reload=True,
+                    close=True,
                 )
             if report.report_owner == request.user:
                 return super().get(request, *args, **kwargs)
@@ -455,10 +457,11 @@ class MoveReportView(LoginRequiredMixin, HorillaSingleFormView):
             except Http404:
                 messages.error(
                     request,
-                    f"{self.model._meta.verbose_name.title()} not found or no longer exists.",
+                    f"{self.model._meta.verbose_name} not found or no longer exists.",
                 )
-                return HttpResponse(
-                    "<script>$('#reloadButton').click();closeModal();</script>"
+                return ScriptResponse(
+                    reload=True,
+                    close=True,
                 )
             if report.report_owner == request.user:
                 return super().get(request, *args, **kwargs)
@@ -491,6 +494,21 @@ class MoveFolderView(LoginRequiredMixin, HorillaSingleFormView):
     modal_height = False
     full_width_fields = ["parent"]
 
+    def has_permission(self):
+        """Folders follow the Report permissions: change_report, or change_own_report on an owned folder."""
+        user = self.request.user
+        if getattr(user, "is_superuser", False) or user.has_perm(
+            "reports.change_report"
+        ):
+            return True
+        pk = self.kwargs.get("pk")
+        folder = ReportFolder.objects.filter(pk=pk).first() if pk else None
+        return bool(
+            folder
+            and user.has_perm("reports.change_own_report")
+            and folder.report_folder_owner_id in get_allowed_user_ids(user)
+        )
+
     @cached_property
     def form_url(self):
         """Return the form URL for moving a folder to a different parent folder."""
@@ -513,10 +531,11 @@ class MoveFolderView(LoginRequiredMixin, HorillaSingleFormView):
             except Http404:
                 messages.error(
                     request,
-                    f"{self.model._meta.verbose_name.title()} not found or no longer exists.",
+                    f"{self.model._meta.verbose_name} not found or no longer exists.",
                 )
-                return HttpResponse(
-                    "<script>$('#reloadButton').click();closeModal();</script>"
+                return ScriptResponse(
+                    reload=True,
+                    close=True,
                 )
             if folder.report_folder_owner == request.user:
                 return super().get(request, *args, **kwargs)
@@ -542,7 +561,14 @@ class MoveFolderView(LoginRequiredMixin, HorillaSingleFormView):
 
 @method_decorator(htmx_required, name="dispatch")
 @method_decorator(
-    permission_required_or_denied(["reports.add_report", "reports.change_report"]),
+    permission_required_or_denied(
+        [
+            "reports.add_report",
+            "reports.add_own_report",
+            "reports.change_report",
+            "reports.change_own_report",
+        ]
+    ),
     name="dispatch",
 )
 class GetModuleColumnsHTMXView(LoginRequiredMixin, View):
@@ -559,6 +585,7 @@ class GetModuleColumnsHTMXView(LoginRequiredMixin, View):
     def get_columns_widget_html(self, module_id):
         """Generate HTML for the select widget with choices based on module"""
         choices = []
+        error_html = ""
 
         if module_id:
             try:
@@ -569,8 +596,15 @@ class GetModuleColumnsHTMXView(LoginRequiredMixin, View):
                 choices = [
                     (field["name"], f"{field['verbose_name']}") for field in fields
                 ]
-            except HorillaContentType.DoesNotExist:
+            except (HorillaContentType.DoesNotExist, ValueError, TypeError):
                 choices = []
+                error_html = render_to_string(
+                    "components/_error_box.html",
+                    error_box(
+                        _('The selected module "%(module)s" is invalid.')
+                        % {"module": str(module_id)[:50]}
+                    ),
+                )
 
         widget = forms.SelectMultiple(
             attrs={
@@ -586,14 +620,17 @@ class GetModuleColumnsHTMXView(LoginRequiredMixin, View):
         field = forms.MultipleChoiceField(
             choices=choices, widget=widget, required=False
         )
-        return field.widget.render("selected_columns", None, attrs=widget.attrs)
+        return (
+            field.widget.render("selected_columns", None, attrs=widget.attrs)
+            + error_html
+        )
 
 
 @method_decorator(
     permission_required_or_denied(["reports.view_report", "reports.view_own_report"]),
     name="dispatch",
 )
-class ReportUpdateView(LoginRequiredMixin, DetailView):
+class ReportUpdateView(DetailView):
     """View for updating report configuration in a panel interface."""
 
     model = Report
@@ -603,14 +640,14 @@ class ReportUpdateView(LoginRequiredMixin, DetailView):
     def dispatch(self, request, *args, **kwargs):
         """Ensure user is authenticated and report exists before dispatching."""
         if not request.user.is_authenticated:
-            return redirect_to_login(request.get_full_path())
+            return login_redirect(request)
         try:
             self.object = self.get_object()
         except Exception as e:
             if request.headers.get("HX-Request") == "true":
                 messages.error(self.request, e)
                 return RefreshResponse(request)
-            raise HttpNotFound(e)
+            raise HttpNotFound(e) from e
         return super().dispatch(request, *args, **kwargs)
 
     def get_context_data(self, **kwargs):
@@ -646,8 +683,21 @@ class ReportUpdateView(LoginRequiredMixin, DetailView):
                         "field_type": field.__class__.__name__,
                     }
                 )
+        available_fields.extend(detail_virtual_fields(model_class))
+
+        # Grouping/Filter tabs may also pick one level of related-field
+        # paths (e.g. "relation__field"); Columns tab stays direct-only.
+        available_grouping_fields = [
+            {
+                "name": info["name"],
+                "verbose_name": info["verbose_name"],
+                "field_type": info["type"],
+            }
+            for info in report.get_available_grouping_fields()
+        ]
 
         context["available_fields"] = available_fields
+        context["available_grouping_fields"] = available_grouping_fields
         return context
 
     def create_temp_report(self, original_report, preview_data):
@@ -741,20 +791,3 @@ class SaveReportChangesView(LoginRequiredMixin, View):
 
         # Render the report_detail.html template with the full context
         return render(request, "report_detail.html", context)
-
-
-@method_decorator(
-    permission_required_or_denied(["reports.view_report", "reports.view_own_report"]),
-    name="dispatch",
-)
-class CloseReportPanelView(LoginRequiredMixin, View):
-    """View for closing the report configuration panel and returning to detail view."""
-
-    def get(self, request, pk):
-        """Close the report panel and redirect to detail view"""
-        # Clear any session data if needed
-        session_key = f"report_preview_{pk}"
-        if session_key in request.session:
-            pass
-
-        return redirect("reports:report_detail", pk=pk)

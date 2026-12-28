@@ -1,5 +1,6 @@
 """Aggregate view modules for the `opportunities.views` package."""
 
+# Local imports
 from horilla_crm.opportunities.views.core import (
     OpportunityActivityTabView,
     OpportunityChangeOwnerForm,
@@ -21,12 +22,14 @@ from horilla_crm.opportunities.views.core import (
     OpportunitySplitView,
     OpportunityView,
     RelatedOpportunityFormView,
+    RelatedOpportunitySingleFormView,
     SelectClosedStageView,
+    StageProbabilityFieldView,
     OpportunityCardView,
     OpportunityChartView,
     OpportunityTimelineView,
 )
-from horilla_crm.opportunities.views.opporunity_stages import (
+from horilla_crm.opportunities.views.opportunity_stages import (
     ChangeFinalStage,
     CreateOppStageGroupView,
     CreateOpportunityStage,
@@ -58,6 +61,11 @@ from horilla_crm.opportunities.views.opportunity_team import (
     OpportunityTeamNavbar,
     OpportunityTeamView,
     TeamSellingSetupView,
+    TeamSellingAccessAllView,
+    TeamSellingAccessRolesView,
+    TeamSellingAccessUsersView,
+    TeamSellingAllowedRolesListView,
+    TeamSellingAllowedUsersListView,
     ToggleTeamSellingView,
 )
 from horilla_crm.opportunities.views.opportunity_split import (
@@ -94,6 +102,8 @@ __all__ = [
     "OpportunityMultiStepFormView",
     "OpportunitySingleFormView",
     "RelatedOpportunityFormView",
+    "RelatedOpportunitySingleFormView",
+    "StageProbabilityFieldView",
     "OpportunityChangeOwnerForm",
     "OpportunityDetailView",
     "OpportunityDetailViewTabView",
@@ -140,6 +150,11 @@ __all__ = [
     "AddDefaultTeamView",
     "AddOpportunityMemberView",
     "TeamSellingSetupView",
+    "TeamSellingAccessAllView",
+    "TeamSellingAccessRolesView",
+    "TeamSellingAccessUsersView",
+    "TeamSellingAllowedRolesListView",
+    "TeamSellingAllowedUsersListView",
     "ToggleTeamSellingView",
     # opportunity_split
     "SplitTypeView",

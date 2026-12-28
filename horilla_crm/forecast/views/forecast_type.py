@@ -8,10 +8,8 @@ forecast types and their associated conditions.
 # Standard library imports
 from functools import cached_property
 
-# Third-party imports (Django)
-from django.contrib.auth.mixins import LoginRequiredMixin
-
-# First-party / Horilla imports
+# First party imports (Horilla)
+from horilla.auth.mixins import LoginRequiredMixin
 from horilla.contrib.generics.views import (
     HorillaListView,
     HorillaNavView,
@@ -19,7 +17,6 @@ from horilla.contrib.generics.views import (
     HorillaSingleFormView,
     HorillaView,
 )
-from horilla.http import HttpResponse
 from horilla.urls import reverse_lazy
 from horilla.utils.decorators import (
     htmx_required,
@@ -27,8 +24,10 @@ from horilla.utils.decorators import (
     permission_required,
     permission_required_or_denied,
 )
+from horilla.utils.translation import gettext_lazy as _
+from horilla.web import HxTriggerResponse
 
-# First-party / Horilla apps
+# Local imports
 from horilla_crm.forecast.filters import ForecastTypeFilter
 from horilla_crm.forecast.forms import ForecastTypeForm
 from horilla_crm.forecast.models import ForecastCondition, ForecastType
@@ -37,7 +36,8 @@ from horilla_crm.forecast.models import ForecastCondition, ForecastType
 class ForecastTypeView(LoginRequiredMixin, HorillaView):
     """Displays the forecast type settings page."""
 
-    template_name = "forecast_type/forecast_type_view.html"
+    template_name = "settings/settings_list_shell.html"
+    view_id = "forecast-type-view"
     nav_url = reverse_lazy("forecast:forecast_type_nav_view")
     list_url = reverse_lazy("forecast:forecast_type_list_view")
 
@@ -47,13 +47,13 @@ class ForecastTypeView(LoginRequiredMixin, HorillaView):
 class ForecastTypeNavbar(LoginRequiredMixin, HorillaNavView):
     """Navigation bar for ForecastType with optional 'New' button."""
 
+    nav_description = _("Define the categories used to group your sales forecasts.")
     search_url = reverse_lazy("forecast:forecast_type_list_view")
     main_url = reverse_lazy("forecast:forecast_type_view")
     filterset_class = ForecastTypeFilter
     model_name = "ForecastType"
     model_app_label = "forecast"
     nav_width = False
-    gap_enabled = False
     all_view_types = False
     recently_viewed_option = False
     filter_option = False
@@ -67,7 +67,7 @@ class ForecastTypeNavbar(LoginRequiredMixin, HorillaNavView):
 
         if self.request.user.has_perm("forecast.add_forecasttype"):
             return {
-                "url": f"""{ reverse_lazy('forecast:forecast_type_create_form_view')}""",
+                "url": f"""{reverse_lazy("forecast:forecast_type_create_form_view")}""",
                 "attrs": {"id": "type-create"},
                 "title": "New",
             }
@@ -88,10 +88,22 @@ class ForecastTypeListView(LoginRequiredMixin, HorillaListView):
     main_url = reverse_lazy("forecast:forecast_type_view")
     save_to_list_option = False
     bulk_select_option = False
-    table_width = False
     enable_sorting = False
-    table_height_as_class = "h-[calc(_100vh_-_260px_)]"
-    columns = ["name", "forecast_type", "is_active"]
+
+    @cached_property
+    def no_record_add_button(self):
+        """
+        Get the configuration for the "Add" button when no record exist.
+        """
+        if self.request.user.has_perm("forecast.add_forecasttype"):
+            return {
+                "url": f"""{reverse_lazy("forecast:forecast_type_create_form_view")}""",
+                "attrs": 'id="type-create"',
+                "title": "New",
+            }
+        return None
+
+    columns = ["name", "forecast_type", "description", "is_active"]
 
     actions = [
         {
@@ -122,21 +134,18 @@ class ForecastTypeListView(LoginRequiredMixin, HorillaListView):
 
 
 @method_decorator(htmx_required, name="dispatch")
-@method_decorator(
-    permission_required_or_denied("forecast.add_forecasttype"), name="dispatch"
-)
 class ForecastTypeFormView(LoginRequiredMixin, HorillaSingleFormView):
     """Form view to create or update ForecastType records with conditions."""
 
     model = ForecastType
     form_class = ForecastTypeForm
-    fields = ["name", "forecast_type", "description"]
-    full_width_fields = ["description"]
+    fields = ["name", "is_active", "forecast_type", "description"]
+    full_width_fields = ["forecast_type", "description"]
     condition_fields = ["field", "operator", "value", "logical_operator"]
     condition_model = ForecastCondition
     condition_related_name = "conditions"
     condition_order_by = ["order", "created_at"]
-    condition_field_title = "Filter Opportunities"
+    condition_field_title = _("Filter Opportunities")
     modal_height = False
     save_and_new = False
 
@@ -178,4 +187,4 @@ class ForecastTypeDeleteView(LoginRequiredMixin, HorillaSingleDeleteView):
     model = ForecastType
 
     def get_post_delete_response(self):
-        return HttpResponse("<script>htmx.trigger('#reloadButton','click');</script>")
+        return HxTriggerResponse()

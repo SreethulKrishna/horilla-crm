@@ -5,18 +5,20 @@ This module mirrors core and accounts API patterns including search, filtering,
 bulk update, bulk delete, permissions, and documentation, adapted for activity-specific logic.
 """
 
-from django.utils import timezone
 from drf_yasg import openapi
 from drf_yasg.utils import swagger_auto_schema
 from rest_framework import permissions, status, viewsets
 from rest_framework.decorators import action
 from rest_framework.response import Response
 
-from horilla.contrib.core.api.docs import BULK_DELETE_DOCS, BULK_UPDATE_DOCS
-from horilla.contrib.core.api.mixins import BulkOperationsMixin, SearchFilterMixin
-from horilla.contrib.core.api.permissions import IsCompanyMember
+from horilla.api.docs import BULK_DELETE_DOCS, BULK_UPDATE_DOCS
+from horilla.api.mixins import BulkOperationsMixin, SearchFilterMixin
+from horilla.api.permissions import HorillaModelPermissions, IsCompanyMember
 from horilla.contrib.core.models import HorillaContentType
 from horilla.db import models
+
+# First party imports (Horilla)
+from horilla.utils import timezone
 
 from ..models import Activity
 from .docs import (
@@ -70,7 +72,26 @@ class ActivityViewSet(SearchFilterMixin, BulkOperationsMixin, viewsets.ModelView
 
     queryset = Activity.objects.all()
     serializer_class = ActivitySerializer
-    permission_classes = [permissions.IsAuthenticated, IsCompanyMember]
+    permission_classes = [
+        permissions.IsAuthenticated,
+        IsCompanyMember,
+        HorillaModelPermissions,
+    ]
+    scope_list_to_view_permission = True
+    # Every custom action below returns a bare collection via
+    # get_queryset() (never get_object()), so each one needs the same
+    # view/view_own gating and OWNER_FIELDS-based queryset scoping as list.
+    list_actions = (
+        "list",
+        "by_related",
+        "by_owner",
+        "by_assigned",
+        "by_participant",
+        "by_type",
+        "completed",
+        "pending",
+        "upcoming",
+    )
 
     # Search across common activity fields
     search_fields = [

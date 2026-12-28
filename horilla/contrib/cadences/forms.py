@@ -1,24 +1,36 @@
-﻿"""
+"""
 Forms for the cadences app
 """
 
 # Third-party imports (Django)
 from django import forms
 from django.conf import settings
-from django.utils.translation import gettext_lazy as _
 
 # First party imports (Horilla)
 from horilla.apps import apps
 from horilla.auth.models import User
-from horilla.contrib.activity.models import Activity
 from horilla.contrib.core.models import HorillaContentType
-from horilla.contrib.generics.forms import HorillaModelForm
+from horilla.contrib.generics.forms import HorillaModelForm, HorillaSelect
 from horilla.contrib.mail.models import HorillaMailConfiguration, HorillaMailTemplate
+from horilla.contrib.utils.middlewares import get_active_company
+from horilla.core.exceptions import ValidationError
 from horilla.db import models as horilla_models
-from horilla.urls import reverse
+from horilla.urls import reverse, reverse_lazy
+from horilla.utils.choices import ACTIVITY_STATUS_CHOICES
+from horilla.utils.translation import gettext_lazy as _
 
 # Local imports
-from .models import Cadence, CadenceFollowUp
+from . import services
+from .followup_types import (
+    CHANNEL_SENT_STATUS,
+    TEMPLATE_MAIL,
+    get_channel_template_kind,
+    get_followup_channel,
+    get_followup_type_choices,
+    get_followup_type_label,
+    is_builtin_followup_type,
+)
+from .models import Cadence, CadenceEnrollment, CadenceFollowUp
 
 
 def _cadence_mail_to_choices_for_model(model_name):
@@ -102,19 +114,19 @@ class CadenceForm(HorillaModelForm):
     htmx_field_choices_url = "generics:get_model_field_choices"
     CONDITION_INPUT_FIELDS = ("field", "operator", "value")
 
+    field_order = [
+        "name",
+        "module",
+        "description",
+        "is_active",
+    ]
+
     class Meta:
         """Meta class for CadenceForm"""
 
         model = Cadence
-        exclude = [
-            "company",
-            "created_at",
-            "updated_at",
-            "created_by",
-            "updated_by",
-            "additional_info",
-        ]
-        fields = ["name", "module", "description", "is_active"]
+        fields = "__all__"
+        keep_on_form = ("is_active",)
 
     def __init__(self, *args, **kwargs):
         # HTMX reload after changing module must NOT use ``data=GET`` - that binds the form and
@@ -136,6 +148,10 @@ class CadenceForm(HorillaModelForm):
                 initial[key] = request.GET.get(key)
             kwargs["initial"] = initial
         super().__init__(*args, **kwargs)
+
+        if "module" in self.fields:
+            # "Target module" only repeats the label.
+            self.fields["module"].help_text = ""
 
         if "module" in self.fields and self.request:
             reload_path = self.request.path
@@ -167,7 +183,7 @@ class CadenceForm(HorillaModelForm):
                         row_ids.add(row_id)
 
         if not row_ids:
-            raise forms.ValidationError(_("At least one condition is required."))
+            raise ValidationError(_("At least one condition is required."))
 
         has_complete_row = False
         has_partial_row = False
@@ -185,11 +201,11 @@ class CadenceForm(HorillaModelForm):
                 has_partial_row = True
 
         if has_partial_row:
-            raise forms.ValidationError(
+            raise ValidationError(
                 _("Each condition row must include Field, Operator, and Value.")
             )
         if not has_complete_row:
-            raise forms.ValidationError(_("At least one condition is required."))
+            raise ValidationError(_("At least one condition is required."))
         return cleaned_data
 
 
@@ -203,44 +219,49 @@ class CadenceFollowUpForm(HorillaModelForm):
             "task_status",
             "task_priority",
             "task_owner",
+            "task_owner_from_record",
         ],
-        "call": ["call_start_after_days", "call_owner", "purpose"],
+        "call": [
+            "call_start_after_days",
+            "call_owner",
+            "call_owner_from_record",
+            "purpose",
+        ],
         "email": ["to", "email_template"],
     }
+
+    field_order = [
+        "cadence",
+        "followup_number",
+        "branch_from",
+        "followup_type",
+        "do_this_unit",
+        "do_this_value",
+        "previous_status",
+        "subject",
+        "due_after_days",
+        "task_status",
+        "task_priority",
+        "task_owner",
+        "task_owner_from_record",
+        "call_start_after_days",
+        "call_owner",
+        "call_owner_from_record",
+        "purpose",
+        "to",
+        "email_template",
+    ]
 
     class Meta:
         """Meta class for CadenceFollowUpForm"""
 
         model = CadenceFollowUp
+        fields = "__all__"
         exclude = [
-            "company",
-            "created_at",
-            "updated_at",
-            "created_by",
-            "updated_by",
-            "additional_info",
             "call_type",
             "call_status",
             "order",
-        ]
-        fields = [
-            "cadence",
-            "followup_number",
-            "branch_from",
-            "followup_type",
-            "do_this_unit",
-            "do_this_value",
-            "previous_status",
-            "subject",
-            "due_after_days",
-            "task_status",
-            "task_priority",
-            "task_owner",
-            "call_start_after_days",
-            "call_owner",
-            "purpose",
-            "to",
-            "email_template",
+            "channel_config",
         ]
 
     def __init__(self, *args, **kwargs):
@@ -248,6 +269,7 @@ class CadenceFollowUpForm(HorillaModelForm):
         htmx_trigger_target = kwargs.pop("htmx_trigger_target", None)
         do_this_toggle_url = kwargs.pop("do_this_toggle_url", None)
         super().__init__(*args, **kwargs)
+        self._set_followup_type_choices()
 
         if (
             getattr(self, "request", None)
@@ -259,15 +281,18 @@ class CadenceFollowUpForm(HorillaModelForm):
                 if key in self.fields:
                     self.initial[key] = self.request.GET.get(key)
         self.fields["cadence"].widget = forms.HiddenInput()
+        for name in ("due_after_days", "call_start_after_days"):
+            if name in self.fields:
+                self.fields[name].widget.attrs["placeholder"] = _(
+                    "Enter number of days"
+                )
+        if "do_this_value" in self.fields:
+            self.fields["do_this_value"].widget.attrs["placeholder"] = _(
+                "Enter a number"
+            )
         if "branch_from" in self.fields:
             self.fields["branch_from"].widget = forms.HiddenInput()
             self.fields["branch_from"].required = False
-        self.fields["followup_type"].widget.attrs[
-            "class"
-        ] = "js-example-basic-single headselect"
-        self.fields["do_this_unit"].widget.attrs[
-            "class"
-        ] = "js-example-basic-single headselect"
 
         if form_url and htmx_trigger_target:
             htmx_attrs = {
@@ -315,6 +340,16 @@ class CadenceFollowUpForm(HorillaModelForm):
             if field_name not in visible_type_fields and field_name in self.fields:
                 self.fields.pop(field_name, None)
 
+        # The fields the type needs are required, so they show the asterisk and the
+        # standard message. The owner fields stay optional here: they are not needed
+        # when their "record owner" box is ticked, which the model checks.
+        for field_name in CadenceFollowUp.TYPE_REQUIRED_FIELDS.get(followup_type, ()):
+            if (
+                field_name in self.fields
+                and field_name not in CadenceFollowUp.RECORD_OWNER_FLAGS
+            ):
+                self.fields[field_name].required = True
+
         do_this_unit_value = None
         if self.is_bound:
             do_this_unit_value = self.data.get("do_this_unit")
@@ -339,8 +374,9 @@ class CadenceFollowUpForm(HorillaModelForm):
             )
         try:
             followup_number = int(followup_number)
-        except (ValueError, TypeError):
-            raise ValueError(f"Invalid follow-up number: {followup_number}")
+        except (ValueError, TypeError) as e:
+            raise ValueError(f"Invalid follow-up number: {followup_number}") from e
+
         if cadence_id and followup_number > 1:
             previous_exists = CadenceFollowUp.objects.filter(
                 cadence_id=cadence_id,
@@ -364,15 +400,124 @@ class CadenceFollowUpForm(HorillaModelForm):
             status_choices = self._get_previous_status_choices(
                 previous_type, followup_number
             )
-            self.fields["previous_status"].widget = forms.Select(
+            self.fields["previous_status"].widget = HorillaSelect(
                 choices=[("", "---------"), *status_choices],
-                attrs={"class": "js-example-basic-single headselect"},
             )
         else:
             self.fields.pop("previous_status", None)
 
         if followup_type == "email":
             self._configure_email_followup_fields(cadence_id)
+        channel = get_followup_channel(followup_type)
+        if channel is not None:
+            self._configure_channel_followup_fields(channel, cadence_id)
+
+    def _company(self):
+        """The company whose channels the type picker offers."""
+        company = get_active_company(getattr(self, "request", None))
+        if company is None and getattr(self.instance, "cadence_id", None):
+            company = self.instance.cadence.company
+        return company
+
+    def _set_followup_type_choices(self):
+        """
+        The type picker lists the built-ins and the delivery channels available
+        to the company. A saved follow-up keeps its type in the list even when
+        its channel is no longer offered, so editing it does not change it.
+        """
+        if "followup_type" not in self.fields:
+            return
+        choices = get_followup_type_choices(self._company())
+        saved = getattr(self.instance, "followup_type", None)
+        if saved and not any(key == saved for key, _label in choices):
+            choices.append((saved, get_followup_type_label(saved)))
+        field = self.fields["followup_type"]
+        self.fields["followup_type"] = forms.ChoiceField(
+            choices=choices,
+            label=field.label,
+            help_text=field.help_text,
+            required=True,
+            widget=HorillaSelect(),
+        )
+
+    def _configure_channel_followup_fields(self, channel, cadence_id):
+        """
+        A delivery channel follow-up: its template (when the channel uses one)
+        and its recipient, stored in ``channel_config``.
+        """
+        from horilla.contrib.notifications.models import NotificationTemplate
+
+        cadence = (
+            Cadence.objects.select_related("module").filter(pk=cadence_id).first()
+            if cadence_id
+            else None
+        )
+        module_pk = cadence.module_id if cadence and cadence.module_id else None
+        config = (self.instance.channel_config or {}) if self.instance.pk else {}
+        select_attrs = {"class": "js-example-basic-single headselect w-full"}
+
+        kind = get_channel_template_kind(channel)
+        if kind is not None:
+            model = (
+                HorillaMailTemplate if kind == TEMPLATE_MAIL else NotificationTemplate
+            )
+            # Templates without a Related Model are reusable across modules.
+            templates = model.objects.filter(
+                horilla_models.Q(content_type_id=module_pk)
+                | horilla_models.Q(content_type__isnull=True)
+            ).order_by("title")
+            self.fields["channel_template"] = forms.ModelChoiceField(
+                queryset=templates,
+                required=True,
+                label=_("Mail Template") if kind == TEMPLATE_MAIL else _("Template"),
+                help_text=_("The text of the message, rendered for the record."),
+                initial=config.get("template_id") or None,
+                widget=HorillaSelect(attrs=select_attrs),
+            )
+
+        model_class = (
+            cadence.module.model_class() if cadence and cadence.module else None
+        )
+        # No user triggers a cadence step, so "self" is not offered (as for email).
+        to_choices = [
+            choice
+            for choice in channel.get_recipient_choices(model_class)
+            if choice[0] != "self"
+        ]
+        initial_to = config.get("to", "")
+        if initial_to not in {key for key, _label in to_choices}:
+            initial_to = ""
+        self.fields["channel_to"] = forms.ChoiceField(
+            choices=[("", "---------"), *to_choices],
+            required=True,
+            label=_("Send to"),
+            help_text=_("Who on the record receives this message."),
+            initial=initial_to,
+            widget=HorillaSelect(attrs=select_attrs),
+        )
+
+    def _clean_channel_followup(self, cleaned):
+        """
+        Check a channel follow-up's type against the registry and store its
+        template and recipient in ``channel_config``; clear it for the built-ins.
+        """
+        followup_type = cleaned.get("followup_type")
+        if not followup_type or is_builtin_followup_type(followup_type):
+            self.instance.channel_config = {}
+            return
+        channel = get_followup_channel(followup_type)
+        if channel is None or not channel.is_available(self._company()):
+            self.add_error(
+                "followup_type",
+                _("%(followup_type)s is not an available follow-up type.")
+                % {"followup_type": followup_type},
+            )
+            return
+        template = cleaned.get("channel_template")
+        self.instance.channel_config = {
+            "template_id": str(template.pk) if template else "",
+            "to": cleaned.get("channel_to") or "",
+        }
 
     def _configure_email_followup_fields(self, cadence_id):
         """Scope mail templates to the cadence module; single-select Mail to."""
@@ -422,10 +567,10 @@ class CadenceFollowUpForm(HorillaModelForm):
         initial_to = ""
         if self.instance and self.instance.pk and self.instance.to:
             raw = str(self.instance.to).strip()
-            initial_to = raw.split(",")[0].strip() if raw else ""
+            initial_to = raw.split(",", maxsplit=1)[0].strip() if raw else ""
         elif self.initial.get("to"):
             raw = str(self.initial.get("to")).strip()
-            initial_to = raw.split(",")[0].strip() if raw else ""
+            initial_to = raw.split(",", maxsplit=1)[0].strip() if raw else ""
         choice_keys = {c[0] for c in path_choices}
         if initial_to and initial_to not in choice_keys:
             initial_to = ""
@@ -435,15 +580,27 @@ class CadenceFollowUpForm(HorillaModelForm):
             label=label,
             help_text=help_text,
             initial=initial_to,
-            widget=forms.Select(
+            widget=HorillaSelect(
                 attrs={
                     "class": "js-example-basic-single headselect w-full",
                 }
             ),
         )
 
+    def _update_errors(self, errors):
+        """
+        Keep one error per field: the model repeats the required error a field
+        already shows.
+        """
+        error_dict = getattr(errors, "error_dict", None)
+        if error_dict:
+            for name in [name for name in error_dict if name in self._errors]:
+                del error_dict[name]
+        super()._update_errors(errors)
+
     def clean(self):
         cleaned = super().clean()
+        self._clean_channel_followup(cleaned)
         cadence = cleaned.get("cadence")
         if cleaned.get("followup_type") == "email" and not _has_outgoing_mail_server(
             cadence
@@ -457,12 +614,12 @@ class CadenceFollowUpForm(HorillaModelForm):
         do_unit = cleaned.get("do_this_unit")
         do_value = cleaned.get("do_this_value")
         if do_unit and do_unit != "immediately" and not do_value:
-            self.add_error("do_this_value", "This field is required.")
+            self.add_error("do_this_value", _("This field is required."))
         if do_unit == "immediately":
             cleaned["do_this_value"] = None
         followup_number = cleaned.get("followup_number") or 1
         if followup_number > 1 and not cleaned.get("previous_status"):
-            self.add_error("previous_status", "This field is required.")
+            self.add_error("previous_status", _("This field is required."))
         if followup_number == 1:
             cleaned["previous_status"] = None
             cleaned["branch_from"] = None
@@ -544,11 +701,13 @@ class CadenceFollowUpForm(HorillaModelForm):
     @staticmethod
     def _get_previous_status_label(previous_type):
         labels = {
-            "task": "After previous Task is",
-            "call": "After previous Call is",
-            "email": "After previous Email is",
+            "task": _("When the previous Task is"),
+            "call": _("When the previous Call is"),
+            "email": _("When the previous Email is"),
         }
-        return labels.get(previous_type, "After previous follow-up is")
+        if previous_type and not is_builtin_followup_type(previous_type):
+            return _("When the previous message is")
+        return labels.get(previous_type, _("When the previous follow-up is"))
 
     def _get_previous_status_choices(self, previous_type, followup_number):
         cadence_id = None
@@ -578,22 +737,26 @@ class CadenceFollowUpForm(HorillaModelForm):
 
         if previous_type == "call":
             choices = [
-                ("scheduled", "Scheduled"),
-                ("completed", "Completed"),
-                ("overdue", "Overdue"),
-                ("cancelled", "Cancelled"),
+                ("scheduled", _("Scheduled")),
+                ("completed", _("Completed")),
+                ("overdue", _("Overdue")),
+                ("cancelled", _("Cancelled")),
             ]
             return [c for c in choices if c[0] not in used_statuses]
         if previous_type == "task":
-            choices = list(Activity.STATUS_CHOICES)
+            choices = list(ACTIVITY_STATUS_CHOICES)
+            return [c for c in choices if c[0] not in used_statuses]
+        if previous_type and not is_builtin_followup_type(previous_type):
+            # A channel message only reaches "sent"; nothing reports it later.
+            choices = [(CHANNEL_SENT_STATUS, _("Sent"))]
             return [c for c in choices if c[0] not in used_statuses]
         choices = [
-            ("scheduled", "Scheduled"),
-            ("completed", "Completed"),
-            ("overdue", "Overdue"),
-            ("cancelled", "Cancelled"),
-            ("in_progress", "In Progress"),
-            ("not_started", "Not Started"),
+            ("scheduled", _("Scheduled")),
+            ("completed", _("Completed")),
+            ("overdue", _("Overdue")),
+            ("cancelled", _("Cancelled")),
+            ("in_progress", _("In Progress")),
+            ("not_started", _("Not Started")),
         ]
         return [c for c in choices if c[0] not in used_statuses]
 
@@ -645,3 +808,111 @@ class CadenceFollowUpForm(HorillaModelForm):
             if item_source and item_source.pk == source.pk:
                 used.add(item.previous_status)
         return used
+
+
+# The record being enrolled is remembered in the session when the form opens, so the
+# select2 and picker requests the form triggers (which only know the form class and
+# field name) list the same cadences.
+ENROLL_RECORD_SESSION_KEY = "cadence_enroll_record"
+
+
+def cadence_record_ref(model, pk):
+    """``"app_label.model_name:pk"`` reference of the record being enrolled."""
+    return f"{model._meta.app_label}.{model._meta.model_name}:{pk}"
+
+
+def load_cadence_record(ref):
+    """Return the record for a :func:`cadence_record_ref` string, or ``None``."""
+    try:
+        label, pk = str(ref).split(":")
+        app_label, model_name = label.split(".")
+        model = apps.get_model(app_label, model_name)
+        return model.objects.filter(pk=pk).first()
+    except (ValueError, LookupError, TypeError):
+        return None
+
+
+class CadenceEnrollForm(HorillaModelForm):
+    """Pick the cadences a record is enrolled in (Enroll on the record's Cadence tab)."""
+
+    cadences = forms.ModelMultipleChoiceField(
+        queryset=Cadence.objects.all(),
+        label=_("Cadences"),
+        help_text=_(
+            "Select one or more cadences. Each starts from its first follow-up, "
+            "even if the cadence conditions are not met."
+        ),
+        widget=forms.SelectMultiple(
+            attrs={
+                "class": "select2-pagination w-full",
+                "data-url": reverse_lazy(
+                    "generics:model_select2",
+                    kwargs={"app_label": "cadences", "model_name": "Cadence"},
+                ),
+                "data-placeholder": _("Select cadences"),
+                "data-field-name": "cadences",
+                "data-form-class": "horilla.contrib.cadences.forms.CadenceEnrollForm",
+                "id": "id_cadences",
+            }
+        ),
+    )
+
+    class Meta:
+        """Meta class for CadenceEnrollForm"""
+
+        model = CadenceEnrollment
+        fields = []
+
+    @classmethod
+    def user_can_use(cls, user):
+        """
+        The cadence dropdown is open to whoever may change the record being
+        enrolled (remembered in the session when the Enroll form opened), with
+        no cadence permission needed.
+        """
+        from horilla.contrib.utils.middlewares import _thread_local
+
+        from .views.enrollment import can_change_record
+
+        request = getattr(_thread_local, "request", None)
+        session = getattr(request, "session", None)
+        ref = session.get(ENROLL_RECORD_SESSION_KEY) if session is not None else None
+        record = load_cadence_record(ref) if ref else None
+        return record is not None and can_change_record(user, type(record), record)
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        # The base form restyles every widget; the field must stay a select2 dropdown.
+        self.fields["cadences"].widget.attrs["class"] = "select2-pagination w-full"
+        ref = self.initial.get("record")
+        if not ref and self.request is not None and hasattr(self.request, "session"):
+            ref = self.request.session.get(ENROLL_RECORD_SESSION_KEY)
+        self.record = load_cadence_record(ref) if ref else None
+        if self.record is not None:
+            self.fields["cadences"].queryset = services.eligible_cadences(self.record)
+
+    def save(self, commit=True):
+        """
+        Enroll the record in every chosen cadence.
+
+        Returns ``(enrolled, errors)``: the names of the cadences started and the
+        messages for the ones that could not be.
+        """
+        enrolled, errors = [], []
+        for cadence in self.cleaned_data["cadences"]:
+            try:
+                enrollment = services.enroll(cadence, self.record, self.request.user)
+            except services.EnrollmentError as exc:
+                errors.append(f"{cadence.name}: {exc}")
+                continue
+            if enrollment.status == "failed":
+                errors.append(
+                    _(
+                        "Could not start %(cadence)s: no follow-up could be created. "
+                        "Check that an outgoing mail server is set up for email follow-ups."
+                    )
+                    % {"cadence": cadence.name}
+                )
+            else:
+                enrolled.append(cadence.name)
+        return enrolled, errors

@@ -3,10 +3,12 @@
 from horilla.contrib.core.views.core import (
     HomePageView,
     ReloadMessages,
+    ClearRecentlyViewedView,
     SaveActiveTabView,
     LoginUserView,
     LogoutView,
     SettingView,
+    SettingsSearchView,
     MySettingView,
     SwitchCompanyView,
     ToggleAllCompaniesView,
@@ -21,6 +23,8 @@ from horilla.contrib.core.views.branches import (
     BranchNavbar,
     BranchListView,
     BranchDetailView,
+    BranchDetailNavbar,
+    BranchDetailContent,
     BranchDeleteView,
     CompanyInformationTabView,
     CompanyInformationView,
@@ -32,6 +36,7 @@ from horilla.contrib.core.views.fiscal_year import (
     CompanyFiscalYearTab,
     FiscalYearFormView,
     FiscalYearFieldsView,
+    CalculateStartDateDayView,
     CalculateWeekStartDayView,
     FiscalYearCalendarPreviewView,
     FiscalYearCalendarView,
@@ -39,7 +44,9 @@ from horilla.contrib.core.views.fiscal_year import (
 
 from horilla.contrib.core.views.multiple_currency import (
     CompanyMultipleCurrency,
+    CurrencyNavbar,
     FetchExchangeRateView,
+    RefreshExchangeRatesView,
     CurrencyListView,
     ChangeDefaultCurrencyView,
     ChangeDefaultCurrencyFormView,
@@ -47,6 +54,8 @@ from horilla.contrib.core.views.multiple_currency import (
     ConversionRateFormView,
     DatedConversionRateFormView,
     DatedCurrencyListView,
+    DatedConversionRateEditView,
+    DatedConversionRateDeleteView,
     CurrencyDeleteView,
 )
 
@@ -56,7 +65,6 @@ from horilla.contrib.core.views.roles import (
     AddUserToRole,
     RoleUsersListView,
     UsersInRoleView,
-    RoleUsersNavView,
     DeleteUserFromRole,
     RoleDeleteView,
     RoleNavbar,
@@ -82,11 +90,6 @@ from horilla.contrib.core.views.customer_role import (
 
 from horilla.contrib.core.views.export_data import (
     ExportView,
-    ExportScheduleModalView,
-    ExportScheduleCreateView,
-    ScheduleExportListView,
-    ScheduleExportDeleteView,
-    ScheduleExportDetailView,
 )
 
 from horilla.contrib.core.views.groups_and_permissions import (
@@ -123,6 +126,7 @@ from horilla.contrib.core.views.groups_and_permissions import (
 
 from horilla.contrib.core.views.import_data import (
     ImportView,
+    ImportNavbar,
     ImportTabView,
     ImportDataView,
     ImportStep1View,
@@ -130,6 +134,7 @@ from horilla.contrib.core.views.import_data import (
     ImportStep3View,
     ImportStep4View,
     GetModelFieldsView,
+    DiscardImportView,
     UpdateFieldStatusView,
     GetUniqueValuesView,
     UpdateValueMappingStatusView,
@@ -148,6 +153,7 @@ from horilla.contrib.core.views.initialiaze_database import (
     SignUpFormView,
     InitializeCompanyFormView,
     InitializeRoleView,
+    InitializeDatabaseGoHomeView,
 )
 
 from horilla.contrib.core.views.load_data import (
@@ -184,6 +190,13 @@ from horilla.contrib.core.views.user_holidays import (
     UserHolidayDetailView,
 )
 
+from horilla.contrib.core.views.user_shift_hours import (
+    UserShiftHourView,
+    UserShiftHourNavbar,
+    UserShiftHourListView,
+    UserShiftHourDetailView,
+)
+
 from horilla.contrib.core.views.regional_formating import ReginalFormatingView
 
 from horilla.contrib.core.views.team_role import (
@@ -212,6 +225,12 @@ from horilla.contrib.core.views.users import (
     UserFormViewSingle,
     UserDeleteView,
     UserDetailView,
+    UserDetailNavbar,
+    UserDetailTabView,
+    UserDetailsTab,
+    UserLoginHistoryTab,
+    MyProfileContent,
+    MyProfileNavbar,
     MyProfileView,
     LoginHistoryView,
     LoginHistoryNavbar,
@@ -234,8 +253,6 @@ from horilla.contrib.core.views.business_hour import (
     BusinessHourView,
     BusinessHourCardView,
     BusinessHourFormView,
-    BusinessHourHolidayPanelView,
-    BusinessHourHolidayToggleView,
     BusinessHourAddHolidayView,
     BusinessHourHolidayListView,
     BusinessHourHolidayModalView,
@@ -251,6 +268,7 @@ from horilla.contrib.core.views.shift_hour import (
 
 from horilla.contrib.core.views.holiday import (
     HolidayView,
+    HolidayNavbar,
     HolidayListView,
     HolidayFormView,
     HolidayDeleteView,
@@ -266,6 +284,7 @@ __all__ = [
     "LoginUserView",
     "LogoutView",
     "SettingView",
+    "SettingsSearchView",
     "MySettingView",
     "SwitchCompanyView",
     "ToggleAllCompaniesView",
@@ -277,6 +296,8 @@ __all__ = [
     "BranchNavbar",
     "BranchListView",
     "BranchDetailView",
+    "BranchDetailNavbar",
+    "BranchDetailContent",
     "BranchDeleteView",
     "CompanyInformationTabView",
     "CompanyInformationView",
@@ -286,12 +307,15 @@ __all__ = [
     "CompanyFiscalYearTab",
     "FiscalYearFormView",
     "FiscalYearFieldsView",
+    "CalculateStartDateDayView",
     "CalculateWeekStartDayView",
     "FiscalYearCalendarPreviewView",
     "FiscalYearCalendarView",
     # multiple_currency.py
     "CompanyMultipleCurrency",
+    "CurrencyNavbar",
     "FetchExchangeRateView",
+    "RefreshExchangeRatesView",
     "CurrencyListView",
     "ChangeDefaultCurrencyView",
     "ChangeDefaultCurrencyFormView",
@@ -299,6 +323,8 @@ __all__ = [
     "ConversionRateFormView",
     "DatedConversionRateFormView",
     "DatedCurrencyListView",
+    "DatedConversionRateEditView",
+    "DatedConversionRateDeleteView",
     "CurrencyDeleteView",
     # roles.py
     "RolesView",
@@ -306,7 +332,6 @@ __all__ = [
     "AddUserToRole",
     "RoleUsersListView",
     "UsersInRoleView",
-    "RoleUsersNavView",
     "DeleteUserFromRole",
     "RoleDeleteView",
     "RoleNavbar",
@@ -326,11 +351,6 @@ __all__ = [
     "CustomerRoleDeleteView",
     # export_data.py
     "ExportView",
-    "ExportScheduleModalView",
-    "ExportScheduleCreateView",
-    "ScheduleExportListView",
-    "ScheduleExportDeleteView",
-    "ScheduleExportDetailView",
     # groups_and_permissions.py
     "ModelFieldsModalView",
     "SaveBulkFieldPermissionsView",
@@ -363,6 +383,7 @@ __all__ = [
     "AddSuperUsersView",
     # import_data.py
     "ImportView",
+    "ImportNavbar",
     "ImportTabView",
     "ImportDataView",
     "ImportStep1View",
@@ -370,6 +391,7 @@ __all__ = [
     "ImportStep3View",
     "ImportStep4View",
     "GetModelFieldsView",
+    "DiscardImportView",
     "UpdateFieldStatusView",
     "GetUniqueValuesView",
     "UpdateValueMappingStatusView",
@@ -386,6 +408,7 @@ __all__ = [
     "SignUpFormView",
     "InitializeCompanyFormView",
     "InitializeRoleView",
+    "InitializeDatabaseGoHomeView",
     # load_data.py
     "LoadDatabaseConditionView",
     "LoadDatabase",
@@ -412,6 +435,11 @@ __all__ = [
     "UserHolidayNavbar",
     "UserHolidayListView",
     "UserHolidayDetailView",
+    # user_shift_hours.py
+    "UserShiftHourView",
+    "UserShiftHourNavbar",
+    "UserShiftHourListView",
+    "UserShiftHourDetailView",
     # regional_formating.py
     "ReginalFormatingView",
     # team_role.py
@@ -436,6 +464,12 @@ __all__ = [
     "UserFormViewSingle",
     "UserDeleteView",
     "UserDetailView",
+    "UserDetailNavbar",
+    "UserDetailTabView",
+    "UserDetailsTab",
+    "UserLoginHistoryTab",
+    "MyProfileContent",
+    "MyProfileNavbar",
     "MyProfileView",
     "LoginHistoryView",
     "LoginHistoryNavbar",
@@ -452,8 +486,6 @@ __all__ = [
     "BusinessHourView",
     "BusinessHourCardView",
     "BusinessHourFormView",
-    "BusinessHourHolidayPanelView",
-    "BusinessHourHolidayToggleView",
     "BusinessHourAddHolidayView",
     "BusinessHourHolidayListView",
     "BusinessHourHolidayModalView",
@@ -465,6 +497,7 @@ __all__ = [
     "ShiftHourDetailView",
     # holiday.py
     "HolidayView",
+    "HolidayNavbar",
     "HolidayListView",
     "HolidayFormView",
     "HolidayDeleteView",

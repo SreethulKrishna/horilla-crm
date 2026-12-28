@@ -8,18 +8,16 @@ View for saving and editing reusable filter list configurations.
 from urllib.parse import urlencode
 
 from django.contrib import messages
-from django.contrib.auth.mixins import LoginRequiredMixin
 from django.db import IntegrityError
-from django.views import View
-from django.views.generic import FormView
-
-from horilla.contrib.core.models import PinnedView
-from horilla.http import HttpResponse, RedirectResponse
 
 # First party imports (Horilla)
+from horilla.auth.mixins import LoginRequiredMixin
+from horilla.contrib.core.models import PinnedView
 from horilla.shortcuts import render
 from horilla.utils.decorators import htmx_required, method_decorator
 from horilla.utils.translation import gettext_lazy as _
+from horilla.views.generic import FormView, View
+from horilla.web import HttpResponse, RedirectResponse
 
 # Local imports
 from ...forms import SaveFilterListForm
@@ -88,7 +86,15 @@ class SaveFilterListView(LoginRequiredMixin, FormView):
                 k: v
                 for k, v in self.request.GET.lists()
                 if k
-                in ["field", "operator", "value", "start_value", "end_value", "search"]
+                in [
+                    "field",
+                    "operator",
+                    "value",
+                    "start_value",
+                    "end_value",
+                    "logic",
+                    "search",
+                ]
             }
             context["is_edit"] = False
         context["create_new"] = create_new
@@ -110,6 +116,7 @@ class SaveFilterListView(LoginRequiredMixin, FormView):
                     + [("value", v) for v in query_params.get("value", [])]
                     + [("start_value", v) for v in query_params.get("start_value", [])]
                     + [("end_value", v) for v in query_params.get("end_value", [])]
+                    + [("logic", v) for v in query_params.get("logic", [])]
                 )
             else:
                 params = "add_filter_row=true&row_id=9999"
@@ -133,7 +140,7 @@ class SaveFilterListView(LoginRequiredMixin, FormView):
         filter_params = {
             k: v
             for k, v in self.request.POST.lists()
-            if k in ["field", "operator", "value", "start_value", "end_value"]
+            if k in ["field", "operator", "value", "start_value", "end_value", "logic"]
         }
         search_in_post = self.request.POST.getlist("search")
         if search_in_post:
@@ -172,7 +179,7 @@ class SaveFilterListView(LoginRequiredMixin, FormView):
 
         create_new = self.request.POST.get("create_new") == "true"
         if not create_new and not any(filter_params.values()):
-            form.add_error(None, "At least one filter is required.")
+            form.add_error(None, _("At least one filter is required."))
             return self.form_invalid(form)
         try:
             saved_filter_list, _created = (
@@ -272,7 +279,7 @@ class DeleteSavedListView(LoginRequiredMixin, View):
         model_name = request.POST.get("model_name")  # Fallback to a default URL
 
         if not saved_list_id:
-            messages.error(request, "Invalid saved list ID.")
+            messages.error(request, _("Invalid saved list ID."))
             response = RedirectResponse(request=request, redirect_to=main_url)
             response["HX-Push-Url"] = "true"  # Add HTMX header
             return response

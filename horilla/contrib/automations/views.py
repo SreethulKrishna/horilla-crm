@@ -1,4 +1,4 @@
-﻿"""
+"""
 Views for the automations app
 """
 
@@ -6,29 +6,31 @@ Views for the automations app
 import json
 from functools import cached_property
 
-# Third-party imports (Django)
-from django.conf import settings
-from django.contrib.auth.mixins import LoginRequiredMixin
-from django.utils.html import escape
-from django.views import View
-
 from horilla.apps import apps
-from horilla.auth.models import User
+from horilla.auth.mixins import LoginRequiredMixin
 from horilla.contrib.core.models import HorillaContentType
+
+# Local imports
+from horilla.contrib.generics.forms.condition_fields import (
+    CONDITION_EXCLUDED_FIELDS,
+    get_model_field_choices,
+)
 from horilla.contrib.generics.views import (
     HorillaListView,
+    HorillaModalDetailView,
     HorillaNavView,
     HorillaSingleDeleteView,
     HorillaSingleFormView,
     HorillaView,
 )
+from horilla.contrib.generics.views.helpers import append_condition_row_reset
 from horilla.contrib.mail.models import HorillaMailConfiguration, HorillaMailTemplate
 from horilla.contrib.notifications.models import NotificationTemplate
+from horilla.contrib.utils.middlewares import get_active_company
 
 # First party imports (Horilla)
-from horilla.db import models
 from horilla.db.models import Q
-from horilla.http import HttpResponse
+from horilla.registry.delivery import get_delivery_channel
 from horilla.shortcuts import render
 from horilla.urls import reverse_lazy
 from horilla.utils.decorators import (
@@ -37,28 +39,18 @@ from horilla.utils.decorators import (
     permission_required_or_denied,
 )
 from horilla.utils.translation import gettext_lazy as _
+from horilla.views.generic import View
+from horilla.web import ScriptResponse
 
-# Local imports
 from .filters import HorillaAutomationFilter
-from .forms import HorillaAutomationForm
-from .models import AutomationCondition, HorillaAutomation
-
-# Fields that must not appear in condition field choices or in existing conditions (edit form)
-AUTOMATION_CONDITION_EXCLUDED_FIELDS = [
-    "id",
-    "pk",
-    "created_at",
-    "updated_at",
-    "created_by",
-    "updated_by",
-    "company",
-    "additional_info",
-    "password",
-]
+from .forms import HorillaAutomationForm, get_model_class, get_recipient_choices
+from .models import AutomationCondition, HorillaAutomation, split_delivery_channels
 
 
 @method_decorator(
-    permission_required_or_denied(["automations.view_horillaautomation"]),
+    permission_required_or_denied(
+        ["automations.view_horillaautomation"], wrapper_id="automation-view"
+    ),
     name="dispatch",
 )
 class HorillaAutomationView(LoginRequiredMixin, HorillaView):
@@ -66,7 +58,8 @@ class HorillaAutomationView(LoginRequiredMixin, HorillaView):
     TemplateView for automation page.
     """
 
-    template_name = "automations.html"
+    template_name = "settings/settings_list_shell.html"
+    view_id = "automation-view"
     nav_url = reverse_lazy("automations:automation_navbar_view")
     list_url = reverse_lazy("automations:automation_list_view")
 
@@ -81,6 +74,9 @@ class HorillaAutomationNavbar(LoginRequiredMixin, HorillaNavView):
     Navbar view for automation
     """
 
+    nav_description = _(
+        "Automate messages across your delivery channels based on events in your workflow."
+    )
     search_url = reverse_lazy("automations:automation_list_view")
     main_url = reverse_lazy("automations:automation_view")
     model_name = "HorillaAutomation"
@@ -93,34 +89,38 @@ class HorillaAutomationNavbar(LoginRequiredMixin, HorillaNavView):
     one_view_only = True
     border_enabled = False
     enable_actions = True
+    column_selector_exclude_fields = ["method_title"]
 
     @cached_property
     def new_button(self):
         """New button configuration for the navbar."""
         if self.request.user.has_perm("automations.add_horillaautomation"):
             return {
-                "url": f"""{reverse_lazy('automations:automation_create_view')}?new=true""",
+                "url": f"""{reverse_lazy("automations:automation_create_view")}?new=true""",
                 "attrs": {"id": "automation-create"},
             }
         return None
 
     @cached_property
     def actions(self):
-        """Actions for mail automation"""
+        """List Fields (from the generic navbar) plus Load Automation"""
+        actions = [
+            action for action in super().actions if action["action"] == _("List Fields")
+        ]
         if self.request.user.has_perm("automations.add_horillaautomation"):
-            return [
+            actions.append(
                 {
                     "action": _("Load Automation"),
                     "attrs": f"""
                             id="automation-load"
-                            hx-get="{reverse_lazy('automations:load_automation')}"
+                            hx-get="{reverse_lazy("automations:load_automation")}"
                             hx-on:click="openModal();"
                             hx-target="#modalBox"
                             hx-swap="innerHTML"
                             """,
-                },
-            ]
-        return None
+                }
+            )
+        return actions
 
 
 @method_decorator(htmx_required, name="dispatch")
@@ -139,25 +139,43 @@ class HorillaAutomationListView(LoginRequiredMixin, HorillaListView):
     main_url = reverse_lazy("automations:automation_view")
     filterset_class = HorillaAutomationFilter
     bulk_update_two_column = True
-    table_width = False
     bulk_delete_enabled = False
-    table_height_as_class = "h-[calc(_100vh_-_310px_)]"
     bulk_select_option = False
-    list_column_visibility = False
 
     columns = [
         "title",
         "trigger",
         "model",
-        (_("Template"), "get_template"),
-        "delivery_channel",
+        (_("Choose Delivery Channel"), "get_delivery_channel_display"),
     ]
+    store_ordered_ids = True
+
+    @cached_property
+    def col_attrs(self):
+        """Open the detail modal when clicking the title column."""
+        query_string = self.request.session.get(self.ordered_ids_key, [])
+        attrs = {}
+        if self.request.user.has_perm("automations.view_horillaautomation"):
+            attrs = {
+                "hx-get": f"{{get_detail_url}}?instance_ids={query_string}",
+                "hx-target": "#detailModalBox",
+                "hx-swap": "innerHTML",
+                "hx-push-url": "false",
+                "hx-on:click": "openDetailModal();",
+                "style": "cursor:pointer",
+                "class": "hover:text-primary-600",
+            }
+        return [{"title": {**attrs}}]
+
+    def get_queryset(self):
+        """Exclude Big Deal Alert automations, which have their own dedicated list."""
+        return super().get_queryset().exclude(additional_info__big_deal=True)
 
     def no_record_add_button(self):
         """Return configuration for the 'no records' Load Automation button when permitted."""
         if self.request.user.has_perm("automations.add_horillaautomation"):
             return {
-                "url": f"""{reverse_lazy('automations:load_automation')}?new=true""",
+                "url": f"""{reverse_lazy("automations:load_automation")}?new=true""",
                 "attrs": 'id="automation-load"',
                 "title": _("Load Automation"),
             }
@@ -201,7 +219,6 @@ class HorillaAutomationFormView(LoginRequiredMixin, HorillaSingleFormView):
 
     model = HorillaAutomation
     form_class = HorillaAutomationForm
-    modal_height = False
     condition_fields = ["field", "operator", "value", "logical_operator"]
     condition_model = AutomationCondition
     condition_field_title = _("Condition")
@@ -210,13 +227,28 @@ class HorillaAutomationFormView(LoginRequiredMixin, HorillaSingleFormView):
     condition_order_by = ["order", "created_at"]
     content_type_field = "model"
     save_and_new = False
+    dynamic_create_fields = ["mail_template", "notification_template"]
+    dynamic_create_field_mapping = {
+        "mail_template": {
+            "fields": ["title", "subject", "content_type", "body"],
+            "full_width_fields": ["title", "subject", "content_type", "body"],
+            "rich_text_fields": ["body"],
+            "permission": ["mail.add_horillamailtemplate"],
+        },
+        "notification_template": {
+            "fields": ["title", "content_type", "message"],
+            "full_width_fields": ["title", "content_type", "message"],
+            "rich_text_fields": ["message"],
+            "permission": ["notifications.add_notificationtemplate"],
+        },
+    }
 
     def get_existing_conditions(self):
         """Return existing conditions excluding any that use excluded fields (e.g. password)."""
         qs = super().get_existing_conditions()
         if qs is None:
             return None
-        return qs.exclude(field__in=AUTOMATION_CONDITION_EXCLUDED_FIELDS)
+        return qs.exclude(field__in=CONDITION_EXCLUDED_FIELDS)
 
     @cached_property
     def form_url(self):
@@ -238,8 +270,8 @@ class HorillaAutomationFormView(LoginRequiredMixin, HorillaSingleFormView):
                 "also_sent_to",
                 "trigger",
                 "schedule_date_field",
-                "schedule_offset_amount",
                 "schedule_offset_direction",
+                "schedule_offset_amount",
                 "schedule_offset_unit",
                 "schedule_run_time",
                 "delivery_channel",
@@ -311,6 +343,13 @@ class AutomationFieldChoicesView(LoginRequiredMixin, View):
     Class-based view to return field choices for a selected model via HTMX.
     """
 
+    def get_extra_field_choices(self, model):
+        """
+        Extra ``(value, label)`` field choices that aren't model columns.
+        Extensions override this.
+        """
+        return []
+
     def get(self, request, *args, **kwargs):
         """
         Handle GET request to return a <select> element with field choices.
@@ -323,21 +362,18 @@ class AutomationFieldChoicesView(LoginRequiredMixin, View):
         field_name = f"field_{row_id}"
         field_id = f"id_field_{row_id}"
 
+        model_name = None
         if model_id and model_id.isdigit():
-            try:
-                content_type = HorillaContentType.objects.get(pk=model_id)
-                model_name = content_type.model
-            except HorillaContentType.DoesNotExist:
-                model_name = None
-        else:
-            model_name = None
+            content_type = HorillaContentType.objects.filter(pk=model_id).first()
+            model_name = content_type.model if content_type else None
 
         if not model_name:
-            return render(
-                request,
-                "partials/field_select_empty.html",
-                {"field_name": field_name, "field_id": field_id},
-            )
+            context = {"field_name": field_name, "field_id": field_id}
+            if model_id:
+                context["error"] = _('The selected module "%(module)s" is invalid.') % {
+                    "module": model_id[:50]
+                }
+            return render(request, "partials/field_select_empty.html", context)
 
         try:
             model = None
@@ -362,26 +398,8 @@ class AutomationFieldChoicesView(LoginRequiredMixin, View):
                 {"field_name": field_name, "field_id": field_id},
             )
 
-        model_fields = []
-        # Use _meta.fields and _meta.many_to_many to get only forward fields (not reverse relations)
-        # This excludes one-to-many and many-to-many reverse relationships
-        all_forward_fields = list(model._meta.fields) + list(model._meta.many_to_many)
-
-        for field in all_forward_fields:
-            # Skip excluded fields (same list as edit form existing conditions filter)
-            if field.name in AUTOMATION_CONDITION_EXCLUDED_FIELDS:
-                continue
-            # Skip non-editable fields (e.g. editable=False on the model)
-            if not getattr(field, "editable", True):
-                continue
-
-            verbose_name = (
-                getattr(field, "verbose_name", None)
-                or field.name.replace("_", " ").title()
-            )
-            model_fields.append((field.name, verbose_name))
-
-        field_choices = [("", "---------")] + model_fields
+        field_choices = get_model_field_choices(None, model_name)
+        field_choices.extend(self.get_extra_field_choices(model))
 
         condition_model_str = (
             f"{AutomationCondition._meta.app_label}."
@@ -395,10 +413,7 @@ class AutomationFieldChoicesView(LoginRequiredMixin, View):
             }
         )
 
-        # Also update mail_to field using hx-swap-oob (pure HTMX)
-        mail_to_html = self._get_mail_to_select_html(model_name, request)
-
-        return render(
+        response = render(
             request,
             "partials/automation_field_select_response.html",
             {
@@ -408,290 +423,10 @@ class AutomationFieldChoicesView(LoginRequiredMixin, View):
                 "hx_get_url": reverse_lazy("generics:get_field_value_widget"),
                 "hx_vals_json": hx_vals_json,
                 "field_choices": field_choices,
-                "mail_to_html": mail_to_html,
             },
         )
-
-    def _get_mail_to_select_html(self, model_name, request):
-        """Helper method to generate mail_to select HTML with hx-swap-oob"""
-
-        # Get current selected values if editing
-        selected_values = []
-        automation_id = request.GET.get("automation_id")
-        if automation_id:
-            try:
-                automation = HorillaAutomation.objects.get(pk=automation_id)
-                if automation.mail_to:
-                    selected_values = [
-                        v.strip() for v in automation.mail_to.split(",") if v.strip()
-                    ]
-            except HorillaAutomation.DoesNotExist:
-                pass
-
-        user_fields = [("self", "Self (User who triggered)")]
-
-        if model_name:
-            try:
-                model = None
-                for app_config in apps.get_app_configs():
-                    try:
-                        model = apps.get_model(
-                            app_label=app_config.label, model_name=model_name.lower()
-                        )
-                        break
-                    except LookupError:
-                        continue
-
-                if model:
-                    for field in model._meta.get_fields():
-                        if not hasattr(field, "name"):
-                            continue
-
-                        # Check if it's a ForeignKey to User
-                        if isinstance(field, models.ForeignKey):
-                            try:
-                                related_model = field.related_model
-                                is_user_model = False
-                                if related_model:
-                                    if related_model == User:
-                                        is_user_model = True
-                                    elif hasattr(related_model, "__bases__"):
-                                        try:
-                                            is_user_model = issubclass(
-                                                related_model, User
-                                            )
-                                        except (TypeError, AttributeError):
-                                            pass
-                                    if not is_user_model:
-                                        try:
-                                            user_content_type = HorillaContentType.objects.get_for_model(
-                                                User
-                                            )
-                                            field_content_type = HorillaContentType.objects.get_for_model(
-                                                related_model
-                                            )
-                                            if user_content_type == field_content_type:
-                                                is_user_model = True
-                                        except Exception:
-                                            pass
-                                    if not is_user_model:
-                                        user_model_names = ["user", "horillauser"]
-                                        if hasattr(settings, "AUTH_USER_MODEL"):
-                                            user_model_names.append(
-                                                settings.AUTH_USER_MODEL.split(".")[
-                                                    -1
-                                                ].lower()
-                                            )
-                                        if (
-                                            related_model.__name__.lower()
-                                            in user_model_names
-                                        ):
-                                            is_user_model = True
-
-                                if is_user_model:
-                                    verbose_name = (
-                                        getattr(field, "verbose_name", None)
-                                        or field.name.replace("_", " ").title()
-                                    )
-                                    user_fields.append(
-                                        (f"instance.{field.name}", verbose_name)
-                                    )
-                            except Exception:
-                                continue
-
-                        # Also check for email fields (EmailField or CharField with 'email' in name)
-                        elif isinstance(field, (models.EmailField, models.CharField)):
-                            if "email" in field.name.lower():
-                                verbose_name = (
-                                    getattr(field, "verbose_name", None)
-                                    or field.name.replace("_", " ").title()
-                                )
-                                user_fields.append(
-                                    (f"instance.{field.name}", verbose_name)
-                                )
-            except Exception:
-                pass
-
-        # Build options HTML
-        options_html = ""
-        for value, label in user_fields:
-            selected = ' selected="selected"' if value in selected_values else ""
-            escaped_value = escape(str(value))
-            escaped_label = escape(str(label))
-            options_html += (
-                f'<option value="{escaped_value}"{selected}>{escaped_label}</option>'
-            )
-
-        # Return select with hx-swap-oob for out-of-band swap
-        # The target selector is #mail_to_container select, so HTMX will find it and swap it
-        select_html = f'<select name="mail_to" id="id_mail_to" class="js-example-basic-multiple headselect w-full" multiple="multiple" data-placeholder="Select user fields" hx-swap-oob="outerHTML">{options_html}</select>'
-
-        return select_html
-
-
-@method_decorator(htmx_required, name="dispatch")
-@method_decorator(
-    permission_required_or_denied(
-        [
-            "automations.view_horillaautomation",
-            "automations.add_horillaautomation",
-        ],
-    ),
-    name="dispatch",
-)
-class MailToChoicesView(LoginRequiredMixin, View):
-    """
-    Class-based view to return User ForeignKey field choices for mail_to field via HTMX.
-    """
-
-    def get(self, request, *args, **kwargs):
-        """
-        Handle GET request to return a <select multiple> element with User ForeignKey field choices.
-        """
-        model_id = request.GET.get("model")
-        if model_id and model_id.isdigit():
-            try:
-                content_type = HorillaContentType.objects.get(pk=model_id)
-                model_name = content_type.model
-            except HorillaContentType.DoesNotExist:
-                model_name = None
-        else:
-            model_name = None
-
-        if not model_name:
-            # Return empty select with just self option (template renders safely)
-            return render(
-                request,
-                "partials/mail_to_select_response.html",
-                {
-                    "user_fields": [("self", "Self (User who triggered)")],
-                    "selected_values": [],
-                    "include_select2_script": True,
-                },
-            )
-
-        try:
-            model = None
-            for app_config in apps.get_app_configs():
-                try:
-                    model = apps.get_model(
-                        app_label=app_config.label, model_name=model_name.lower()
-                    )
-                    break
-                except LookupError:
-                    continue
-            if not model:
-                return render(
-                    request,
-                    "partials/mail_to_select_response.html",
-                    {
-                        "user_fields": [("self", "Self (User who triggered)")],
-                        "selected_values": [],
-                        "include_select2_script": True,
-                    },
-                )
-        except Exception:
-            return render(
-                request,
-                "partials/mail_to_select_response.html",
-                {
-                    "user_fields": [("self", "Self (User who triggered)")],
-                    "selected_values": [],
-                    "include_select2_script": True,
-                },
-            )
-
-        # Get User ForeignKey fields
-        user_fields = [("self", "Self (User who triggered)")]
-
-        for field in model._meta.get_fields():
-            if not hasattr(field, "name"):
-                continue
-            # Check if it's a ForeignKey to User
-            if isinstance(field, models.ForeignKey):
-                try:
-                    related_model = field.related_model
-                    # Check if related_model is User or a subclass
-                    is_user_model = False
-                    if related_model:
-                        # Direct comparison
-                        if related_model == User:
-                            is_user_model = True
-                        # Check if it's a subclass
-                        elif hasattr(related_model, "__bases__"):
-                            try:
-                                is_user_model = issubclass(related_model, User)
-                            except (TypeError, AttributeError):
-                                pass
-                        # Check using HorillaContentType (most reliable method)
-                        if not is_user_model:
-                            try:
-                                user_content_type = (
-                                    HorillaContentType.objects.get_for_model(User)
-                                )
-                                field_content_type = (
-                                    HorillaContentType.objects.get_for_model(
-                                        related_model
-                                    )
-                                )
-                                if user_content_type == field_content_type:
-                                    is_user_model = True
-                            except Exception:
-                                pass
-
-                        # Also check the model name and AUTH_USER_MODEL as fallback
-                        if not is_user_model:
-                            user_model_names = ["user", "horillauser"]
-                            if hasattr(settings, "AUTH_USER_MODEL"):
-                                user_model_names.append(
-                                    settings.AUTH_USER_MODEL.split(".")[-1].lower()
-                                )
-                            if related_model.__name__.lower() in user_model_names:
-                                is_user_model = True
-
-                    if is_user_model:
-                        verbose_name = (
-                            getattr(field, "verbose_name", None)
-                            or field.name.replace("_", " ").title()
-                        )
-                        user_fields.append((f"instance.{field.name}", verbose_name))
-                except Exception:
-                    # Print error for debugging but continue
-                    continue
-
-            # Also check for email fields (EmailField or CharField with 'email' in name)
-            elif isinstance(field, (models.EmailField, models.CharField)):
-                if "email" in field.name.lower():
-                    verbose_name = (
-                        getattr(field, "verbose_name", None)
-                        or field.name.replace("_", " ").title()
-                    )
-                    user_fields.append((f"instance.{field.name}", verbose_name))
-
-        # Get current selected values if editing
-        selected_values = []
-        automation_id = request.GET.get("automation_id")
-        if automation_id:
-            try:
-                automation = HorillaAutomation.objects.get(pk=automation_id)
-                if automation.mail_to:
-                    selected_values = [
-                        v.strip() for v in automation.mail_to.split(",") if v.strip()
-                    ]
-            except HorillaAutomation.DoesNotExist:
-                pass
-
-        if not user_fields:
-            user_fields = [("self", "Self (User who triggered)")]
-
-        return render(
-            request,
-            "partials/mail_to_select_response.html",
-            {
-                "user_fields": user_fields,
-                "selected_values": selected_values,
-                "include_select2_script": False,
-            },
+        return append_condition_row_reset(
+            response, row_id, model_name, condition_model_str
         )
 
 
@@ -709,7 +444,7 @@ class HorillaAutomationDeleteView(LoginRequiredMixin, HorillaSingleDeleteView):
 
     def get_post_delete_response(self):
         """Return response after successful deletion"""
-        return HttpResponse("<script>$('#reloadButton').click();</script>")
+        return ScriptResponse(reload=True)
 
 
 @method_decorator(htmx_required, name="dispatch")
@@ -724,14 +459,26 @@ class HorillaAutomationDeleteView(LoginRequiredMixin, HorillaSingleDeleteView):
 )
 class TemplateFieldsView(LoginRequiredMixin, View):
     """
-    HTMX view to return template fields based on delivery_channel
+    HTMX view to return template fields based on the selected delivery channels.
+
+    A block shows when any selected channel asks for it: mail template and
+    mail server (``shows_mail_fields()``), notification template
+    (``shows_notification_fields()``). Mail and notification together show
+    both blocks; an unregistered key adds none. The recipient picker
+    (mail_to) is refreshed with the union of the channels' recipient choices.
     """
 
     def get(self, request, *args, **kwargs):
         """
         Handle GET request to return template field HTML based on delivery_channel
         """
-        delivery_channel = request.GET.get("delivery_channel", "mail")
+        # A multi-select sends delivery_channel once per selected key; a
+        # hidden field sends the stored comma-separated value. No parameter
+        # means nothing is selected (the user cleared the picker): no
+        # channel-specific fields.
+        delivery_channels = split_delivery_channels(
+            ",".join(request.GET.getlist("delivery_channel"))
+        )
         automation_id = request.GET.get("automation_id")
         model_id = request.GET.get("model")
 
@@ -785,9 +532,12 @@ class TemplateFieldsView(LoginRequiredMixin, View):
         mail_template_id = None
         notification_template_id = None
         mail_server_id = None
+        saved_mail_to = ""
+        invalid_automation_error = None
         if automation_id:
             try:
                 automation = HorillaAutomation.objects.get(pk=automation_id)
+                saved_mail_to = automation.mail_to
                 if automation.mail_template:
                     mail_template_id = automation.mail_template.pk
                 if automation.notification_template:
@@ -799,14 +549,51 @@ class TemplateFieldsView(LoginRequiredMixin, View):
                     content_type = automation.model
             except HorillaAutomation.DoesNotExist:
                 pass
+            except (ValueError, TypeError):
+                invalid_automation_error = _(
+                    'The selected automation "%(automation)s" is invalid.'
+                ) % {"automation": automation_id[:50]}
 
-        company = request.active_company
+        # Keep what the user already picked in the form (the trigger refires on
+        # every channel/model change); fall back to the saved automation.
+        def _posted_pk(name, current):
+            value = request.GET.get(name)
+            if value and value.isdigit():
+                return int(value)
+            return current
+
+        mail_template_id = _posted_pk("mail_template", mail_template_id)
+        notification_template_id = _posted_pk(
+            "notification_template", notification_template_id
+        )
+        mail_server_id = _posted_pk("mail_server", mail_server_id)
+
+        company = get_active_company(request)
 
         if not company:
             company = request.user.company
 
-        show_mail = delivery_channel in ["mail", "both"]
-        show_notification = delivery_channel in ["notification", "both"]
+        channels = [
+            channel
+            for channel in (get_delivery_channel(key) for key in delivery_channels)
+            if channel is not None
+        ]
+        show_mail = any(channel.shows_mail_fields() for channel in channels)
+        show_notification = any(
+            channel.shows_notification_fields() for channel in channels
+        )
+
+        # Recipient picker: keep what is selected in the form, else the saved value.
+        if "mail_to" in request.GET:
+            mail_to_selected = [v for v in request.GET.getlist("mail_to") if v]
+        else:
+            mail_to_selected = [
+                v.strip() for v in (saved_mail_to or "").split(",") if v.strip()
+            ]
+        mail_to_choices = get_recipient_choices(
+            delivery_channels,
+            get_model_class(content_type.model) if content_type else None,
+        )
 
         mail_templates_qs = HorillaMailTemplate.objects.none()
         if show_mail:
@@ -859,6 +646,7 @@ class TemplateFieldsView(LoginRequiredMixin, View):
                 "mail_templates": mail_templates_qs,
                 "notification_templates": notification_templates_qs,
                 "mail_servers": mail_servers_qs,
+                "model_id": model_id if model_id and model_id.isdigit() else "",
                 "mail_template_id": mail_template_id,
                 "notification_template_id": notification_template_id,
                 "mail_server_id": mail_server_id,
@@ -868,5 +656,99 @@ class TemplateFieldsView(LoginRequiredMixin, View):
                 "mail_template_errors": mail_template_errors,
                 "notification_template_errors": notification_template_errors,
                 "mail_server_errors": mail_server_errors,
+                "mail_to_choices": mail_to_choices,
+                "mail_to_selected": mail_to_selected,
+                "automation_error": invalid_automation_error,
             },
         )
+
+
+@method_decorator(htmx_required, name="dispatch")
+@method_decorator(
+    permission_required_or_denied(["automations.view_horillaautomation"]),
+    name="dispatch",
+)
+class HorillaAutomationDetailView(LoginRequiredMixin, HorillaModalDetailView):
+    """
+    Modal detail view for a single automation.
+    """
+
+    model = HorillaAutomation
+    _BASE_FIELDS = [
+        "model",
+        "trigger",
+        "get_delivery_channel_display",
+        "get_mail_to_display",
+        "get_also_sent_to",
+    ]
+    _SCHEDULE_FIELDS = [
+        "get_schedule_date_field_display",
+        "schedule_offset_direction",
+        "schedule_offset_amount",
+        "schedule_offset_unit",
+        "schedule_run_time",
+    ]
+    body = []
+
+    def get_queryset(self):
+        """Skip Big Deal Alert automations, which have their own detail view."""
+        return super().get_queryset().exclude(additional_info__big_deal=True)
+
+    def get_context_data(self, **kwargs):
+        """Use the automation's own title as the modal heading."""
+        context = super().get_context_data(**kwargs)
+        if self.instance:
+            context["title"] = self.instance.title
+        return context
+
+    def get_body_fields(self):
+        """Show template/server fields per delivery channel, schedule fields only when scheduled."""
+        fields = list(self._BASE_FIELDS)
+        automation = self.instance
+        if automation:
+            channels = [
+                channel
+                for channel in (
+                    get_delivery_channel(key)
+                    for key in automation.get_delivery_channels()
+                )
+                if channel is not None
+            ]
+            for channel in channels:
+                for name in channel.get_detail_fields():
+                    if name not in fields:
+                        fields.append(name)
+            if automation.trigger == "scheduled":
+                fields += self._SCHEDULE_FIELDS
+        self.body = fields
+        return super().get_body_fields()
+
+    actions = [
+        {
+            "action": "Delete",
+            "src": "assets/icons/a4.svg",
+            "img_class": "svg-themed w-3 h-3",
+            "permission": "automations.delete_horillaautomation",
+            "attrs": """
+                class="outline outline-1 outline-offset-[-1px] outline-primary-600 rounded-md hover:bg-primary-300 transition duration-300 text-primary-600 w-24 justify-center bg-[white] flex items-center gap-2 disabled:cursor-not-allowed cursor-pointer text-xs px-4 py-2"
+                hx-get="{get_delete_url}"
+                hx-target="#deleteModeBox"
+                hx-vals='{{"check_dependencies": "false"}}'
+                hx-trigger="click"
+                onclick="openDeleteModeModal()"
+            """,
+        },
+        {
+            "action": "Edit",
+            "src": "assets/icons/edit_white.svg",
+            "img_class": "w-3 h-3 flex gap-4 filter brightness-0 invert",
+            "permission": "automations.change_horillaautomation",
+            "attrs": """
+                class="w-24 justify-center px-4 py-2 bg-primary-600 text-white rounded-md text-xs flex items-center gap-2 hover:bg-primary-800 transition duration-300 disabled:cursor-not-allowed cursor-pointer"
+                hx-get="{get_edit_url}"
+                hx-target="#modalBox"
+                hx-swap="innerHTML"
+                onclick="openModal();"
+            """,
+        },
+    ]

@@ -1,5 +1,6 @@
 """App configuration for the Accounts module."""
 
+# First party imports (Horilla)
 from horilla.apps import AppLauncher
 from horilla.utils.translation import gettext_lazy as _
 
@@ -22,6 +23,7 @@ class AccountsConfig(AppLauncher):
         "signals",
         "menu",
         "dashboard",
+        "tour",
     ]
 
     demo_data = {
@@ -29,7 +31,13 @@ class AccountsConfig(AppLauncher):
             (10, "load_data/account.json"),
         ],
         "order": 5,
+        "options": [100, 250, 500, 1000],
+        "default": 250,
     }
+
+    report_files = [
+        "report_data/reports.json",
+    ]
 
     def get_api_paths(self):
         """

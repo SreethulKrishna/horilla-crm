@@ -5,17 +5,23 @@ This module mirrors core API patterns including search, filtering,
 bulk update, bulk delete, permissions, and documentation.
 """
 
-# Third-party imports
+# Third-party imports (other)
 from drf_yasg import openapi
 from drf_yasg.utils import swagger_auto_schema
 from rest_framework import permissions, status, viewsets
 from rest_framework.decorators import action
 from rest_framework.response import Response
 
-# First-party / Horilla imports
-from horilla.contrib.core.api.docs import BULK_DELETE_DOCS, BULK_UPDATE_DOCS
-from horilla.contrib.core.api.mixins import BulkOperationsMixin, SearchFilterMixin
-from horilla.contrib.core.api.permissions import IsCompanyMember
+# First party imports (Horilla)
+from horilla.api.docs import BULK_DELETE_DOCS, BULK_UPDATE_DOCS
+from horilla.api.mixins import (
+    BulkOperationsMixin,
+    SearchFilterMixin,
+    scope_queryset_to_permission,
+)
+from horilla.api.permissions import HorillaModelPermissions, IsCompanyMember
+
+# Local imports
 from horilla_crm.leads.api.docs import (
     LEAD_BY_OWNER_DOCS,
     LEAD_BY_SOURCE_DOCS,
@@ -70,7 +76,16 @@ class LeadViewSet(SearchFilterMixin, BulkOperationsMixin, viewsets.ModelViewSet)
 
     queryset = Lead.objects.all()
     serializer_class = LeadSerializer
-    permission_classes = [permissions.IsAuthenticated, IsCompanyMember]
+    permission_classes = [
+        permissions.IsAuthenticated,
+        IsCompanyMember,
+        HorillaModelPermissions,
+    ]
+    scope_list_to_view_permission = True
+    # Every custom GET action below returns a bare collection via
+    # get_queryset() (never get_object()), so each needs the same
+    # view/view_own gating and OWNER_FIELDS-based queryset scoping as list.
+    list_actions = ("list", "by_status", "by_owner", "by_source", "high_score")
 
     def get_serializer_class(self):
         """Return the serializer class for the view"""
@@ -260,7 +275,19 @@ class LeadStatusViewSet(SearchFilterMixin, BulkOperationsMixin, viewsets.ModelVi
 
     queryset = LeadStatus.objects.all()
     serializer_class = LeadStatusSerializer
-    permission_classes = [permissions.IsAuthenticated, IsCompanyMember]
+    permission_classes = [
+        permissions.IsAuthenticated,
+        IsCompanyMember,
+        HorillaModelPermissions,
+    ]
+    scope_list_to_view_permission = True
+    # final_stages returns a bare collection via get_queryset(), so it is
+    # gated and scoped like "list".
+    list_actions = ("list", "final_stages")
+    # reorder only mutates existing rows (it never creates one), so it must
+    # be gated on change/change_own like bulk_update, not on add_leadstatus
+    # via the generic "any POST needs add" fallback.
+    change_actions = ("reorder",)
 
     search_fields = [
         "name",
@@ -269,7 +296,7 @@ class LeadStatusViewSet(SearchFilterMixin, BulkOperationsMixin, viewsets.ModelVi
     filterset_fields = [
         "name",
         "order",
-        "is_final",
+        "stage_type",
         "probability",
         "is_active",
         "created_by",
@@ -314,7 +341,7 @@ class LeadStatusViewSet(SearchFilterMixin, BulkOperationsMixin, viewsets.ModelVi
     @action(detail=False, methods=["get"])
     def final_stages(self, request):
         """Get lead statuses that are marked as final stages"""
-        queryset = self.filter_queryset(self.get_queryset().filter(is_final=True))
+        queryset = self.filter_queryset(self.get_queryset().filter(stage_type="won"))
         page = self.paginate_queryset(queryset)
         if page is not None:
             serializer = self.get_serializer(page, many=True)
@@ -334,7 +361,16 @@ class LeadStatusViewSet(SearchFilterMixin, BulkOperationsMixin, viewsets.ModelVi
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
+        # Scope to rows the caller actually has change/change_own access to,
+        # the same way bulk_update does -- otherwise this raw .update() can
+        # reorder any company's lead stages by id regardless of ownership,
+        # since LeadStatus.objects is unfiltered here by default.
+        queryset = scope_queryset_to_permission(
+            self.get_queryset(), request.user, "change"
+        )
+
         try:
+            updated_count = 0
             for item in order_data:
                 status_id = item.get("id")
                 new_order = item.get("order")
@@ -345,12 +381,12 @@ class LeadStatusViewSet(SearchFilterMixin, BulkOperationsMixin, viewsets.ModelVi
                         status=status.HTTP_400_BAD_REQUEST,
                     )
 
-                LeadStatus.objects.filter(id=status_id).update(order=new_order)
+                updated_count += queryset.filter(id=status_id).update(order=new_order)
 
             return Response(
                 {
                     "message": "Lead statuses reordered successfully",
-                    "updated_count": len(order_data),
+                    "updated_count": updated_count,
                 }
             )
 

@@ -2,19 +2,19 @@
 Models for the theme app
 """
 
-from django.core.validators import RegexValidator
-
 # Create your theme models here.
 # Third-party imports (Django)
-from django.db import transaction
+from django.core.validators import RegexValidator
 
 from horilla.contrib.core.models import HorillaCoreModel
 
 # First party imports (Horilla)
-from horilla.db import models
+from horilla.db import models, transaction
+from horilla.registry.permission_registry import permission_exempt_model
 from horilla.utils.translation import gettext_lazy as _
 
 
+@permission_exempt_model
 class HorillaColorTheme(models.Model):
     """
     Model to store predefined color themes for Horilla
@@ -227,7 +227,7 @@ class CompanyTheme(HorillaCoreModel):
             return cls.get_default_theme()
 
         company_theme = (
-            cls.objects.filter(company=company).select_related("theme").first()
+            cls.all_objects.filter(company=company).select_related("theme").first()
         )
         if company_theme and company_theme.theme:
             return company_theme.theme

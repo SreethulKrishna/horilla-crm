@@ -2,6 +2,7 @@
 
 from horilla.contrib.dashboard.views.core import (
     DashboardNavbar,
+    DashboardDetailNavbar,
     DashboardDetailView,
     DashboardListView,
 )
@@ -10,6 +11,11 @@ from horilla.contrib.dashboard.views.home import (
     HomePageView,
     SaveDefaultHomeLayoutOrderView,
     ResetDefaultHomeLayoutOrderView,
+)
+
+from horilla.contrib.dashboard.views.onboarding import (
+    OnboardingSkipView,
+    OnboardingVisibilityView,
 )
 
 from horilla.contrib.dashboard.views.component import (
@@ -39,6 +45,10 @@ from horilla.contrib.dashboard.views.field_choices import (
     SecondaryGroupingFieldChoicesView,
     MetricFieldChoicesView,
     YAxisMetricFieldChoicesView,
+)
+
+from horilla.contrib.dashboard.views.condition_widget import (
+    DashboardFieldValueWidgetView,
 )
 
 from horilla.contrib.dashboard.views.chart import (
@@ -75,6 +85,7 @@ from horilla.contrib.dashboard.views.dashboard_helper import (
 __all__ = [
     # core
     "DashboardNavbar",
+    "DashboardDetailNavbar",
     "DashboardDetailView",
     "DashboardListView",
     # home

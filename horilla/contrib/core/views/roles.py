@@ -8,12 +8,11 @@ from urllib.parse import urlencode
 
 # Third-party imports (Django)
 from django.contrib import messages
-from django.contrib.auth.mixins import LoginRequiredMixin
 from django.contrib.auth.models import Permission
-from django.template.loader import render_to_string
-from django.views import View
-from django.views.generic import TemplateView
+from django.db.models import Case, Count, IntegerField, Value, When
 
+# First party imports (Horilla)
+from horilla.auth.mixins import LoginRequiredMixin
 from horilla.auth.models import User
 from horilla.contrib.generics.views import (
     HorillaListView,
@@ -22,11 +21,8 @@ from horilla.contrib.generics.views import (
     HorillaSingleFormView,
 )
 from horilla.contrib.generics.views.core import HorillaView
-from horilla.contrib.utils.middlewares import _thread_local
-from horilla.http import HttpResponse
+from horilla.contrib.utils.middlewares import _thread_local, get_active_company
 from horilla.shortcuts import get_object_or_404
-
-# First party imports (Horilla)
 from horilla.urls import reverse_lazy
 from horilla.utils.decorators import (
     htmx_required,
@@ -34,7 +30,10 @@ from horilla.utils.decorators import (
     permission_required,
     permission_required_or_denied,
 )
+from horilla.utils.html import escapejs
 from horilla.utils.translation import gettext_lazy as _
+from horilla.views.generic import TemplateView, View
+from horilla.web import HxTriggerResponse, ScriptResponse
 
 # Local imports
 from ..filters import RoleFilter, UserFilter
@@ -51,10 +50,18 @@ class RolesView(LoginRequiredMixin, HorillaView):
     Template view for team role page
     """
 
-    template_name = "role/role_view.html"
+    template_name = "settings/settings_list_shell.html"
+    view_id = "role-view"
+    default_layout = "hierarchy"
     nav_url = reverse_lazy("core:roles_nav_bar")
     list_url = reverse_lazy("core:role_list_view")
-    kanban_url = reverse_lazy("core:roles_hierarchy_view")
+    custom_layouts = {
+        "hierarchy": {
+            "url": reverse_lazy("core:roles_hierarchy_view"),
+            "icon": "assets/icons/hierarchy.svg",
+            "label": _("Hierarchy"),
+        },
+    }
 
 
 @method_decorator(htmx_required, name="dispatch")
@@ -96,8 +103,16 @@ class AddRole(LoginRequiredMixin, HorillaSingleFormView):
             try:
                 self.model.objects.get(pk=pk)
             except self.model.DoesNotExist:
-                messages.error(request, "The requested role does not exist.")
-                return HttpResponse("<script>$('#reloadButton').click();</script>")
+                messages.error(request, _("The requested role does not exist."))
+                return ScriptResponse(reload=True)
+
+        role_id = request.GET.get("role_id")
+        if role_id:
+            try:
+                Role.objects.get(pk=role_id)
+            except Role.DoesNotExist as e:
+                messages.error(request, str(e))
+                return ScriptResponse(reload=True, close=True)
 
         return super().get(request, *args, **kwargs)
 
@@ -126,6 +141,18 @@ class AddUserToRole(LoginRequiredMixin, HorillaSingleFormView):
     form_url = reverse_lazy("core:add_user_to_roles_view")
     hidden_fields = ["role"]
     save_and_new = False
+    form_title = _("Add User to Role")
+
+    def get(self, request, *args, **kwargs):
+        """
+        Reload with a message if the role was deleted after the page was loaded.
+        """
+        try:
+            Role.objects.get(pk=request.GET.get("role_id"))
+        except (Role.DoesNotExist, ValueError, TypeError) as e:
+            messages.error(request, str(e))
+            return ScriptResponse(reload=True, close=True)
+        return super().get(request, *args, **kwargs)
 
     def get_initial(self):
         """
@@ -133,7 +160,12 @@ class AddUserToRole(LoginRequiredMixin, HorillaSingleFormView):
         """
         initial = super().get_initial()
         role_id = self.request.GET.get("role_id")
-        role = Role.objects.filter(pk=role_id).first()  # Get the first object or None
+        try:
+            role = Role.objects.filter(
+                pk=role_id
+            ).first()  # Get the first object or None
+        except (ValueError, TypeError):
+            role = None
         if role:
             initial["role"] = role
         return initial
@@ -149,7 +181,17 @@ class AddUserToRole(LoginRequiredMixin, HorillaSingleFormView):
                 f"Successfully assigned {len(users)} user(s) to the role '{form.cleaned_data['role']}'."
             ),
         )
-        return HttpResponse("<script>$('#reloadButton').click();closeModal();</script>")
+        if self.request.GET.get("source") == "members":
+            # Opened from the role members tab: reload only that list so the
+            # selected role and tab stay as they are.
+            role_id = form.cleaned_data["role"].pk
+            return ScriptResponse(
+                close=True,
+                extra=HxTriggerResponse.build_js(
+                    id=f"#role-members-{role_id} #reloadButton"
+                ),
+            )
+        return ScriptResponse(reload=True, close=True)
 
 
 @method_decorator(htmx_required, name="dispatch")
@@ -166,9 +208,9 @@ class RoleUsersListView(LoginRequiredMixin, HorillaListView):
 
     model = User
     filterset_class = UserFilter
-    table_width = False
     view_id = "user-roles"
     filter_url_push = False
+    filter_panel_option = False
     search_url = reverse_lazy("core:view_user_in_role_list_view")
     main_url = reverse_lazy("core:view_user_in_role")
     bulk_delete_enabled = False
@@ -190,9 +232,7 @@ class RoleUsersListView(LoginRequiredMixin, HorillaListView):
                 return queryset
             except Exception:
                 messages.error(self.request, _("The requested role does not exist."))
-                return HttpResponse(
-                    "<script>$('#reloadButton').click();closeContentModal();</script>"
-                )
+                return ScriptResponse(reload=True, extra="closeContentModal();")
         return queryset.none()
 
     @cached_property
@@ -210,8 +250,8 @@ class RoleUsersListView(LoginRequiredMixin, HorillaListView):
         ):
             htmx_attrs = {
                 "hx-get": f"{{get_detail_view_url}}?{query_string}",
-                "hx-target": "#role-container",
-                "hx-swap": "outerHTML",
+                "hx-target": "#role-view",
+                "hx-swap": "innerHTML",
                 "hx-push-url": "true",
                 "hx-select": "#users-view",
                 "hx-on:click": "closeContentModal()",
@@ -229,22 +269,31 @@ class RoleUsersListView(LoginRequiredMixin, HorillaListView):
     columns = [
         (_("Users"), "get_avatar_with_name"),
     ]
-    actions = [
-        {
-            "action": "Delete",
-            "src": "assets/icons/a4.svg",
-            "img_class": "w-4 h-4",
-            "permission": "core.delete_role",
-            "attrs": """
-                hx-post="{get_delete_user_from_role}"
+
+    @cached_property
+    def actions(self):
+        """
+        Return the delete-user-from-role action configuration.
+        """
+        confirm_msg = escapejs(
+            _("Are you sure you want to delete the user from this role?")
+        )
+        return [
+            {
+                "action": "Delete",
+                "src": "assets/icons/a4.svg",
+                "img_class": "w-4 h-4",
+                "permission": "core.delete_role",
+                "attrs": f"""
+                hx-post="{{get_delete_user_from_role}}?source=modal"
                 hx-target="#deleteModeBox"
                 hx-swap="innerHTML"
                 hx-trigger="confirmed"
-                hx-on:click="hxConfirm(this,'Are you sure you want to delete the user from this role?')"
+                hx-on:click="hxConfirm(this,'{confirm_msg}')"
                 hx-on::after-request="$('#reloadMessagesButton').click();"
             """,
-        }
-    ]
+            }
+        ]
 
 
 @method_decorator(htmx_required, name="dispatch")
@@ -274,96 +323,23 @@ class UsersInRoleView(LoginRequiredMixin, TemplateView):
 
         if not role_id:
             messages.error(request, _("Please select a role to continue."))
-            return HttpResponse(
-                "<script>$('#reloadButton').click();closeContentModal()</script>"
-            )
+            return ScriptResponse(reload=True, extra="closeContentModal();")
 
         try:
             Role.objects.get(pk=role_id)
         except Exception:
             messages.error(request, _("The requested role does not exist."))
-            return HttpResponse(
-                "<script>$('#reloadButton').click();closeContentModal()</script>"
-            )
-
-        # If this is a search/filter request from the navbar, render the list
-        # directly wrapped in #mainSession to avoid hx-trigger="load" re-firing.
-        is_search_request = bool(
-            request.GET.get("search")
-            or request.GET.get("apply_filter")
-            or request.GET.get("field")
-        )
-        if is_search_request:
-            list_view = RoleUsersListView()
-            list_view.request = request
-            list_view.args = args
-            list_view.kwargs = kwargs
-            list_view.object_list = list_view.get_queryset()
-            list_context = list_view.get_context_data()
-            list_html = render_to_string(
-                "list_view.html", list_context, request=request
-            )
-            # Re-render the navbar with current request params so the
-            # filter count badge updates (OOB swap targets #navbar-roles).
-            nav_view = RoleUsersNavView()
-            nav_view.request = request
-            nav_view.args = args
-            nav_view.kwargs = kwargs
-            nav_context = nav_view.get_context_data()
-            nav_html = render_to_string("navbar.html", nav_context, request=request)
-            navbar_oob = f'<div id="navbar-roles" class="p-5 pb-0 w-full" hx-swap-oob="true">{nav_html}</div>'
-            wrapped = (
-                f'<div id="role-user-list" class="pl-5 pb-5 pr-7 pt-0">{list_html}</div>'
-                f"{navbar_oob}"
-            )
-            return HttpResponse(wrapped)
+            return ScriptResponse(reload=True, extra="closeContentModal();")
 
         return super().get(request, *args, **kwargs)
 
-
-@method_decorator(htmx_required, name="dispatch")
-@method_decorator(
-    permission_required_or_denied(
-        f"{User._meta.app_label}.view_{User._meta.model_name}"
-    ),
-    name="dispatch",
-)
-class RoleUsersNavView(LoginRequiredMixin, HorillaNavView):
-    """
-    Nav view to display users in a specific role
-    """
-
-    search_url = reverse_lazy("core:view_user_in_role_list_view")
-    main_url = reverse_lazy("core:view_user_in_role")
-    filterset_class = UserFilter
-    model_name = str(User.__name__)
-    model_app_label = "core"
-    nav_width = False
-    gap_enabled = False
-    all_view_types = False
-    recently_viewed_option = False
-    one_view_only = True
-    reload_option = False
-    border_enabled = False
-    navbar_indication = True
-    search_push_url = False
-    main_session_id = "role-user-list"
-
     def get_context_data(self, **kwargs):
-        """
-        Add role information to the context data.
-        """
+        """Add the role so the modal header can show its name."""
         context = super().get_context_data(**kwargs)
-        role_id = self.request.GET.get("role_id")
-        role = Role.objects.filter(pk=role_id).first()
-        self.nav_title = role
-
-        context["nav_title"] = self.nav_title
+        context["role"] = Role.objects.filter(
+            pk=self.request.GET.get("role_id")
+        ).first()
         return context
-
-    def get_navbar_indication_attrs(self):
-
-        return {"onclick": "closeContentModal()"}
 
 
 @method_decorator(htmx_required, name="dispatch")
@@ -385,11 +361,12 @@ class DeleteUserFromRole(LoginRequiredMixin, View):
             user = get_object_or_404(User, pk=user_id)
         except Exception:
             messages.error(request, _("The requested user does not exist."))
-            return HttpResponse(
-                "<script>$('#reloadButton').click();closeDeleteModeModal();closeContentModal();</script>"
+            return ScriptResponse(
+                reload=True, extra="closeDeleteModeModal();closeContentModal();"
             )
 
         role = user.role
+        role_id = role.pk if role is not None else None
         if role is not None:
             default_perm_ids = set(
                 Permission.objects.filter(codename__startswith="view_own_").values_list(
@@ -407,12 +384,23 @@ class DeleteUserFromRole(LoginRequiredMixin, View):
 
         messages.success(request, f"{user.username} removed from role")
 
-        return HttpResponse(
-            "<script>"
-            "htmx.trigger('#reloadButton','click');"
-            "closeDeleteModeModal();"
-            "closeContentModal();"
-            "</script>"
+        if request.GET.get("source") != "modal":
+            # Opened from the role members tab: reload that list only
+            return HxTriggerResponse(
+                id=f"#role-members-{role_id} #reloadButton",
+                extra="closeDeleteModeModal();",
+            )
+
+        # Keep the View Users modal open and just refresh its list
+        list_url = (
+            f"{reverse_lazy('core:view_user_in_role_list_view')}?role_id={role_id}"
+        )
+        return HxTriggerResponse(
+            extra=(
+                "closeDeleteModeModal();"
+                f"htmx.ajax('GET','{list_url}',"
+                "{target:'#role-user-list',swap:'innerHTML'});"
+            )
         )
 
 
@@ -432,28 +420,34 @@ class RoleDeleteView(LoginRequiredMixin, HorillaSingleDeleteView):
         """
         Handle post-delete response to refresh the role list.
         """
-        return HttpResponse(
-            "<script>$('#reloadButton').click();closeDeleteModeModal();</script>"
-        )
+        return ScriptResponse(reload=True, extra="closeDeleteModeModal();")
 
 
 @method_decorator(htmx_required, name="dispatch")
 @method_decorator(permission_required("core.view_role"), name="dispatch")
 class RoleNavbar(LoginRequiredMixin, HorillaNavView):
     """
-    Navbar for team role. Default layout is kanban (hierarchy view).
+    Navbar for team role. Default layout is hierarchy (tree view).
     """
 
     nav_title = Role._meta.verbose_name_plural
+    nav_description = _(
+        "Define roles and their position in your organization's hierarchy."
+    )
     search_url = reverse_lazy("core:role_list_view")
     main_url = reverse_lazy("core:roles_view")
-    kanban_url = reverse_lazy("core:roles_hierarchy_view")
-    default_layout = "kanban"
+    default_layout = "hierarchy"
+    custom_layouts = {
+        "hierarchy": {
+            "url": reverse_lazy("core:roles_hierarchy_view"),
+            "icon": "assets/icons/hierarchy.svg",
+            "label": _("Hierarchy"),
+        },
+    }
     filterset_class = RoleFilter
     all_view_types = False
     reload_option = False
     nav_width = False
-    gap_enabled = False
     url_name = "role_list_view"
     border_enabled = False
 
@@ -473,7 +467,7 @@ class RoleNavbar(LoginRequiredMixin, HorillaNavView):
         if self.request.user.has_perm("core.add_role"):
             return {
                 "title": _("Add Role"),
-                "url": f"""{ reverse_lazy('core:create_roles_view')}?new=true""",
+                "url": f"""{reverse_lazy("core:create_roles_view")}?new=true""",
                 "attrs": {"id": "role-create"},
             }
         return None
@@ -496,61 +490,33 @@ class RolesHierarchyView(LoginRequiredMixin, TemplateView):
         context = super().get_context_data(**kwargs)
         show_all_companies = self.request.session.get("show_all_companies", False)
 
-        def build_role_tree(roles_queryset, parent_role=None, company=None):
-            """Recursively build role hierarchy for a specific company"""
-            # Filter children by parent_role and ensure they belong to the same company
-            if parent_role is None:
-                # Root level: get roles with no parent_role, filtered by company
-                if company is not None:
-                    children = roles_queryset.filter(
-                        parent_role__isnull=True, company=company
-                    )
-                else:
-                    children = roles_queryset.filter(
-                        parent_role__isnull=True, company__isnull=True
-                    )
-            else:
-                # Child level: get roles with this parent_role
-                # Ensure parent_role belongs to the same company to prevent cross-company connections
-                if company is not None:
-                    # Only include if parent_role belongs to the same company
-                    if parent_role.company == company:
-                        children = roles_queryset.filter(
-                            parent_role=parent_role, company=company
-                        )
-                    else:
-                        children = (
-                            roles_queryset.none()
-                        )  # Don't connect across companies
-                else:
-                    # For roles without company, ensure parent_role also has no company
-                    if parent_role.company is None:
-                        children = roles_queryset.filter(
-                            parent_role=parent_role, company__isnull=True
-                        )
-                    else:
-                        children = (
-                            roles_queryset.none()
-                        )  # Don't connect across company boundaries
-
+        def build_role_tree(roles_by_parent, parent_id):
+            """Build role hierarchy in-memory from a preloaded, pre-annotated role list."""
             role_tree = []
-
-            for role in children:
-                user_count = role.users.count()
-                role_dict = {
-                    "id": role.id,
-                    "name": role.role_name,
-                    "description": getattr(role, "description", ""),
-                    "user_count": user_count,
-                    "children": build_role_tree(roles_queryset, role, company),
-                }
-                role_tree.append(role_dict)
-
+            for role in roles_by_parent.get(parent_id, []):
+                role_tree.append(
+                    {
+                        "id": role.id,
+                        "name": role.role_name,
+                        "description": getattr(role, "description", ""),
+                        "user_count": role.user_count,
+                        "children": build_role_tree(roles_by_parent, role.id),
+                    }
+                )
             return role_tree
+
+        def group_roles_by_parent(roles_queryset):
+            """Annotate user counts once and group roles by parent_role_id in memory."""
+            roles_by_parent = {}
+            for role in roles_queryset.select_related(
+                "company", "parent_role"
+            ).annotate(user_count=Count("users", distinct=True)):
+                roles_by_parent.setdefault(role.parent_role_id, []).append(role)
+            return roles_by_parent
 
         if show_all_companies:
             # Group roles by company when "all company" is activated
-            all_roles = Role.all_objects.all()
+            all_roles = list(Role.all_objects.all().select_related("company"))
             companies_with_roles = {}
 
             # Group roles by company
@@ -566,7 +532,8 @@ class RolesHierarchyView(LoginRequiredMixin, TemplateView):
             for company, company_roles in companies_with_roles.items():
                 # Build role tree for this company's roles only
                 company_roles_queryset = Role.all_objects.filter(company=company)
-                roles_tree = build_role_tree(company_roles_queryset, company=company)
+                roles_by_parent = group_roles_by_parent(company_roles_queryset)
+                roles_tree = build_role_tree(roles_by_parent, None)
 
                 companies_data.append(
                     {
@@ -579,44 +546,47 @@ class RolesHierarchyView(LoginRequiredMixin, TemplateView):
                 )
 
             # Also include roles without company
-            roles_without_company = all_roles.filter(company__isnull=True)
-            if roles_without_company.exists():
+            roles_without_company = [role for role in all_roles if not role.company]
+            if roles_without_company:
                 roles_without_company_queryset = Role.all_objects.filter(
                     company__isnull=True
                 )
-                roles_tree = build_role_tree(
-                    roles_without_company_queryset, company=None
-                )
+                roles_by_parent = group_roles_by_parent(roles_without_company_queryset)
+                roles_tree = build_role_tree(roles_by_parent, None)
                 companies_data.append(
                     {
                         "company": None,
                         "company_id": None,
                         "company_name": "No Company",
                         "roles": roles_tree,
-                        "roles_count": roles_without_company.count(),
+                        "roles_count": len(roles_without_company),
                     }
                 )
 
             context["companies_data"] = companies_data
             context["show_all_companies"] = True
-            context["roles_count"] = all_roles.count()
+            context["roles_count"] = len(all_roles)
         else:
             # Original behavior: filter by active company
-            roles = Role.objects.all()
-            # Get the company from the filtered queryset (should be active company)
-            company = getattr(self.request, "active_company", None)
+            company = get_active_company(self.request)
             if not company and hasattr(self.request.user, "company"):
                 company = self.request.user.company
-            roles_data = build_role_tree(roles, company=company)
+            roles = (
+                Role.objects.filter(company=company)
+                if company
+                else Role.objects.filter(company__isnull=True)
+            )
+            roles_by_parent = group_roles_by_parent(roles)
+            roles_data = build_role_tree(roles_by_parent, None)
             context["roles_data"] = roles_data
             context["show_all_companies"] = False
-            context["roles_count"] = roles.count()
+            context["roles_count"] = sum(len(v) for v in roles_by_parent.values())
 
         return context
 
 
 @method_decorator(htmx_required, name="dispatch")
-@method_decorator(permission_required_or_denied("core.view_teamrole"), name="dispatch")
+@method_decorator(permission_required_or_denied("core.view_role"), name="dispatch")
 class RoleListView(LoginRequiredMixin, HorillaListView):
     """
     List view of team role
@@ -627,37 +597,126 @@ class RoleListView(LoginRequiredMixin, HorillaListView):
     filterset_class = RoleFilter
     search_url = reverse_lazy("core:role_list_view")
     main_url = reverse_lazy("core:roles_view")
-    table_width = False
     bulk_select_option = False
-    table_height_as_class = "h-[calc(_100vh_-_260px_)]"
+    max_visible_actions = 6
+
+    def get_queryset(self):
+        """Order roles level by level (roots first, then each deeper level) unless the user sorts a column."""
+        queryset = super().get_queryset()
+        if self.request.GET.get("sort") or self.request.GET.get("sort_keys"):
+            return queryset
+
+        rows = list(queryset.values_list("pk", "role_name", "parent_role_id"))
+        ids = {pk for pk, _, _ in rows}
+        children = {}
+        for pk, name, parent_id in rows:
+            # a role whose parent is outside the result set is treated as a root
+            children.setdefault(parent_id if parent_id in ids else None, []).append(
+                (name or "", pk)
+            )
+
+        # breadth-first: all roots, then their children, then grandchildren...
+        ordered, seen = [], set()
+        level = [pk for _, pk in sorted(children.get(None, []))]
+        while level:
+            next_level = []
+            for pk in level:
+                if pk in seen:
+                    continue
+                seen.add(pk)
+                ordered.append(pk)
+                next_level.extend(pk_ for _, pk_ in sorted(children.get(pk, [])))
+            level = next_level
+        # roles only reachable through a cycle keep a stable place at the end
+        ordered.extend(pk for pk, _, _ in rows if pk not in seen)
+
+        if not ordered:
+            return queryset
+        return queryset.order_by(
+            Case(
+                *[When(pk=pk, then=Value(pos)) for pos, pk in enumerate(ordered)],
+                output_field=IntegerField(),
+            )
+        )
+
+    @cached_property
+    def no_record_add_button(self):
+        """
+        Get the configuration for the "Add" button when no record exist.
+        """
+        if self.request.user.has_perm("core.add_role"):
+            return {
+                "url": f"""{reverse_lazy("core:create_roles_view")}?new=true""",
+                "attrs": 'id="role-create"',
+            }
+        return None
 
     columns = ["role_name", "parent_role"]
 
-    actions = [
-        {
-            "action": "Edit",
-            "src": "assets/icons/edit.svg",
-            "img_class": "w-4 h-4",
-            "permission": "core.change_role",
-            "attrs": """
-                hx-get="{get_edit_url}?new=true"
-                hx-target="#modalBox"
-                hx-swap="innerHTML"
-                onclick="openModal()"
-                """,
-        },
-        {
-            "action": "Delete",
-            "src": "assets/icons/a4.svg",
-            "img_class": "w-4 h-4",
-            "permission": "core.delete_role",
-            "attrs": """
-                    hx-post="{get_delete_url}"
-                    hx-target="#deleteModeBox"
+    @cached_property
+    def actions(self):
+        """Row actions; built lazily because URL reversing needs loaded URLconf."""
+        return [
+            {
+                "action": _("Add Users"),
+                "src": "assets/icons/add-user.svg",
+                "img_class": "w-4 h-4",
+                "permission": f"{User._meta.app_label}.add_{User._meta.model_name}",
+                "attrs": f"""
+                    hx-get="{reverse_lazy("core:add_user_to_roles_view")}?role_id={{pk}}"
+                    hx-target="#modalBox"
                     hx-swap="innerHTML"
-                    hx-trigger="click"
-                    hx-vals='{{"check_dependencies": "true"}}'
-                    onclick="openDeleteModeModal()"
-                """,
-        },
-    ]
+                    onclick="openModal()"
+                    """,
+            },
+            {
+                "action": _("Add Sub Role"),
+                "src": "assets/icons/add-role.svg",
+                "img_class": "w-4 h-4",
+                "permission": "core.add_role",
+                "attrs": f"""
+                    hx-get="{reverse_lazy("core:create_roles_view")}?role_id={{pk}}"
+                    hx-target="#modalBox"
+                    hx-swap="innerHTML"
+                    onclick="openModal()"
+                    """,
+            },
+            {
+                "action": _("View Users"),
+                "src": "assets/icons/view-users.svg",
+                "img_class": "w-4 h-4",
+                "permission": f"{User._meta.app_label}.view_{User._meta.model_name}",
+                "attrs": f"""
+                    hx-get="{reverse_lazy("core:view_user_in_role")}?role_id={{pk}}"
+                    hx-target="#contentModalBox"
+                    hx-swap="innerHTML"
+                    onclick="openContentModal()"
+                    """,
+            },
+            {
+                "action": "Edit",
+                "src": "assets/icons/edit.svg",
+                "img_class": "w-4 h-4",
+                "permission": "core.change_role",
+                "attrs": """
+                    hx-get="{get_edit_url}?new=true"
+                    hx-target="#modalBox"
+                    hx-swap="innerHTML"
+                    onclick="openModal()"
+                    """,
+            },
+            {
+                "action": "Delete",
+                "src": "assets/icons/a4.svg",
+                "img_class": "w-4 h-4",
+                "permission": "core.delete_role",
+                "attrs": """
+                        hx-post="{get_delete_url}"
+                        hx-target="#deleteModeBox"
+                        hx-swap="innerHTML"
+                        hx-trigger="click"
+                        hx-vals='{{"check_dependencies": "true"}}'
+                        onclick="openDeleteModeModal()"
+                    """,
+            },
+        ]

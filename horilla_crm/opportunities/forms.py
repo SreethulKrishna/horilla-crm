@@ -1,21 +1,31 @@
-﻿"""Forms for managing Opportunity-related models in the CRM application."""
+"""Forms for managing Opportunity-related models in the CRM application."""
 
 # Standard library imports
+# Third-party imports (Django)
+import json
 import logging
 
-# Django imports
 from django import forms
 
+# First party imports (Horilla)
 from horilla.auth.models import User
 from horilla.contrib.core.mixins import OwnerQuerysetMixin
-from horilla.contrib.core.models import TeamRole
-from horilla.contrib.generics.forms import HorillaModelForm, HorillaMultiStepForm
-from horilla.core.exceptions import FieldDoesNotExist
-
-# Horilla / first-party imports
+from horilla.contrib.core.models import Role, TeamRole
+from horilla.contrib.generics.forms import (
+    HorillaModelForm,
+    HorillaMultiStepForm,
+    HorillaSelect,
+)
+from horilla.contrib.generics.forms.form_class_mixin import WIDGET_INPUT_CSS_CLASS
+from horilla.contrib.meeting.forms import MeetingAccessRolesForm, MeetingAccessUsersForm
+from horilla.contrib.utils.middlewares import get_active_company
+from horilla.core.exceptions import FieldDoesNotExist, ValidationError
 from horilla.db import models
 from horilla.urls import reverse_lazy
+from horilla.utils.text import select_placeholder
 from horilla.utils.translation import gettext_lazy as _
+
+# Local imports
 from horilla_crm.opportunities.models import (
     DefaultOpportunityMember,
     Opportunity,
@@ -25,6 +35,65 @@ from horilla_crm.opportunities.models import (
 )
 
 logger = logging.getLogger(__name__)
+
+
+# Shared with `StageProbabilityFieldView`, which re-renders this exact input
+# (with an updated value) whenever the Stage field changes.
+PROBABILITY_FIELD_ID = "id_probability"
+PROBABILITY_WIDGET_ATTRS = {
+    "id": PROBABILITY_FIELD_ID,
+    "step": "0.01",
+    "readonly": "readonly",
+    "data-readonly": "true",
+    "tabindex": "-1",
+    "placeholder": _("Auto-Calculated from Stage"),
+    "class": (
+        f"{WIDGET_INPUT_CSS_CLASS} bg-gray-200 border-gray-300 cursor-not-allowed opacity-75"
+    ),
+}
+
+
+def _make_probability_readonly(form):
+    """Make the ``probability`` field read-only since it is auto-calculated from the stage."""
+    field = form.fields.get("probability")
+    if not field:
+        return
+    field.required = False
+    field.widget.attrs.update(PROBABILITY_WIDGET_ATTRS)
+
+
+def _wire_stage_probability_refresh(form):
+    """Refresh the read-only probability field via htmx whenever Stage changes."""
+    stage_field = form.fields.get("stage")
+    if not stage_field:
+        return
+    refresh_attrs = {
+        "hx-get": reverse_lazy("opportunities:stage_probability_field"),
+        "hx-trigger": "change",
+        "hx-target": f"#{PROBABILITY_FIELD_ID}",
+        "hx-swap": "outerHTML",
+        # Expected revenue is amount x probability, so send both values.
+        "hx-include": "[name='stage'], [name='amount']",
+    }
+    if form.instance and form.instance.pk:
+        # Stage may not be on the page (detail view); the endpoint falls back
+        # to this record's current stage.
+        refresh_attrs["hx-vals"] = json.dumps({"opportunity": str(form.instance.pk)})
+    stage_field.widget.attrs.update(refresh_attrs)
+    amount_field = form.fields.get("amount")
+    if amount_field:
+        amount_field.widget.attrs.update(
+            {**refresh_attrs, "hx-trigger": "input changed delay:400ms, change"}
+        )
+
+
+def render_probability_input(value=None):
+    """Render the read-only probability ``<input>`` for the given value.
+
+    Used by the stage-change AJAX endpoint to refresh the field in place.
+    """
+    widget = forms.NumberInput(attrs=PROBABILITY_WIDGET_ATTRS)
+    return widget.render(name="probability", value=value)
 
 
 class OpportunityFormClass(OwnerQuerysetMixin, HorillaMultiStepForm):
@@ -40,14 +109,19 @@ class OpportunityFormClass(OwnerQuerysetMixin, HorillaMultiStepForm):
         exclude = [
             "forecast_category",
             "expected_revenue",
-            "email",
             "opportunity_score",
         ]
+        widgets = {
+            "name": forms.TextInput(
+                attrs={"placeholder": _("e.g. Acme Corp - Annual License Renewal")}
+            ),
+        }
 
     step_fields = {
         1: [
             "name",
             "amount",
+            "email",
             "quantity",
             "close_date",
             "stage",
@@ -68,6 +142,11 @@ class OpportunityFormClass(OwnerQuerysetMixin, HorillaMultiStepForm):
         3: ["description"],
     }
 
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        _make_probability_readonly(self)
+        _wire_stage_probability_refresh(self)
+
 
 class OpportunitySingleForm(OwnerQuerysetMixin, HorillaModelForm):
     """
@@ -78,6 +157,7 @@ class OpportunitySingleForm(OwnerQuerysetMixin, HorillaModelForm):
     field_order = fields = [
         "name",
         "amount",
+        "email",
         "quantity",
         "close_date",
         "stage",
@@ -103,18 +183,27 @@ class OpportunitySingleForm(OwnerQuerysetMixin, HorillaModelForm):
         exclude = [
             "forecast_category",
             "expected_revenue",
-            "email",
             "opportunity_score",
         ]
+        widgets = {
+            "name": forms.TextInput(
+                attrs={"placeholder": _("e.g. Acme Corp - Annual License Renewal")}
+            ),
+        }
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        _make_probability_readonly(self)
+        _wire_stage_probability_refresh(self)
 
 
 class OpportunityStageForm(HorillaModelForm):
     """
-    Custom form for LeadStatus to add HTMX attributes to is_final field.
+    Custom form for LeadStatus to add HTMX attributes to the stage_type field.
     Inherits from HorillaModelForm to preserve all existing behavior.
     """
 
-    field_order = ["name", "probability", "is_final", "order", "stage_type"]
+    field_order = ["name", "probability", "order", "stage_type"]
 
     class Meta:
         """Meta options for OpportunityStageForm."""
@@ -124,8 +213,8 @@ class OpportunityStageForm(HorillaModelForm):
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
-        if "is_final" in self.fields:
-            self.fields["is_final"].widget.attrs.update(
+        if "stage_type" in self.fields:
+            self.fields["stage_type"].widget.attrs.update(
                 {
                     "hx-post": reverse_lazy("opportunities:toggle_order_field"),
                     "hx-target": "#order_container",
@@ -133,6 +222,81 @@ class OpportunityStageForm(HorillaModelForm):
                     "hx-trigger": "change",
                 }
             )
+        if "order" in self.fields:
+            # The order field is hidden client-side when the stage type is Closed Won
+            # or Closed Lost,
+            # so it may not be submitted at all. The model auto-assigns the
+            # next available order on save when left blank.
+            self.fields["order"].required = False
+
+        # Open the form with Order already hidden when the stage is (or is being
+        # saved as) Converted / Closed Won or Lost: those stages are always last.
+        if "order" in self.fields:
+            current_type = (
+                self.data.get("stage_type")
+                if self.is_bound
+                else getattr(self.instance, "stage_type", None)
+            )
+            if current_type in ("won", "lost"):
+                self.fields["order"].widget.attrs["container_style"] = "display: none"
+
+
+class _TeamSellingAccessPickerMixin:
+    """
+    Role / user pickers of the Team Selling access settings.
+
+    The generic search endpoint lists Role and User records only for users who
+    hold a view permission on them, or who may use the form that asks. These
+    forms name themselves in the picker's requests (``data-form-class``) and
+    answer for whoever may change the opportunity settings, so no permission on
+    Role or User is needed to choose them here.
+    """
+
+    picker_field = ""
+
+    def _name_this_form(self):
+        path = f"{type(self).__module__}.{type(self).__name__}"
+        self.fields[self.picker_field].widget.attrs["data-form-class"] = path
+
+    @classmethod
+    def user_can_use(cls, user):
+        """Whoever may change the opportunity settings may use the pickers."""
+        return user.has_perm("opportunities.change_opportunitysettings")
+
+    @classmethod
+    def get_select2_queryset(cls, request, model, field_name):
+        """Roles / active users of the active company for the search endpoint."""
+        if field_name != cls.picker_field:
+            return None
+        return cls.picker_queryset(get_active_company(request))
+
+
+class TeamSellingAccessRolesForm(_TeamSellingAccessPickerMixin, MeetingAccessRolesForm):
+    """Choose the roles that can use team selling."""
+
+    picker_field = "allowed_roles"
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self._name_this_form()
+
+    @staticmethod
+    def picker_queryset(company):
+        return Role.objects.filter(company=company)
+
+
+class TeamSellingAccessUsersForm(_TeamSellingAccessPickerMixin, MeetingAccessUsersForm):
+    """Choose the users that can use team selling."""
+
+    picker_field = "allowed_users"
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self._name_this_form()
+
+    @staticmethod
+    def picker_queryset(company):
+        return User.objects.filter(company=company, is_active=True)
 
 
 class OpportunityTeamForm(HorillaModelForm):
@@ -149,7 +313,7 @@ class OpportunityTeamForm(HorillaModelForm):
             model_name = request.GET.get("model_name") or request.POST.get("model_name")
 
         # Set up condition field choices similar to ScoringCriterionForm
-        condition_field_choices = self._get_condition_field_choices()
+        condition_field_choices = self._get_condition_field_choices(request=request)
         kwargs["condition_field_choices"] = condition_field_choices
 
         super().__init__(*args, **kwargs)
@@ -160,13 +324,16 @@ class OpportunityTeamForm(HorillaModelForm):
         if self.instance_obj and self.instance_obj.pk:
             self._set_initial_condition_values()
 
-    def _get_condition_field_choices(self):
+    def _get_condition_field_choices(self, request=None):
         """Get condition field choices for OpportunityTeam form"""
         condition_field_choices = {}
 
         try:
             user_choices = [("", "---------")]
-            users = User.objects.all()[:100]  # Limit for performance
+            user_qs = User.objects.all()
+            if request and get_active_company(request):
+                user_qs = user_qs.filter(company=get_active_company(request))
+            users = user_qs
             user_choices.extend([(user.pk, str(user)) for user in users])
             condition_field_choices["user"] = user_choices
 
@@ -204,10 +371,11 @@ class OpportunityTeamForm(HorillaModelForm):
                         required=False,
                         label=model_field.verbose_name
                         or field_name.replace("_", " ").title(),
-                        widget=forms.Select(
+                        widget=HorillaSelect(
                             attrs={
-                                "class": "js-example-basic-single headselect",
-                                "data-placeholder": f'Select {field_name.replace("_", " ").title()}',
+                                "data-placeholder": select_placeholder(
+                                    model_field.verbose_name
+                                ),
                                 "id": f"id_{field_name}_0",
                                 "name": f"{field_name}_0",
                             }
@@ -219,10 +387,11 @@ class OpportunityTeamForm(HorillaModelForm):
                         required=False,
                         label=model_field.verbose_name
                         or field_name.replace("_", " ").title(),
-                        widget=forms.Select(
+                        widget=HorillaSelect(
                             attrs={
-                                "class": "js-example-basic-single headselect",
-                                "data-placeholder": f'Select {field_name.replace("_", " ").title()}',
+                                "data-placeholder": select_placeholder(
+                                    model_field.verbose_name
+                                ),
                                 "id": f"id_{field_name}_0",
                                 "name": f"{field_name}_0",
                             }
@@ -246,7 +415,7 @@ class OpportunityTeamForm(HorillaModelForm):
                         required=False,
                         label=model_field.verbose_name
                         or field_name.replace("_", " ").title(),
-                        widget=forms.Select(
+                        widget=HorillaSelect(
                             attrs={
                                 "class": "select2-pagination w-full",
                                 "data-url": reverse_lazy(
@@ -256,7 +425,9 @@ class OpportunityTeamForm(HorillaModelForm):
                                         "model_name": model_name,
                                     },
                                 ),
-                                "data-placeholder": f"Select {model_field.verbose_name.title()}",
+                                "data-placeholder": select_placeholder(
+                                    model_field.verbose_name
+                                ),
                                 "data-field-name": field_name,
                                 "id": f"id_{field_name}_0",
                                 "name": f"{field_name}_0",
@@ -269,10 +440,11 @@ class OpportunityTeamForm(HorillaModelForm):
                         required=False,
                         label=model_field.verbose_name
                         or field_name.replace("_", " ").title(),
-                        widget=forms.Select(
+                        widget=HorillaSelect(
                             attrs={
-                                "class": "js-example-basic-single headselect",
-                                "data-placeholder": f'Select {field_name.replace("_", " ").title()}',
+                                "data-placeholder": select_placeholder(
+                                    model_field.verbose_name
+                                ),
                                 "id": f"id_{field_name}_0",
                                 "name": f"{field_name}_0",
                             }
@@ -287,7 +459,7 @@ class OpportunityTeamForm(HorillaModelForm):
                         widget=forms.TextInput(
                             attrs={
                                 "class": "text-color-600 p-2 placeholder:text-xs pr-[40px] w-full border border-dark-50 rounded-md mt-1 focus-visible:outline-0 placeholder:text-dark-100 text-sm [transition:.3s] focus:border-primary-600",
-                                "placeholder": f'Enter {field_name.replace("_", " ").title()}',
+                                "placeholder": f"Enter {field_name.replace('_', ' ').title()}",
                                 "id": f"id_{field_name}_0",
                                 "name": f"{field_name}_0",
                             }
@@ -342,7 +514,7 @@ class OpportunityTeamForm(HorillaModelForm):
                 if base_name in self.condition_fields and row_id.isdigit():
                     row_ids.add(row_id)
 
-        for row_id in sorted(row_ids, key=int):
+        for position, row_id in enumerate(sorted(row_ids, key=int), start=1):
             row_data = {}
             valid_row = True
             for field_name in self.condition_fields:
@@ -355,7 +527,8 @@ class OpportunityTeamForm(HorillaModelForm):
                                 value = User.objects.get(pk=value)
                             except (User.DoesNotExist, ValueError):
                                 self.add_error(
-                                    None, f"Invalid user selected for row {row_id}"
+                                    None,
+                                    f"Invalid team member selected for member row {position}",
                                 )
                                 valid_row = False
                                 continue
@@ -365,7 +538,7 @@ class OpportunityTeamForm(HorillaModelForm):
                             except (TeamRole.DoesNotExist, ValueError):
                                 self.add_error(
                                     None,
-                                    f"Invalid team role selected for row {row_id}",
+                                    f"Invalid member role selected for member row {position}",
                                 )
                                 valid_row = False
                                 continue
@@ -378,7 +551,7 @@ class OpportunityTeamForm(HorillaModelForm):
                             if value not in choice_values:
                                 self.add_error(
                                     None,
-                                    f"Invalid {field_name} selected for row {row_id}",
+                                    f"Invalid access level selected for member row {position}",
                                 )
                                 valid_row = False
                                 continue
@@ -400,11 +573,9 @@ class OpportunityTeamForm(HorillaModelForm):
                 if missing_mandatory:
                     self.add_error(
                         None,
-                        _(
-                            "%(fields)s is required for each team member (row %(row_id)s)."
-                        )
+                        _("%(fields)s is required for member row %(row_id)s.")
                         % {
-                            "row_id": row_id,
+                            "row_id": position,
                             "fields": ", ".join(missing_mandatory),
                         },
                     )
@@ -420,9 +591,9 @@ class OpportunityTeamForm(HorillaModelForm):
         condition_rows = self._extract_condition_rows()
 
         if not condition_rows:
-            raise forms.ValidationError(
-                _("At least one valid condition row must be provided.")
-            )
+            if not self.errors:
+                raise ValidationError(_("Add at least one member."))
+            return cleaned_data
 
         cleaned_data["condition_rows"] = condition_rows
 
@@ -436,12 +607,82 @@ class OpportunityTeamForm(HorillaModelForm):
         exclude = ["owner"]
 
 
-class OpportunityTeamMemberForm(HorillaModelForm):
+class RequiredMemberRowsMixin:
+    """Validate that every submitted member row has all mandatory fields.
+
+    Used by the member forms, which build their rows from POST data, so a
+    missing role/access level shows a form error instead of hitting a
+    NOT NULL constraint.
+    """
+
+    member_row_model = None
+
+    def clean(self):
+        """Require at least one complete member row."""
+        cleaned_data = super().clean()
+        model = self.member_row_model or self.Meta.model
+        fields = getattr(self, "condition_fields", None) or []
+        row_ids = set()
+        for key in self.data:
+            base, _sep, row_id = key.rpartition("_")
+            if base in fields and row_id.isdigit():
+                row_ids.add(row_id)
+
+        complete_rows = 0
+        for position, row_id in enumerate(sorted(row_ids, key=int), start=1):
+            values = {f: self.data.get(f"{f}_{row_id}") for f in fields}
+            if not any(values.values()):
+                continue
+            missing = []
+            for name in fields:
+                try:
+                    model_field = model._meta.get_field(name)
+                except FieldDoesNotExist:
+                    continue
+                if model_field.has_default() or model_field.null or model_field.blank:
+                    continue
+                if not values.get(name):
+                    missing.append(str(model_field.verbose_name))
+            if missing:
+                self.add_error(
+                    None,
+                    _("%(fields)s is required for member row %(row)s.")
+                    % {"fields": ", ".join(missing), "row": position},
+                )
+            else:
+                complete_rows += 1
+
+        if not complete_rows and not self.errors:
+            self.add_error(None, _("Add at least one member."))
+        return cleaned_data
+
+
+class OpportunityTeamMemberForm(RequiredMemberRowsMixin, HorillaModelForm):
     """Form for managing Opportunity Team Members."""
 
     def __init__(self, *args, **kwargs):
         self.row_id = kwargs.pop("row_id", "0")
+        request = kwargs.get("request")
+        kwargs["condition_field_choices"] = self._get_condition_field_choices(
+            request=request
+        )
         super().__init__(*args, **kwargs)
+
+    def _get_condition_field_choices(self, request=None):
+        """Scope the user condition field to the active company."""
+        user_choices = [("", "---------")]
+        user_qs = User.objects.all()
+        if request and get_active_company(request):
+            user_qs = user_qs.filter(company=get_active_company(request))
+        ref = str(request.GET.get("obj", "")).split("?")[0].strip() if request else ""
+        if ref.isdigit():
+            user_qs = user_qs.exclude(
+                pk__in=DefaultOpportunityMember.objects.filter(team_id=ref).values(
+                    "user_id"
+                )
+            )
+        user_choices.extend([(user.pk, str(user)) for user in user_qs])
+        return {"user": user_choices}
 
     class Meta:
         """Meta options for OpportunityTeamMemberForm."""
@@ -450,12 +691,32 @@ class OpportunityTeamMemberForm(HorillaModelForm):
         fields = ["team"]
 
 
-class OpportunityMemberForm(HorillaModelForm):
+class OpportunityMemberForm(RequiredMemberRowsMixin, HorillaModelForm):
     """Form for managing Opportunity Team Members."""
 
     def __init__(self, *args, **kwargs):
         self.row_id = kwargs.pop("row_id", "0")
+        request = kwargs.get("request")
+        kwargs["condition_field_choices"] = self._get_condition_field_choices(
+            request=request
+        )
         super().__init__(*args, **kwargs)
+
+    def _get_condition_field_choices(self, request=None):
+        """Scope the user condition field to the active company."""
+        user_choices = [("", "---------")]
+        user_qs = User.objects.all()
+        if request and get_active_company(request):
+            user_qs = user_qs.filter(company=get_active_company(request))
+        ref = str(request.GET.get("id", "")).split("?")[0].strip() if request else ""
+        if ref.isdigit():
+            user_qs = user_qs.exclude(
+                pk__in=OpportunityTeamMember.objects.filter(opportunity_id=ref).values(
+                    "user_id"
+                )
+            )
+        user_choices.extend([(user.pk, str(user)) for user in user_qs])
+        return {"user": user_choices}
 
     class Meta:
         """Meta options for OpportunityMemberForm."""
@@ -471,7 +732,7 @@ class AddDefaultTeamForm(forms.Form):
         queryset=OpportunityTeam.objects.none(),
         label=_("Select Team"),
         help_text=_("Select a team to add all its default members to this opportunity"),
-        widget=forms.Select(
+        widget=HorillaSelect(
             {
                 "class": "js-example-basic-single headselect w-full",
                 "id": "id_team",

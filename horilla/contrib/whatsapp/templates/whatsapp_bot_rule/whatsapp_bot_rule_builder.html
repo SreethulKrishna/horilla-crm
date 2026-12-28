@@ -1,0 +1,69 @@
+{% extends "settings/settings.html" %}
+{% load i18n static %}
+{% block settings %}
+    {% has_perm "whatsapp.view_whatsappbotrule" as can_view_flow %}
+    {% if can_view_flow %}
+        <div id="whatsapp-bot-rule-builder">
+        <style>
+            /* Matches this app's Tailwind theme palette (static/assets/js/tailwind.config.js):
+               primary-600 #E54F38, primary-100 #FFF5F1, dark-100 #A8A8A8, dark-50 #E6E6E6. */
+            .flow-diagram-edge {
+                fill: none;
+                stroke: #A8A8A8;
+                stroke-width: 1.5;
+            }
+            .flow-diagram-edge-label {
+                font-size: 10px;
+                fill: #E54F38;
+            }
+            .flow-diagram-edge-label-bg {
+                fill: #FFF5F1;
+                stroke: #FBD8CF;
+                stroke-width: 1;
+            }
+            .flow-diagram-arrowhead-path {
+                fill: #A8A8A8;
+            }
+            .flow-diagram-node[data-is-start="1"] {
+                border: 2px solid #E54F38;
+            }
+            body.dark .flow-diagram-node {
+                background-color: #2a2a2a !important;
+            }
+            body.dark .flow-diagram-edge {
+                stroke: #6b7280;
+            }
+            body.dark .flow-diagram-edge-label {
+                fill: #FF8A73;
+            }
+            body.dark .flow-diagram-edge-label-bg {
+                fill: #3a2420;
+                stroke: #5a332a;
+            }
+            body.dark .flow-diagram-arrowhead-path {
+                fill: #6b7280;
+            }
+        </style>
+            <button
+                id="reloadButton"
+                hidden
+                hx-get="{{ layout_url }}?{{ request.GET.urlencode }}"
+                hx-target="#mainSession"
+                hx-swap="innerHTML"
+                hx-trigger="click"
+            >
+                click
+            </button>
+            <div id="navBar" class="relative z-30" hx-get="{{ nav_url }}?{{ request.GET.urlencode }}" hx-trigger="load"></div>
+            <div
+                id="mainSession"
+                class="pt-3"
+                hx-get="{{ layout_url }}?{{ request.GET.urlencode }}"
+                hx-trigger="load"
+            >
+            </div>
+        </div>
+    {% else %}
+        {% include "403.html" with embed=True %}
+    {% endif %}
+{% endblock %}

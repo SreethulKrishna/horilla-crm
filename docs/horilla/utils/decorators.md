@@ -65,7 +65,7 @@ permission_required_or_denied(
 
 Guard a view (FBV or CBV) by permissions and:
 
-- if unauthenticated: **redirect** to login (`horilla_core:login`) with `?next=<request.path>`
+- if unauthenticated: **redirect** to login via `login_redirect(request)` (`horilla.auth.mixins`): 302 with `?next=<full path>` for normal requests, 204 + `HX-Redirect` for HTMX requests
 - if authenticated and allowed: run the view
 - if authenticated but denied: **render** a template (default `403.html`)
 
@@ -136,7 +136,7 @@ permission_required(
 
 Guard a view by permissions, but **do not render an error template**:
 
-- unauthenticated → redirect to login
+- unauthenticated → redirect to login (`login_redirect`, HTMX-aware)
 - denied → return `HttpResponse("")` (empty response)
 - allowed → run the view
 
@@ -174,9 +174,17 @@ htmx_required(
 Ensure a view is accessed via **HTMX**.
 
 Behavior:
-- if `login=True` and user is not authenticated → redirect to login with `?next=<request.path>`
+- if `login=True` and user is not authenticated → `login_redirect(request)` (302 with `?next=`, or 204 + `HX-Redirect` for HTMX)
 - if request is not HTMX (`request.headers["HX-Request"] != "true"`) → render `405.html`
 - else → run the view
+
+Details (`horilla/utils/decorators/wrapper.py`):
+
+- The 405 page is rendered with `render(request, "405.html")`, so its HTTP status is **200**. The real 405 status comes from `Horilla405Middleware`, which renders the same template for a view that returns `HttpResponseNotAllowed`.
+- On a class-based view, `@method_decorator(htmx_required, name="dispatch")` wraps `dispatch`, so it runs before the class's own `LoginRequiredMixin`. With the default `login=True` it already sends a signed-out user to `login_redirect(request)`, so the mixin is a second, harmless check; keep it for views where the decorator might later be changed to `login=False`.
+- A Select2 ajax source cannot be HTMX only (jQuery ajax does not send `HX-Request`). `ConvertedLeadSelect2View` checks `request.headers.get("X-Requested-With") == "XMLHttpRequest"` instead and renders `405.html` otherwise.
+
+Views protected this way in v1.20.0 (`9e3badd1c`): `HorillaNotesAttachementDetailView` (also gets `LoginRequiredMixin`), `GlobalSearchSuggestView`, `TourPanelView`, `CallAccessRolesView`.
 
 ### 🧪 Usage example (no-args form)
 
@@ -219,14 +227,21 @@ Allow a view to run **only** when:
 - the database still needs initialization (`not model.objects.exists()`), and
 - the session password matches `settings.DB_INIT_PASSWORD`
 
-Otherwise it redirects to a safe `next` URL:
-- `safe_url(request, request.GET.get("next", "/"))`
+Otherwise it redirects to a safe `next` URL using **`safe_url`** from **`horilla.web`**:
+
+```python
+from horilla.web import safe_url
+
+safe_url(request, request.GET.get("next", "/"))
+```
 
 ### ✅ Behavior details
 
 - Reads expected password from: `settings.DB_INIT_PASSWORD`
 - Reads provided password from session key: `request.session["db_password"]`
 - If DB is already initialized OR password invalid → redirects away
+
+**Related:** Full init wizard, **Go To Home**, and `initialize_database_go_home` are documented in [Initialize Database](../contrib/core/initialize_database.md).
 
 ### 🧪 Usage example (CBV, explicit)
 

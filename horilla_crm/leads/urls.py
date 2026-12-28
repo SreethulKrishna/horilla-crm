@@ -1,6 +1,9 @@
 """URL configurations for the leads app."""
 
+# First party imports (Horilla)
 from horilla.urls import path
+
+# Local imports
 from horilla_crm.leads import views
 
 app_name = "leads"
@@ -59,6 +62,36 @@ urlpatterns = [
         name="leads_history_tab_view",
     ),
     path(
+        "converted-lead-select2/",
+        views.ConvertedLeadSelect2View.as_view(),
+        name="converted_lead_select2",
+    ),
+    path(
+        "link-leads/contact/<int:pk>/",
+        views.ContactLinkLeadsView.as_view(),
+        name="link_leads_to_contact",
+    ),
+    path(
+        "link-leads/opportunity/<int:pk>/",
+        views.OpportunityLinkLeadsView.as_view(),
+        name="link_leads_to_opportunity",
+    ),
+    path(
+        "lead-link-records/<int:pk>/",
+        views.LeadLinkRecordsView.as_view(),
+        name="lead_link_records",
+    ),
+    path(
+        "lead-lost-reason/<int:pk>/",
+        views.LeadLostReasonFormView.as_view(),
+        name="lead_lost_reason",
+    ),
+    path(
+        "close-lead-stage/<int:pk>/",
+        views.LeadCloseStageView.as_view(),
+        name="close_lead_stage",
+    ),
+    path(
         "convert-lead/<int:pk>/",
         views.LeadConversionView.as_view(),
         name="convert_lead",
@@ -93,6 +126,32 @@ urlpatterns = [
         "create-lead-stage/",
         views.CreateLeadStage.as_view(),
         name="create_lead_stage",
+    ),
+    path("lost-reason-view/", views.LostReasonView.as_view(), name="lost_reason_view"),
+    path(
+        "lost-reason-nav-view/",
+        views.LostReasonNavbar.as_view(),
+        name="lost_reason_nav_view",
+    ),
+    path(
+        "lost-reason-list-view/",
+        views.LostReasonListView.as_view(),
+        name="lost_reason_list_view",
+    ),
+    path(
+        "create-lost-reason/",
+        views.CreateLostReason.as_view(),
+        name="create_lost_reason",
+    ),
+    path(
+        "edit-lost-reason/<int:pk>/",
+        views.CreateLostReason.as_view(),
+        name="edit_lost_reason",
+    ),
+    path(
+        "delete-lost-reason/<int:pk>/",
+        views.LostReasonDeleteView.as_view(),
+        name="delete_lost_reason",
     ),
     path(
         "toggle-order-field/",
@@ -180,6 +239,11 @@ urlpatterns = [
         name="mail_to_lead_delete_view",
     ),
     path("form-builder/", views.LeadFormBuilderView.as_view(), name="form_builder"),
+    path(
+        "form-builder/nav-bar/",
+        views.LeadFormBuilderNavbar.as_view(),
+        name="form_builder_nav_bar",
+    ),
     # HTMX endpoints
     path("form-builder/add-field/", views.AddFieldView.as_view(), name="add_field"),
     path(
@@ -222,6 +286,11 @@ urlpatterns = [
         "lead-assignment-list-view/",
         views.LeadAssignmentListView.as_view(),
         name="lead_assignment_list_view",
+    ),
+    path(
+        "lead-assignment-owner/",
+        views.LeadAssignmentOwnerView.as_view(),
+        name="assignment_rule_owner",
     ),
     path(
         "lead-assignment-activate/<int:pk>/",

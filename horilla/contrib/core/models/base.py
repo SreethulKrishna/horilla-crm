@@ -13,31 +13,65 @@ from django.conf import settings
 from django.contrib.auth.models import AnonymousUser
 from django.contrib.contenttypes.fields import GenericForeignKey
 from django.contrib.contenttypes.models import ContentType
-from django.utils import timezone
-from django.utils.html import format_html
 
 # Third-party imports (Django)
 from django_countries.fields import CountryField
 from djmoney.settings import CURRENCY_CHOICES
+from multiselectfield import MultiSelectField
 
 from horilla.apps import apps
-from horilla.contrib.utils.middlewares import _thread_local
-
-# First party imports (Horilla)
+from horilla.contrib.utils.middlewares import _thread_local, get_active_company
 from horilla.db import models
 from horilla.extension import ExtensionModelBase
 from horilla.registry.permission_registry import permission_exempt_model
 from horilla.urls import reverse_lazy
+
+# First party imports (Horilla)
+from horilla.utils import timezone
 from horilla.utils.choices import (
     DATE_FORMAT_CHOICES,
     DATETIME_FORMAT_CHOICES,
     TIME_FORMAT_CHOICES,
     TIMEZONE_CHOICES,
 )
+from horilla.utils.html import format_html
 from horilla.utils.translation import gettext_lazy as _
 from horilla.utils.upload import upload_path
 
 logger = logging.getLogger(__name__)
+
+# Models that may point at a parent via GenericForeignKey or string GFK
+# (related_model_name + related_object_id). Built once; used by full_histories.
+_HISTORY_GFK_MODELS = None
+
+
+def get_history_gfk_models():
+    """
+    Return models that can link to an arbitrary parent via GFK / string GFK.
+
+    Cached after first call so history tabs do not re-scan apps.get_models().
+    ContentTypes are NOT resolved here — that happens only when related rows exist.
+    """
+    global _HISTORY_GFK_MODELS
+    if _HISTORY_GFK_MODELS is not None:
+        return _HISTORY_GFK_MODELS
+
+    candidates = []
+    for model in apps.get_models():
+        has_gfk = any(
+            isinstance(field, GenericForeignKey) for field in model._meta.private_fields
+        )
+        field_names = {
+            field.name for field in model._meta.get_fields() if hasattr(field, "name")
+        }
+        has_string_gfk = (
+            "related_model_name" in field_names and "related_object_id" in field_names
+        )
+        if has_gfk or has_string_gfk:
+            candidates.append(model)
+
+    _HISTORY_GFK_MODELS = candidates
+    return _HISTORY_GFK_MODELS
 
 
 @permission_exempt_model
@@ -54,7 +88,7 @@ class HorillaContentType(ContentType):
     def __str__(self):
         model_cls = self.model_class()
         if model_cls:
-            return model_cls._meta.verbose_name.title()
+            return str(model_cls._meta.verbose_name)
         return self.model.replace("_", " ").title()
 
 
@@ -88,7 +122,9 @@ class Company(models.Model):
     no_of_employees = models.PositiveIntegerField(
         null=True, blank=True, verbose_name=_("Number of Employees")
     )
-    hq = models.BooleanField(default=False, verbose_name=_("Head quarter"))
+    hq = models.BooleanField(
+        default=False, db_index=True, verbose_name=_("Head Quarter")
+    )
     country = CountryField(verbose_name=_("Country"))
     state = models.CharField(
         max_length=255, blank=True, null=True, verbose_name=_("State/Province")
@@ -99,14 +135,11 @@ class Company(models.Model):
     zip_code = models.CharField(
         max_length=20, blank=True, null=True, verbose_name=_("ZIP/Postal Code")
     )
-    language = models.CharField(
-        max_length=50,
+    language = MultiSelectField(
         choices=settings.LANGUAGES,
         blank=True,
         null=True,
-        verbose_name=_(
-            "Language",
-        ),
+        verbose_name=_("Languages"),
     )
     time_zone = models.CharField(
         max_length=100,
@@ -143,7 +176,85 @@ class Company(models.Model):
         verbose_name=_("Date Time Format"),
     )
     activate_multiple_currencies = models.BooleanField(
-        default=False, verbose_name=_("Activate Multiple Currencies")
+        default=False, verbose_name=_("Multiple Currencies")
+    )
+    auto_fetch_exchange_rate = models.BooleanField(
+        default=False,
+        verbose_name=_("Auto Fetch Exchange Rate"),
+        help_text=_(
+            "Automatically fetch live exchange rates when adding a currency "
+            "or changing the default currency."
+        ),
+    )
+    keep_rate_history = models.BooleanField(
+        default=True,
+        verbose_name=_("Keep Rate History"),
+        help_text=_(
+            "Save a dated conversion rate whenever a currency's rate is added or changed."
+        ),
+    )
+    # Valid values come from the provider registry
+    # (services/exchange_providers.py), so apps can add sources without
+    # touching this model; hence no static ``choices`` here.
+    exchange_rate_source = models.CharField(
+        max_length=100,
+        default="auto",
+        verbose_name=_("Exchange Rate Source"),
+    )
+    rates_last_refreshed = models.DateTimeField(
+        null=True, blank=True, verbose_name=_("Rates Last Refreshed")
+    )
+    auto_update_rates = models.BooleanField(
+        default=False,
+        verbose_name=_("Keep Rates Up To Date"),
+        help_text=_("Refresh existing currency rates on a schedule."),
+    )
+    RATE_REFRESH_CHOICES = [("daily", _("Daily")), ("weekly", _("Weekly"))]
+    rate_refresh_frequency = models.CharField(
+        max_length=10,
+        choices=RATE_REFRESH_CHOICES,
+        default="daily",
+        verbose_name=_("Refresh Frequency"),
+    )
+    rate_change_alert_percent = models.PositiveSmallIntegerField(
+        default=0,
+        verbose_name=_("Rate Change Alert (%)"),
+        help_text=_(
+            "Notify admins when a refreshed rate moves by more than this %. 0 = off."
+        ),
+    )
+    ROUNDING_CHOICES = [
+        ("half_up", _("Round Half Up")),
+        ("half_even", _("Round Half Even (Banker's)")),
+        ("up", _("Always Round Up")),
+        ("down", _("Always Round Down")),
+    ]
+    currency_rounding = models.CharField(
+        max_length=10,
+        choices=ROUNDING_CHOICES,
+        default="half_up",
+        verbose_name=_("Currency Rounding"),
+    )
+    SYMBOL_POSITION_CHOICES = [
+        ("before", _("Before Amount")),
+        ("after", _("After Amount")),
+    ]
+    CURRENCY_DISPLAY_CHOICES = [
+        ("code", _("Currency Code")),
+        ("symbol", _("Currency Symbol")),
+    ]
+    currency_display = models.CharField(
+        max_length=10,
+        choices=CURRENCY_DISPLAY_CHOICES,
+        default="symbol",
+        verbose_name=_("Currency Display"),
+        help_text=_("Show amounts with the currency code or its symbol."),
+    )
+    currency_symbol_position = models.CharField(
+        max_length=10,
+        choices=SYMBOL_POSITION_CHOICES,
+        default="before",
+        verbose_name=_("Currency Symbol Position"),
     )
     all_objects = models.Manager()
     objects = models.Manager()
@@ -189,7 +300,7 @@ class Company(models.Model):
         """
         This method to get edit url
         """
-        return reverse_lazy("core:edit_company_multi_step", kwargs={"pk": self.pk})
+        return reverse_lazy("core:edit_company", kwargs={"pk": self.pk})
 
     def get_delete_url(self):
         """
@@ -270,13 +381,18 @@ class CompanyFilteredManager(models.Manager):
             ):
                 return queryset
 
-            company = getattr(request, "active_company", None)
+            company = get_active_company(request)
+            user = getattr(request, "user", None)
             if company:
-                queryset = queryset.filter(company=company)
-            else:
-                queryset = queryset
+                return queryset.filter(company=company)
+            # Authenticated request but no company could be resolved: fail
+            # closed instead of exposing every tenant's data.
+            if user is not None and user.is_authenticated:
+                return queryset.none()
         except Exception as e:
             logger.error("Error in CompanyFilteredManager.get_queryset: %s", e)
+            # Fail closed on unexpected errors.
+            return queryset.none()
         return queryset
 
 
@@ -284,13 +400,16 @@ class HorillaCoreModel(models.Model, metaclass=ExtensionModelBase):
     """
     Core Base model.
 
-    Supports _inherit extensions: subclass with _inherit = "app_label.ModelName"
-    to inject fields onto an existing model without creating a new table.
+    Supports _inherit_model extensions: subclass with
+    _inherit_model = "app_label.ModelName" to inject fields onto an existing
+    model without creating a new table.
     """
 
-    is_active = models.BooleanField(default=True, verbose_name=_("Is Active"))
+    is_active = models.BooleanField(
+        default=True, db_index=True, verbose_name=_("Is Active")
+    )
     additional_info = models.JSONField(
-        blank=True, null=True, verbose_name=_("Additional info")
+        blank=True, null=True, verbose_name=_("Additional Info")
     )
     company = models.ForeignKey(
         Company,
@@ -299,7 +418,9 @@ class HorillaCoreModel(models.Model, metaclass=ExtensionModelBase):
         blank=True,
         verbose_name=_("Company"),
     )
-    created_at = models.DateTimeField(auto_now_add=True, verbose_name=_("Created At"))
+    created_at = models.DateTimeField(
+        auto_now_add=True, db_index=True, verbose_name=_("Created At")
+    )
     created_by = models.ForeignKey(
         settings.AUTH_USER_MODEL,
         on_delete=models.SET_NULL,
@@ -335,10 +456,47 @@ class HorillaCoreModel(models.Model, metaclass=ExtensionModelBase):
 
         abstract = True
 
-    def save(self, *args, **kwargs):
+    # Bookkeeping fields that change on every save regardless of whether any
+    # "real" field changed — never enough on their own to justify a write.
+    _NOOP_SAVE_IGNORE_FIELDS = frozenset({"updated_at", "updated_by"})
+
+    def _has_real_changes(self):
+        """
+        Return whether any concrete field (other than bookkeeping ones) differs
+        from what's currently stored in the database for this pk.
+
+        Used by :meth:`save` to skip a write (and therefore every signal,
+        including auditlog's) when a full-object save would otherwise be a
+        pure no-op — e.g. a detail-tab or edit-form "Save" with nothing
+        actually changed. Only called when ``self.pk`` is set and no
+        ``update_fields`` was passed, so partial/explicit saves are never
+        affected by this check.
+        """
+        concrete_fields = [
+            f
+            for f in self._meta.concrete_fields
+            if f.name not in self._NOOP_SAVE_IGNORE_FIELDS
+        ]
+        field_names = [f.name for f in concrete_fields]
+        db_obj = type(self).all_objects.filter(pk=self.pk).values(*field_names).first()
+        if db_obj is None:
+            return True
+        for field in concrete_fields:
+            current = field.pre_save(self, add=False)
+            if current != db_obj[field.name]:
+                return True
+        return False
+
+    def save(self, *args, force=False, **kwargs):
         """
         Override save to automatically set created_by, updated_by, created_at,
         updated_at, and company fields.
+
+        ``force=True`` skips the no-op check below and always writes/bumps
+        updated_at/updated_by — use it when the caller knows a related
+        change happened that ``_has_real_changes`` can't see on its own
+        (e.g. a many-to-many field, which lives on a separate table and
+        isn't part of ``_meta.concrete_fields``).
         """
         user = None
 
@@ -354,6 +512,13 @@ class HorillaCoreModel(models.Model, metaclass=ExtensionModelBase):
             self.updated_at = now
 
         else:
+            if (
+                not force
+                and kwargs.get("update_fields") is None
+                and not self._state.adding
+            ):
+                if not self._has_real_changes():
+                    return
             if user and not isinstance(user, AnonymousUser):
                 self.updated_by = user
             self.updated_at = now
@@ -370,56 +535,136 @@ class HorillaCoreModel(models.Model, metaclass=ExtensionModelBase):
     @property
     def full_histories(self):
         """
-        Returns auditlog history for this object + any related models (FK or GFK) with
-        optimized status field retrieval.
+        Returns auditlog history for this object + any related models (FK or GFK)
+        with optimized status field retrieval.
+
+        Avoids one ``django_content_type`` lookup per installed model: ContentTypes
+        are resolved only for models that actually have related rows (via
+        ``get_for_models`` in one query).
         """
         own_history = list(self.history.all())
 
-        current_model = self.__class__
+        current_model = self.__class__._meta.concrete_model
         content_type = HorillaContentType.objects.get_for_model(current_model)
-        related_history = []
+        related_by_model = {}
+        # How each related model reaches this object, used below to pick the
+        # log entries that record it being linked / unlinked.
+        fk_link_fields = {}
+        gfk_linked_models = set()
 
-        model_ct_map = {
-            model: HorillaContentType.objects.get_for_model(model)
-            for model in apps.get_models()
-        }
+        def _add_related(model, pks):
+            if not pks:
+                return
+            related_by_model.setdefault(model, set()).update(pks)
 
-        for model, model_ct in model_ct_map.items():
+        # Reverse FKs / OneToOne pointing at this model (no all-models scan).
+        skipped = getattr(current_model, "FULL_HISTORY_EXCLUDE", ())
+        for rel in current_model._meta.related_objects:
+            if rel.many_to_many or rel.get_accessor_name() in skipped:
+                continue
+            model = rel.related_model
+            if getattr(model, "HISTORY_EXCLUDE_FROM_RELATED", False):
+                continue
+            field_name = rel.field.name
+            fk_link_fields.setdefault(model, set()).add(field_name)
+            _add_related(
+                model,
+                model.objects.filter(**{field_name: self}).values_list("pk", flat=True),
+            )
+
+        # GFK + string-GFK candidates only (cached list; CT deferred).
+        for model in get_history_gfk_models():
+            if getattr(model, "HISTORY_EXCLUDE_FROM_RELATED", False):
+                continue
             opts = model._meta
             related_pks = set()
 
-            fk_fields = [
-                f
-                for f in opts.get_fields()
-                if isinstance(f, models.ForeignKey) and f.related_model == current_model
-            ]
-
-            if fk_fields:
-                or_conditions = models.Q()
-                for field in fk_fields:
-                    or_conditions |= models.Q(**{field.name: self})
-
+            for gfk in opts.private_fields:
+                if not isinstance(gfk, GenericForeignKey):
+                    continue
                 related_pks.update(
-                    model.objects.filter(or_conditions).values_list("pk", flat=True)
+                    model.objects.filter(
+                        **{gfk.ct_field: content_type, gfk.fk_field: self.pk}
+                    ).values_list("pk", flat=True)
                 )
 
-            gfk_fields = [
-                f
-                for f in model._meta.private_fields
-                if isinstance(f, GenericForeignKey)
-            ]
-
-            for gfk in gfk_fields:
-                ct_field = gfk.ct_field
-                id_field = gfk.fk_field
-
-                gfk_pks = model.objects.filter(
-                    **{ct_field: content_type, id_field: self.pk}
-                ).values_list("pk", flat=True)
-
-                related_pks.update(gfk_pks)
+            field_names = {
+                field.name for field in opts.get_fields() if hasattr(field, "name")
+            }
+            if (
+                "related_model_name" in field_names
+                and "related_object_id" in field_names
+            ):
+                manager = getattr(model, "all_objects", model.objects)
+                related_pks.update(
+                    manager.filter(
+                        related_model_name__iexact=current_model._meta.model_name,
+                        related_object_id=self.pk,
+                    ).values_list("pk", flat=True)
+                )
 
             if related_pks:
+                gfk_linked_models.add(model)
+            _add_related(model, related_pks)
+
+        # Only the moments a related record was linked to / unlinked from this
+        # object belong in its history. Anything else that happens to that
+        # record (edits, or its creation when it was made before being linked
+        # here) is its own history and is not repeated here.
+        self_pk = str(self.pk)
+
+        def _is_link_event(entry, model):
+            if model in gfk_linked_models and entry.action in (
+                LogEntry.Action.CREATE,
+                LogEntry.Action.DELETE,
+            ):
+                return True
+            changes = entry.changes_dict or {}
+            if model in gfk_linked_models and entry.action == LogEntry.Action.UPDATE:
+                # A model can opt specific fields in (e.g. a mail's status
+                # moving from draft to sent) so its lifecycle reads in the
+                # parent's history; every other edit stays out.
+                tracked = getattr(model, "HISTORY_LINKED_UPDATE_FIELDS", ())
+                tracked_changes = {f: changes[f] for f in tracked if f in changes}
+                if tracked_changes:
+                    # In-memory only, the log row is never saved.
+                    entry.changes = tracked_changes
+                    return True
+            link_changes = {}
+            for field_name in fk_link_fields.get(model, ()):
+                change = changes.get(field_name)
+                if (
+                    isinstance(change, (list, tuple))
+                    and len(change) == 2
+                    and self_pk in (str(change[0]), str(change[1]))
+                ):
+                    link_changes[field_name] = change
+            if not link_changes:
+                return False
+            if entry.action == LogEntry.Action.UPDATE:
+                # An edit that also touched other fields of the related record
+                # (e.g. probability alongside the campaign) shows only the link
+                # itself here; the rest stays in that record's own history.
+                # In-memory only, the log row is never saved.
+                entry.changes = link_changes
+            return True
+
+        related_history = []
+        if related_by_model:
+            model_ct_map = HorillaContentType.objects.get_for_models(
+                *related_by_model.keys(), for_concrete_models=True
+            )
+            for model, related_pks in related_by_model.items():
+                model_ct = model_ct_map[model]
+                object_pks = [str(pk) for pk in related_pks]
+                entries = [
+                    entry
+                    for entry in LogEntry.objects.filter(
+                        content_type=model_ct,
+                        object_pk__in=object_pks,
+                    )
+                    if _is_link_event(entry, model)
+                ]
                 if hasattr(model, "status"):
                     status_map = {
                         str(obj.pk): obj.status
@@ -427,22 +672,41 @@ class HorillaCoreModel(models.Model, metaclass=ExtensionModelBase):
                             "pk", "status"
                         )
                     }
-
-                    entries = LogEntry.objects.filter(
-                        content_type=model_ct,
-                        object_pk__in=[str(pk) for pk in related_pks],
-                    )
-
                     for entry in entries:
                         entry.status = status_map.get(entry.object_pk)
-                    related_history.extend(entries)
-                else:
-                    related_history.extend(
-                        LogEntry.objects.filter(
-                            content_type=model_ct,
-                            object_pk__in=[str(pk) for pk in related_pks],
+                # A record that is created in a placeholder state and then
+                # moved on (a mail is saved as a draft the moment the compose
+                # window opens, then sent) should read as its outcome only,
+                # not as "Draft created" followed by the outcome.
+                transient = getattr(model, "HISTORY_TRANSIENT_CREATE", None)
+                if transient:
+                    field_name, placeholder = transient
+                    moved_on = set()
+                    for entry in entries:
+                        change = (entry.changes_dict or {}).get(field_name)
+                        if (
+                            entry.action == LogEntry.Action.UPDATE
+                            and isinstance(change, (list, tuple))
+                            and len(change) == 2
+                            and str(change[0]) == placeholder
+                        ):
+                            moved_on.add(entry.object_pk)
+                    entries = [
+                        entry
+                        for entry in entries
+                        if not (
+                            entry.action == LogEntry.Action.CREATE
+                            and entry.object_pk in moved_on
+                            and str(
+                                (entry.changes_dict or {}).get(
+                                    field_name, [None, None]
+                                )[1]
+                            )
+                            == placeholder
                         )
-                    )
+                    ]
+                related_history.extend(entries)
+
         return sorted(
             own_history + related_history, key=lambda x: x.timestamp, reverse=True
         )

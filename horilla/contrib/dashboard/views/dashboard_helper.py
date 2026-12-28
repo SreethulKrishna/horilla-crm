@@ -8,20 +8,36 @@ from urllib.parse import urlencode
 # Third-party imports (Django)
 from django.core.paginator import Paginator
 
-# First party imports (Horilla)
-from horilla.apps import apps
 from horilla.contrib.generics.views import HorillaListView
 from horilla.contrib.generics.views.helpers.queryset_utils import (
-    apply_conditions,
     get_queryset_for_module,
+)
+from horilla.contrib.reports.utils import (
+    NO_VALUE_OPERATORS,
+    annotate_virtual_fields,
+    build_report_filter_q,
+    coerce_virtual_filter_value,
+    get_virtual_field,
 )
 from horilla.contrib.utils.methods import get_section_info_for_model
 from horilla.db.models import Avg, Count, Max, Min, Sum
+
+# First party imports (Horilla)
 from horilla.urls import reverse_lazy
 from horilla.utils.translation import gettext_lazy as _
 
 # Local imports
-from ..utils import DATE_RANGE_CHOICES, apply_date_range_to_queryset
+from ..field_choice_helpers import parse_date_bucket, parse_sort
+from ..model_lookup import get_model_by_name
+from ..table_extras import get_component_queryset, get_extra_columns, get_row_actions
+from ..utils import (
+    annotate_component_virtual_fields,
+    apply_component_conditions,
+    apply_request_date_range,
+    component_filter_url,
+    date_bucket_chart_data,
+    hide_pending_records,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -36,23 +52,19 @@ def get_kpi_data(component, request):
     """
     model = None
     module_name = component.module.model if component.module else None
-    for app_config in apps.get_app_configs():
-        try:
-            model = apps.get_model(
-                app_label=app_config.label, model_name=module_name.lower()
-            )
-            break
-        except LookupError:
-            continue
+    model = get_model_by_name(module_name)
 
     if not model:
         return None
 
     try:
-        queryset = get_queryset_for_module(request.user, model)
+        queryset = hide_pending_records(get_component_queryset(request.user, model))
 
-        conditions = component.conditions.all().order_by("sequence")
-        queryset = apply_conditions(queryset, conditions)
+        conditions = component.conditions.all().order_by("sequence", "pk")
+        queryset = apply_component_conditions(queryset, conditions)
+        queryset = annotate_component_virtual_fields(queryset, model, component)
+
+        queryset = apply_request_date_range(queryset, model, request)
 
         metric_type = (component.metric_type or "").strip()
 
@@ -97,14 +109,58 @@ def get_kpi_data(component, request):
 
         section_info = get_section_info_for_model(model)
 
+        filtered_url = component_filter_url(section_info, conditions)
+
         return {
             "value": float(value),
-            "url": section_info["url"],
+            "url": filtered_url,
             "section": section_info["section"],
             "label": f"{metric_label} of {field_label_str}",
         }
     except Exception:
         return None
+
+
+def apply_report_filters(queryset, report):
+    """Narrow ``queryset`` by the report's saved filters, as the report page does."""
+    model = queryset.model
+    filters = report.filters_dict
+    if not filters:
+        return queryset
+
+    queryset = annotate_virtual_fields(
+        queryset,
+        model,
+        [data.get("original_field", name) for name, data in filters.items()],
+    )
+    query = None
+    for index, (field_name, filter_data) in enumerate(filters.items()):
+        operator = filter_data.get("operator", "exact")
+        value = filter_data.get("value")
+        if not value and operator not in NO_VALUE_OPERATORS:
+            continue
+        actual_field = filter_data.get("original_field", field_name)
+        value = coerce_virtual_filter_value(model, actual_field, value)
+        built_query = build_report_filter_q(model, actual_field, operator, value)
+        if built_query is None:
+            continue
+        logic = filter_data.get("logic", "and") if index > 0 else "and"
+        if query is None:
+            query = built_query
+        elif logic == "or":
+            query |= built_query
+        else:
+            query &= built_query
+    return queryset.filter(query) if query else queryset
+
+
+def apply_report_table_queryset(queryset, report):
+    """Queryset of a report's Detail Table: its saved filters, plus the virtual
+    (computed) fields among its columns so they can be shown and sorted."""
+    queryset = apply_report_filters(queryset, report)
+    return annotate_virtual_fields(
+        queryset, queryset.model, report.selected_columns_list
+    )
 
 
 def get_report_chart_data(component, request):
@@ -117,19 +173,14 @@ def get_report_chart_data(component, request):
 
         module_name = component.module.model if component.module else None
 
-        for app_config in apps.get_app_configs():
-            try:
-                model = apps.get_model(
-                    app_label=app_config.label, model_name=module_name.lower()
-                )
-                break
-            except LookupError:
-                continue
+        model = get_model_by_name(module_name)
 
         if not model:
             return None
 
-        queryset = get_queryset_for_module(request.user, model)
+        queryset = apply_report_filters(
+            get_queryset_for_module(request.user, model), report
+        )
 
         if queryset.count() == 0:
             return None
@@ -239,22 +290,16 @@ def get_chart_data(component, request):
             return get_report_chart_data(component, request)
         model = None
         module_name = component.module.model if component.module else None
-        for app_config in apps.get_app_configs():
-            try:
-                model = apps.get_model(
-                    app_label=app_config.label, model_name=module_name.lower()
-                )
-                break
-            except LookupError:
-                continue
+        model = get_model_by_name(module_name)
 
         if not model:
             return None
 
-        queryset = get_queryset_for_module(request.user, model)
+        queryset = hide_pending_records(get_component_queryset(request.user, model))
 
-        conditions = component.conditions.all().order_by("sequence")
-        queryset = apply_conditions(queryset, conditions)
+        conditions = component.conditions.all().order_by("sequence", "pk")
+        queryset = apply_component_conditions(queryset, conditions)
+        queryset = annotate_component_virtual_fields(queryset, model, component)
 
         if queryset.count() == 0:
             return None
@@ -263,6 +308,18 @@ def get_chart_data(component, request):
 
         if not group_by_field:
             return None
+
+        date_bucket = parse_date_bucket(model, group_by_field)
+        if date_bucket:
+            data = date_bucket_chart_data(queryset, component, conditions, *date_bucket)
+            if not data:
+                return None
+            return {
+                "title": component.name,
+                "type": component.chart_type or "column",
+                "data": data,
+                "is_report": component.reports is not None,
+            }
 
         try:
             field_obj = model._meta.get_field(group_by_field)
@@ -285,6 +342,10 @@ def get_chart_data(component, request):
 
         if not chart_data.exists():
             return None
+
+        # "Top N": the groups with the biggest value, biggest first
+        if component.row_limit:
+            chart_data = chart_data[: component.row_limit]
 
         labels = []
         data = []
@@ -316,16 +377,13 @@ def get_chart_data(component, request):
             except Exception:
                 pass
 
-            query = urlencode(
-                {
-                    "section": section_info["section"],
-                    "apply_filter": "true",
-                    "field": group_by_field,
-                    "operator": "exact",
-                    "value": filter_value,
-                }
+            urls.append(
+                component_filter_url(
+                    section_info,
+                    conditions,
+                    [(group_by_field, "exact", filter_value)],
+                )
             )
-            urls.append(f"{section_info['url']}?{query}")
 
         return {
             "title": component.name,
@@ -351,43 +409,49 @@ def get_table_data(component, request):
     model = None
 
     module_name = component.module.model if component.module else None
-    for app_config in apps.get_app_configs():
-        try:
-            model = apps.get_model(
-                app_label=app_config.label, model_name=module_name.lower()
-            )
-            break
-        except LookupError:
-            continue
+    model = get_model_by_name(module_name)
 
     if not model:
         return None, {}
 
-    queryset = get_queryset_for_module(request.user, model)
-    conditions = component.conditions.all().order_by("sequence")
-    queryset = apply_conditions(queryset, conditions)
+    queryset = hide_pending_records(
+        get_component_queryset(request.user, model, viewable=True)
+    )
+    if component.reports:
+        queryset = apply_report_table_queryset(queryset, component.reports)
+    conditions = component.conditions.all().order_by("sequence", "pk")
+    queryset = apply_component_conditions(queryset, conditions)
+    queryset = annotate_component_virtual_fields(queryset, model, component)
 
-    date_range = request.GET.get("date_range")
-    if date_range and (
-        str(date_range) in [str(d) for d in DATE_RANGE_CHOICES]
-        or date_range == "custom"
-    ):
-        date_from = request.GET.get("date_from") if date_range == "custom" else None
-        date_to = request.GET.get("date_to") if date_range == "custom" else None
-        queryset = apply_date_range_to_queryset(
-            queryset, model, date_range, date_from=date_from, date_to=date_to
+    queryset = apply_request_date_range(queryset, model, request)
+
+    # Sorting uses the list view's own rules (sort_keys, e.g. "name:asc,date:desc").
+    sorter = HorillaListView(model=model, request=request)
+    sort_pairs = []
+    for token in request.GET.get("sort_keys", "").split(","):
+        token = token.strip()
+        if ":" in token:
+            field_name, direction = token.rsplit(":", 1)
+            sort_pairs.append((field_name.strip(), direction.strip()))
+        elif token:
+            sort_pairs.append((token, "asc"))
+    if sort_pairs:
+        queryset = sorter._apply_multi_sorting(queryset, sort_pairs)
+    elif request.GET.get("sort"):
+        queryset = sorter._apply_sorting(
+            queryset, request.GET["sort"], request.GET.get("direction", "asc")
         )
+    elif saved_sort := parse_sort(model, component.grouping_field):
+        # no column clicked: the order the component was saved with
+        field_name, direction = saved_sort
+        queryset = sorter._apply_sorting(queryset, field_name, direction)
+    queryset = queryset.order_by(*queryset.query.order_by, "id")
 
-    sort_field = request.GET.get("sort", None)
-    sort_direction = request.GET.get("direction", "asc")
-    if sort_field:
-        prefix = "-" if sort_direction == "desc" else ""
-        try:
-            queryset = queryset.order_by(f"{prefix}{sort_field}")
-        except Exception:
-            queryset = queryset.order_by("id")
-    else:
-        queryset = queryset.order_by("id")
+    if component.row_limit:
+        # The first rows in the current order (the saved one, or the column the
+        # user sorted by); the filter keeps that order
+        first_pks = list(queryset.values_list("pk", flat=True)[: component.row_limit])
+        queryset = queryset.filter(pk__in=first_pks)
 
     paginator = Paginator(queryset, 10)
     page = request.GET.get("page", 1)
@@ -396,7 +460,9 @@ def get_table_data(component, request):
     next_page = page_obj.next_page_number() if has_next else None
 
     columns = []
-    if component.columns:
+    if component.reports:
+        selected_columns = component.reports.selected_columns_list
+    elif component.columns:
         try:
             if isinstance(component.columns, str):
                 if component.columns.startswith("["):
@@ -417,7 +483,17 @@ def get_table_data(component, request):
             if field.concrete and not field.is_relation:
                 selected_columns.append(field.name)
 
+    extra_column_labels = dict(get_extra_columns(model))
     for column in selected_columns:
+        virtual_field = get_virtual_field(model, column)
+        if virtual_field is not None:
+            if virtual_field.show_in_detail:
+                columns.append((virtual_field.verbose_name, column))
+            continue
+        if column in extra_column_labels:
+            # a method of the model (a review's record), not a field
+            columns.append((str(extra_column_labels[column]), column))
+            continue
         try:
             field = model._meta.get_field(column)
             verbose_name = field.verbose_name or column.replace("_", " ").title()
@@ -438,7 +514,10 @@ def get_table_data(component, request):
                     )
                 )
 
-    query_params = request.GET.urlencode()
+    # without "page": the next page link adds its own
+    params = request.GET.copy()
+    params.pop("page", None)
+    query_params = params.urlencode()
 
     table_data_url = reverse_lazy(
         "dashboard:component_table_data",
@@ -449,16 +528,15 @@ def get_table_data(component, request):
         model=model,
         view_id=f"dashboard_component_{component.id}",
         search_url=table_data_url,
-        main_url=reverse_lazy(
-            "dashboard:dashboard_detail_view",
-            kwargs={"pk": component.dashboard_id},
-        ),
+        # sorting reloads only this table, from the component's own endpoint
+        main_url=table_data_url,
         table_width=False,
         filterset_class=getattr(model, "FilterSet", None),
         columns=columns,
     )
     list_view.request = request
     list_view.table_width = False
+    list_view.main_session_id = list_view.view_id
     list_view.bulk_select_option = True
     list_view.bulk_export_option = True
     list_view.bulk_update_option = False
@@ -466,6 +544,7 @@ def get_table_data(component, request):
     list_view.list_column_visibility = False
     list_view.table_height_as_class = "h-[300px]"
     list_view.object_list = page_obj.object_list
+    list_view.paginate_by = None
     list_view.enable_sorting = True
     list_view.has_next = has_next
     list_view.next_page = next_page
@@ -509,10 +588,12 @@ def get_table_data(component, request):
 
     context.update(
         {
-            "no_record_msg": f"No {model._meta.verbose_name_plural} found matching the specified criteria.",
+            "no_record_msg": _(
+                f"No {model._meta.verbose_name_plural} found matching the specified criteria."
+            ),
             "header_attrs": {},
             "col_attrs": col_attrs,
-            "visible_actions": [],
+            "visible_actions": get_row_actions(model),
             "custom_bulk_actions": [],
             "additional_action_button": [],
             "filter_set_class": None,

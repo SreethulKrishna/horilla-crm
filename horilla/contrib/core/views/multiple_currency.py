@@ -8,22 +8,20 @@ from functools import cached_property
 
 # Third-party imports (Django)
 from django.contrib import messages
-from django.contrib.auth.mixins import LoginRequiredMixin
-from django.db import transaction
+from django.core.cache import cache
 from django.utils.dateparse import parse_date
-from django.views import View
-from django.views.generic import TemplateView
-from django.views.generic.edit import FormView
 
+# First party imports (Horilla)
+from horilla.auth.mixins import LoginRequiredMixin
 from horilla.contrib.generics.views import (
     HorillaListView,
+    HorillaNavView,
     HorillaSingleDeleteView,
     HorillaSingleFormView,
 )
-from horilla.http import HttpResponse, HttpResponseBadRequest
+from horilla.contrib.utils.middlewares import get_active_company
+from horilla.db import transaction
 from horilla.shortcuts import render
-
-# First party imports (Horilla)
 from horilla.urls import reverse_lazy
 from horilla.utils.decorators import (
     htmx_required,
@@ -31,13 +29,29 @@ from horilla.utils.decorators import (
     permission_required_or_denied,
 )
 from horilla.utils.translation import gettext_lazy as _
+from horilla.views.generic import FormView, TemplateView, View
+from horilla.web import HttpResponseBadRequest, HxTriggerResponse, ScriptResponse
 
 # Local imports
 from ..forms import ConversionRateForm, CurrencyForm, DatedConversionRateForm
 from ..models import DatedConversionRate, MultipleCurrency
-from ..utils import fetch_exchange_rate_from_api
+from ..models.finance import currency_symbol
+from ..services.exchange_providers import get_provider_choices, get_provider_keys
+from ..services.exchange_rates import ensure_rate_baseline, refresh_company_rates
+from ..utils import fetch_exchange_rate_with_source
 
 logger = logging.getLogger(__name__)
+
+
+CLOSE_DELETE_MODALS_JS = "".join(
+    f"try{{{fn}();}}catch(e){{}}"
+    for fn in (
+        "CloseDeleteConfirmModal",
+        "closeDeleteModeModal",
+        "closeDeleteModal",
+        "closeModal",
+    )
+)
 
 
 @method_decorator(htmx_required, name="dispatch")
@@ -56,12 +70,18 @@ class CompanyMultipleCurrency(LoginRequiredMixin, TemplateView):
         Get context data for multiple currency view.
         """
         context = super().get_context_data(**kwargs)
-        company = getattr(self.request, "active_company", None)
+        company = get_active_company(self.request)
         if company:
             cmp = company
         else:
             cmp = self.request.user.company
         context["has_company"] = bool(cmp)
+        panel = self.request.headers.get(
+            "X-Currency-Panel"
+        ) or self.request.COOKIES.get("currencyPanel", "settings")
+        context["initial_panel"] = (
+            panel if panel in ("settings", "list", "dated") else "settings"
+        )
         if not cmp:
             return context
         currencies = MultipleCurrency.objects.filter(company=cmp)
@@ -69,6 +89,80 @@ class CompanyMultipleCurrency(LoginRequiredMixin, TemplateView):
         context["obj"] = obj
         context["cmp"] = cmp
         context["currencies"] = currencies
+        context["currency_count"] = currencies.count()
+        if context["initial_panel"] == "dated" and context["currency_count"] < 2:
+            context["initial_panel"] = "list"
+        if (
+            context["initial_panel"] != "settings"
+            and not cmp.activate_multiple_currencies
+        ):
+            context["initial_panel"] = "settings"
+
+        def _select(field, label, choices, help="", disabled=False):
+            return {
+                "field": field,
+                "label": label,
+                "current": str(getattr(cmp, field)),
+                "choices": [(str(v), l) for v, l in choices],
+                "help": help,
+                "disabled": disabled,
+            }
+
+        default_code = obj.currency if obj else ""
+        context["format_selects"] = [
+            _select(
+                "currency_display",
+                _("Currency Display"),
+                # Show examples for the company's own default currency
+                [
+                    ("code", f"{_('Currency Code')} ({default_code})"),
+                    (
+                        "symbol",
+                        f"{_('Currency Symbol')} ({currency_symbol(default_code)})",
+                    ),
+                ],
+                help=_("Show amounts with the currency code or its symbol."),
+            ),
+            _select(
+                "currency_symbol_position",
+                _("Currency Symbol Position"),
+                cmp.SYMBOL_POSITION_CHOICES,
+                help=_("Place the currency code or symbol before or after the amount."),
+            ),
+            _select(
+                "currency_rounding",
+                _("Rounding"),
+                cmp.ROUNDING_CHOICES,
+                help=_(
+                    "How an amount is rounded when it has more digits than the "
+                    "currency's decimal places."
+                ),
+            ),
+        ]
+        context["sel_source"] = _select(
+            "exchange_rate_source",
+            _("Rate Source"),
+            get_provider_choices(),
+            help=_(
+                "Which free service the rates are fetched from. Automatic tries the "
+                "services in order until one answers."
+            ),
+        )
+        context["sel_frequency"] = _select(
+            "rate_refresh_frequency",
+            _("Refresh Frequency"),
+            cmp.RATE_REFRESH_CHOICES,
+            help=_("How often the scheduled refresh updates the rates."),
+        )
+        context["sel_alert"] = _select(
+            "rate_change_alert_percent",
+            _("Notify When Rate Changes By More Than"),
+            [(0, _("Off"))] + [(v, f"{v} %") for v in (1, 5, 10, 20)],
+            help=_(
+                "Notify admins when a refreshed rate moves by more than this "
+                "percentage. Off means no alerts."
+            ),
+        )
         start_dates = (
             DatedConversionRate.objects.values_list("start_date", flat=True)
             .distinct()
@@ -108,21 +202,199 @@ class CompanyMultipleCurrency(LoginRequiredMixin, TemplateView):
         context["selected_start_date"] = selected_start_date
         return context
 
+    SETTING_FIELDS = {
+        "auto_update_rates": "bool",
+        "exchange_rate_source": get_provider_keys,
+        "rate_refresh_frequency": ["daily", "weekly"],
+        "rate_change_alert_percent": [0, 1, 5, 10, 20],
+        "currency_rounding": ["half_up", "half_even", "up", "down"],
+        "currency_display": ["code", "symbol"],
+        "currency_symbol_position": ["before", "after"],
+    }
+
     def post(self, request, *args, **kwargs):
         """Handle HTMX toggle for multiple currency activation"""
-        company = getattr(request, "active_company", None)
+        company = get_active_company(request)
         if company:
             cmp = company
         else:
             cmp = request.user.company
 
-        if not request.user.has_perm("core.change_company"):
+        if not request.user.has_perm("core.change_multiplecurrency"):
             return render(request, "403.html")
 
-        cmp.activate_multiple_currencies = not cmp.activate_multiple_currencies
-        cmp.save()
+        field = request.POST.get("field")
+        if field in self.SETTING_FIELDS:
+            raw_value = request.POST.get("value", "")
+            spec = self.SETTING_FIELDS[field]
+            if spec == "bool":
+                value = raw_value == "true"
+            else:
+                valid = [str(v) for v in (spec() if callable(spec) else spec)]
+                if raw_value not in valid:
+                    messages.error(request, _("Invalid value."))
+                    context = self.get_context_data(**kwargs)
+                    return render(request, self.template_name, context)
+                value = (
+                    int(raw_value)
+                    if field == "rate_change_alert_percent"
+                    else raw_value
+                )
+            setattr(cmp, field, value)
+            cmp.save(update_fields=[field])
+            messages.success(request, _("Setting updated."))
+            context = self.get_context_data(**kwargs)
+            response = render(request, self.template_name, context)
+            response.content += b"<script>$('#reloadMessagesButton').click();</script>"
+            return response
+
+        keep_history = request.POST.get("keep_history")
+        if keep_history in ("true", "false"):
+            cmp.keep_rate_history = keep_history == "true"
+            cmp.save(update_fields=["keep_rate_history"])
+            if cmp.keep_rate_history:
+                # Start the history from each currency's current rate
+                for currency in MultipleCurrency.all_objects.filter(company=cmp):
+                    ensure_rate_baseline(currency)
+                messages.success(request, _("Rate history enabled."))
+            else:
+                messages.success(request, _("Rate history disabled."))
+            context = self.get_context_data(**kwargs)
+            response = render(request, self.template_name, context)
+            response.content += b"<script>$('#reloadMessagesButton').click();</script>"
+            return response
+
+        auto_fetch = request.POST.get("auto_fetch")
+        if auto_fetch in ("true", "false"):
+            cmp.auto_fetch_exchange_rate = auto_fetch == "true"
+            cmp.save(update_fields=["auto_fetch_exchange_rate"])
+            if cmp.auto_fetch_exchange_rate:
+                messages.success(request, _("Auto fetch of exchange rates enabled."))
+            else:
+                messages.success(request, _("Auto fetch of exchange rates disabled."))
+            context = self.get_context_data(**kwargs)
+            response = render(request, self.template_name, context)
+            response.content += b"<script>$('#reloadMessagesButton').click();</script>"
+            return response
+
+        requested = request.POST.get("enable")
+        if requested in ("true", "false"):
+            enable = requested == "true"
+        else:
+            enable = not cmp.activate_multiple_currencies
+
+        if enable == cmp.activate_multiple_currencies:
+            # Another tab/user already changed it; the page is stale.
+            if enable:
+                messages.info(request, _("Multiple currency is already enabled."))
+            else:
+                messages.info(request, _("Multiple currency is already disabled."))
+        else:
+            cmp.activate_multiple_currencies = enable
+            cmp.save()
+            if enable:
+                messages.success(request, _("Multiple currency enabled successfully."))
+            else:
+                messages.success(request, _("Multiple currency disabled successfully."))
+
         context = self.get_context_data(**kwargs)
-        return render(request, self.template_name, context)
+        response = render(request, self.template_name, context)
+        response.content += b"<script>$('#reloadMessagesButton').click();</script>"
+        return response
+
+
+@method_decorator(htmx_required, name="dispatch")
+@method_decorator(
+    permission_required_or_denied("core.view_multiplecurrency"), name="dispatch"
+)
+class CurrencyNavbar(LoginRequiredMixin, HorillaNavView):
+    """
+    Navbar for the currency management tab.
+    """
+
+    nav_title = _("Currency Management")
+    nav_description = _("Set your default currency and manage exchange rates.")
+    search_url = reverse_lazy("core:currency_list_view")
+    main_url = reverse_lazy("core:multiple_currency")
+    model_name = "MultipleCurrency"
+    model_app_label = "core"
+    nav_width = False
+    one_view_only = True
+    all_view_types = False
+    filter_option = False
+    reload_option = False
+    search_option = False
+    search_push_url = False
+    enable_actions = True
+
+    @cached_property
+    def new_button(self):
+        """
+        Get the configuration for the "Add Currency" button.
+        """
+        company = get_active_company(self.request)
+        if (
+            company
+            and company.activate_multiple_currencies
+            and self.request.user.has_perm("core.add_multiplecurrency")
+        ):
+            return {
+                "url": reverse_lazy("core:add_currency"),
+                "title": _("Add"),
+                "attrs": {"id": "add-currency-btn"},
+            }
+        return None
+
+    @cached_property
+    def actions(self):
+        """
+        Menu actions for changing the default currency and managing rates.
+        """
+        user = self.request.user
+        company = get_active_company(self.request)
+        if not company or not company.activate_multiple_currencies:
+            return []
+        modal_attrs = """
+            hx-get="{url}"
+            hx-target="#modalBox"
+            hx-swap="innerHTML"
+            hx-on:click="openModal();"
+        """
+        actions = []
+        # Bulk add currencies with their conversion rates (the app's standard import)
+        if user.has_perm("core.add_multiplecurrency"):
+            actions.append(
+                {
+                    "action": _("Import"),
+                    "attrs": f"""
+                        hx-get="{reverse_lazy("core:import_data")}?single_import=true&model_name=MultipleCurrency&app_label=core"
+                        onclick="openModal()"
+                        hx-target="#modalBox"
+                        hx-swap="innerHTML"
+                    """,
+                }
+            )
+        if MultipleCurrency.objects.filter(company=company).count() < 2:
+            return actions
+        if user.has_perm("core.change_multiplecurrency"):
+            actions.append(
+                {
+                    "action": _("Change Default Currency"),
+                    "attrs": modal_attrs.format(
+                        url=reverse_lazy("core:change_default_currency_view")
+                    ),
+                }
+            )
+        if user.has_perm("core.change_multiplecurrency"):
+            actions.append(
+                {
+                    "action": _("Edit Conversion Rates"),
+                    "attrs": modal_attrs.format(
+                        url=reverse_lazy("core:conversion_rate_view")
+                    ),
+                }
+            )
+        return actions
 
 
 @method_decorator(htmx_required, name="dispatch")
@@ -141,7 +413,15 @@ class FetchExchangeRateView(LoginRequiredMixin, View):
     def get(self, request, *args, **kwargs):
         """Handle GET request to fetch exchange rate for selected currency."""
         currency_code = request.GET.get("currency")
-        company = getattr(request, "active_company", None) or request.user.company
+        company = get_active_company(request)
+
+        # Auto fetch turned off for this company: let the user type the rate
+        if not getattr(company, "auto_fetch_exchange_rate", True):
+            return render(
+                request,
+                "settings/conversion_rate_input.html",
+                {"value": "", "hint": ""},
+            )
 
         # Get the default currency for the company
         default_currency = MultipleCurrency.objects.filter(
@@ -149,11 +429,11 @@ class FetchExchangeRateView(LoginRequiredMixin, View):
         ).first()
 
         # Render conversion_rate input via template engine (value auto-escaped, XSS-safe)
-        def _conversion_input_response(value):
+        def _conversion_input_response(value, hint=""):
             return render(
                 request,
                 "settings/conversion_rate_input.html",
-                {"value": value},
+                {"value": value, "hint": hint},
             )
 
         # If currency or default not available, keep the input and let user type manually
@@ -165,10 +445,18 @@ class FetchExchangeRateView(LoginRequiredMixin, View):
             return _conversion_input_response("1.0000")
 
         # Fetch exchange rate from free API
-        rate = fetch_exchange_rate_from_api(default_currency.currency, currency_code)
+        rate, source = fetch_exchange_rate_with_source(
+            default_currency.currency,
+            currency_code,
+            getattr(company, "exchange_rate_source", "auto"),
+        )
 
         if rate:
-            return _conversion_input_response(rate)
+            return _conversion_input_response(
+                rate,
+                f"1 {default_currency.currency} = {rate} {currency_code} "
+                f"(via {source})",
+            )
 
         logger.warning(
             "Exchange rate not available for %s to %s",
@@ -176,7 +464,49 @@ class FetchExchangeRateView(LoginRequiredMixin, View):
             currency_code,
         )
         # Keep an empty input so the user can manually enter the rate
-        return _conversion_input_response("")
+        return _conversion_input_response(
+            "",
+            _(
+                "Could not fetch the rate for 1 %(base)s to %(target)s. Please enter it manually."
+            )
+            % {"base": default_currency.currency, "target": currency_code},
+        )
+
+
+@method_decorator(htmx_required, name="dispatch")
+@method_decorator(
+    permission_required_or_denied(
+        "core.change_multiplecurrency",
+    ),
+    name="dispatch",
+)
+class RefreshExchangeRatesView(LoginRequiredMixin, View):
+    """Fetch fresh rates for all currencies of the company right now."""
+
+    def post(self, request, *args, **kwargs):
+        """Refresh the rates and reload the currency tab."""
+        company = get_active_company(request)
+        if not company or not company.activate_multiple_currencies:
+            messages.error(request, _("Multiple currencies are disabled."))
+        elif not company.auto_fetch_exchange_rate:
+            messages.error(request, _("Turn on Auto Fetch Exchange Rate first."))
+        elif not cache.add(f"core:refresh_rates_cooldown:{company.pk}", 1, 60):
+            # One refresh per minute per company: protects the rate services
+            messages.warning(
+                request,
+                _("Rates were just refreshed. Please wait a minute and try again."),
+            )
+        else:
+            updated, source = refresh_company_rates(company)
+            if source is None:
+                messages.error(request, _("Could not fetch exchange rates right now."))
+            else:
+                messages.success(
+                    request,
+                    _("%(n)s rate(s) updated via %(src)s.")
+                    % {"n": updated, "src": source},
+                )
+        return ScriptResponse(msgs=True, extra="$('#tab-currency-view').click();")
 
 
 @method_decorator(htmx_required, name="dispatch")
@@ -191,13 +521,24 @@ class CurrencyListView(LoginRequiredMixin, HorillaListView):
 
     model = MultipleCurrency
     view_id = "currency-list-view"
-    table_width = False
     table_auto = True
     bulk_select_option = False
-    table_height_as_class = "h-[calc(_100vh_-_410px_)]"
     search_url = reverse_lazy("core:currency_list_view")
     main_url = reverse_lazy("core:currency_list_view")
     enable_sorting = False
+    list_column_visibility = False
+
+    @cached_property
+    def no_record_add_button(self):
+        """
+        Get the configuration for the "Add" button when no record exist.
+        """
+        if self.request.user.has_perm("core.add_multiplecurrency"):
+            return {
+                "url": f"""{reverse_lazy("core:add_currency")}?new=true""",
+                "attrs": 'id="currency-create"',
+            }
+        return None
 
     def get_queryset(self):
         queryset = super().get_queryset()
@@ -217,7 +558,6 @@ class CurrencyListView(LoginRequiredMixin, HorillaListView):
             (_("Currency Code"), "get_currency_code"),
             "currency",
             (instance._meta.get_field("is_default").verbose_name, "is_default_col"),
-            "format",
             "conversion_rate",
             "is_active",
             "decimal_places",
@@ -257,7 +597,7 @@ class CurrencyListView(LoginRequiredMixin, HorillaListView):
 @method_decorator(htmx_required, name="dispatch")
 @method_decorator(
     permission_required_or_denied(
-        ["core.change_multiplecurrency", "core.change_company"],
+        "core.change_multiplecurrency",
         modal=True,
     ),
     name="dispatch",
@@ -274,7 +614,7 @@ class ChangeDefaultCurrencyView(LoginRequiredMixin, View):
             return HttpResponseBadRequest("Currency ID is required.")
 
         try:
-            company = getattr(request, "active_company", None) or request.user.company
+            company = get_active_company(request)
             new_default_currency = MultipleCurrency.objects.get(
                 id=currency_id, company=company
             )
@@ -284,9 +624,10 @@ class ChangeDefaultCurrencyView(LoginRequiredMixin, View):
                 ).first()
 
                 if current_default and current_default.id == new_default_currency.id:
-                    messages.info(request, "Currency is already the default.")
-                    return HttpResponse(
-                        "<script>htmx.trigger('#tab-currency-view','click')</script>"
+                    messages.info(request, _("Currency is already the default."))
+                    return HxTriggerResponse(
+                        id="tab-currency-view",
+                        extra="$('#reloadMessagesButton').click();",
                     )
 
                 original_new_default_rate = (
@@ -306,6 +647,7 @@ class ChangeDefaultCurrencyView(LoginRequiredMixin, View):
                 MultipleCurrency.objects.bulk_update(
                     currencies_to_update, ["conversion_rate", "is_default"]
                 )
+                MultipleCurrency.invalidate_default_currency_cache(company.pk)
 
                 new_default_dated_rates = {}
                 existing_dated_rates = DatedConversionRate.objects.filter(
@@ -373,9 +715,10 @@ class ChangeDefaultCurrencyView(LoginRequiredMixin, View):
                 company.currency = new_default_currency.currency
                 company.save()
 
-            messages.success(request, "Default currency changed successfully.")
-            return HttpResponse(
-                "<script>htmx.trigger('#tab-currency-view','click')</script>"
+            messages.success(request, _("Default currency changed successfully."))
+            return HxTriggerResponse(
+                id="tab-currency-view",
+                extra="$('#reloadMessagesButton').click();",
             )
 
         except MultipleCurrency.DoesNotExist:
@@ -383,16 +726,16 @@ class ChangeDefaultCurrencyView(LoginRequiredMixin, View):
                 self.request,
                 "Invalid currency ID or currency doesn't belong to your company.",
             )
-            return HttpResponse("<script>$('#reloadButton').click();</script>")
+            return ScriptResponse(reload=True)
         except ValueError as e:
             messages.error(self.request, f"Failed to update conversion rates: {e}")
-            return HttpResponse("<script>$('#reloadButton').click();</script>")
+            return ScriptResponse(reload=True)
 
 
 @method_decorator(htmx_required, name="dispatch")
 @method_decorator(
     permission_required_or_denied(
-        ["core.change_multiplecurrency", "core.change_company"],
+        "core.change_multiplecurrency",
         modal=True,
     ),
     name="dispatch",
@@ -410,16 +753,14 @@ class ChangeDefaultCurrencyFormView(LoginRequiredMixin, FormView):
     def get_form_kwargs(self):
         """Pass the current company to the form."""
         kwargs = super().get_form_kwargs()
-        company = getattr(self.request, "active_company", None)
+        company = get_active_company(self.request)
         kwargs["company"] = company if company else self.request.user.company
         return kwargs
 
     def form_valid(self, form):
         """Handle the form submission to update the default currency and conversion rates."""
         currency = form.cleaned_data["currency"]
-        company = (
-            getattr(self.request, "active_company", None) or self.request.user.company
-        )
+        company = get_active_company(self.request)
 
         try:
             new_default_currency = MultipleCurrency.objects.get(
@@ -432,9 +773,10 @@ class ChangeDefaultCurrencyFormView(LoginRequiredMixin, FormView):
                 ).first()
 
                 if current_default and current_default.id == new_default_currency.id:
-                    messages.info(self.request, "Currency is already the default.")
-                    return HttpResponse(
-                        "<script>htmx.trigger('#tab-currency-view','click');closeModal();</script>"
+                    messages.info(self.request, _("Currency is already the default."))
+                    return ScriptResponse(
+                        extra="htmx.trigger('#tab-currency-view','click');",
+                        close=True,
                     )
 
                 original_new_default_rate = (
@@ -454,6 +796,7 @@ class ChangeDefaultCurrencyFormView(LoginRequiredMixin, FormView):
                 MultipleCurrency.objects.bulk_update(
                     currencies_to_update, ["conversion_rate", "is_default"]
                 )
+                MultipleCurrency.invalidate_default_currency_cache(company.pk)
 
                 new_default_dated_rates = {}
                 existing_dated_rates = DatedConversionRate.objects.filter(
@@ -522,9 +865,9 @@ class ChangeDefaultCurrencyFormView(LoginRequiredMixin, FormView):
 
                 company.currency = new_default_currency.currency
                 company.save()
-            messages.success(self.request, "Default currency changed successfully.")
-            return HttpResponse(
-                "<script>htmx.trigger('#tab-currency-view','click');closeModal();</script>"
+            messages.success(self.request, _("Default currency changed successfully."))
+            return ScriptResponse(
+                extra="htmx.trigger('#tab-currency-view','click');", close=True
             )
 
         except MultipleCurrency.DoesNotExist:
@@ -542,9 +885,7 @@ class ChangeDefaultCurrencyFormView(LoginRequiredMixin, FormView):
     def get_context_data(self, **kwargs):
         """Provide context data for the template."""
         context = super().get_context_data(**kwargs)
-        company = (
-            getattr(self.request, "active_company", None) or self.request.user.company
-        )
+        company = get_active_company(self.request)
         currencies = MultipleCurrency.objects.filter(company=company)
         context["currencies"] = currencies.filter(is_default=False)
         context["current_currency"] = currencies.filter(is_default=True).first()
@@ -565,12 +906,12 @@ class AddCurrencyView(LoginRequiredMixin, HorillaSingleFormView):
     """
 
     model = MultipleCurrency
-    form_title = _("Add Currency")
+    form_title = _("Create Currency")
     modal_height = False
-    fields = ["currency", "conversion_rate", "decimal_places", "format", "company"]
+    fields = ["currency", "conversion_rate", "decimal_places", "company"]
     hidden_fields = ["company"]
-    return_response = HttpResponse(
-        "<script>closeModal();$('#tab-currency-view').click();</script>"
+    return_response = ScriptResponse(
+        close=True, extra="$('#tab-currency-view').click();"
     )
 
     def dispatch(self, request, *args, **kwargs):
@@ -578,17 +919,35 @@ class AddCurrencyView(LoginRequiredMixin, HorillaSingleFormView):
         Adjust fields based on whether editing or adding a currency before form creation.
         """
         pk = self.kwargs.get("pk") or self.request.GET.get("id")
+        if pk and not MultipleCurrency.all_objects.filter(pk=pk).exists():
+            messages.error(
+                request,
+                _("%(model)s matching query does not exist.")
+                % {"model": MultipleCurrency._meta.verbose_name},
+            )
+            return ScriptResponse(
+                msgs=True, close=True, extra="$('#tab-currency-view').click();"
+            )
+        if not pk:
+            company = get_active_company(request)
+            if not company or not company.activate_multiple_currencies:
+                messages.error(
+                    request, _("Multiple currencies are disabled for this company.")
+                )
+                return ScriptResponse(
+                    msgs=True, close=True, extra="$('#tab-currency-view').click();"
+                )
         if pk:
             is_default = MultipleCurrency.objects.filter(
                 pk=pk, is_default=True
             ).exists()
             if is_default:
-                self.fields = ["decimal_places", "format", "company"]
-                self.full_width_fields = ["decimal_places", "format"]
+                self.fields = ["decimal_places", "company"]
+                self.full_width_fields = ["decimal_places"]
             else:
-                self.fields = ["conversion_rate", "decimal_places", "format", "company"]
-                self.full_width_fields = ["format"]
-            self.form_title = _("Edit Currency Information")
+                self.fields = ["conversion_rate", "decimal_places", "company"]
+                self.full_width_fields = []
+            self.form_title = _("Update Currency")
         return super().dispatch(request, *args, **kwargs)
 
     def get_form(self, form_class=None):
@@ -599,7 +958,19 @@ class AddCurrencyView(LoginRequiredMixin, HorillaSingleFormView):
         pk = self.kwargs.get("pk") or self.request.GET.get("id")
 
         # Only add HTMX attributes when adding a new currency (not editing)
-        if not pk and "currency" in form.fields and "conversion_rate" in form.fields:
+        company = get_active_company(self.request)
+        auto_fetch = getattr(company, "auto_fetch_exchange_rate", True)
+        if not auto_fetch and "conversion_rate" in form.fields:
+            # Don't mention automatic fetching when it is turned off
+            form.fields["conversion_rate"].help_text = _(
+                "Conversion rate from default currency."
+            )
+        if (
+            auto_fetch
+            and not pk
+            and "currency" in form.fields
+            and "conversion_rate" in form.fields
+        ):
             # Attach HTMX behavior to currency field
             form.fields["currency"].widget.attrs.update(
                 {
@@ -623,7 +994,7 @@ class AddCurrencyView(LoginRequiredMixin, HorillaSingleFormView):
     def get_initial(self):
         """Set initial company from request active_company or user company."""
         initial = super().get_initial()
-        initial["company"] = getattr(self.request, "active_company", None)
+        initial["company"] = get_active_company(self.request)
         if not initial["company"]:
             initial["company"] = self.request.user.company
         return initial
@@ -654,13 +1025,13 @@ class ConversionRateFormView(LoginRequiredMixin, FormView):
     def get_form_kwargs(self):
         """Pass current company to the conversion rate form."""
         kwargs = super().get_form_kwargs()
-        company = getattr(self.request, "active_company", None)
+        company = get_active_company(self.request)
         kwargs["company"] = company if company else self.request.user.company
         return kwargs
 
     def form_valid(self, form):
         """Update default currency and conversion rates; return tab trigger script."""
-        company = getattr(self.request, "active_company", None)
+        company = get_active_company(self.request)
         new_default = form.cleaned_data.get("new_default_currency")
 
         if new_default:
@@ -686,8 +1057,8 @@ class ConversionRateFormView(LoginRequiredMixin, FormView):
             company.currency = current_default.currency
             company.save()
 
-        return HttpResponse(
-            "<script>htmx.trigger('#tab-currency-view','click');closeModal();</script>"
+        return ScriptResponse(
+            extra="htmx.trigger('#tab-currency-view','click');", close=True
         )
 
     def form_invalid(self, form):
@@ -697,7 +1068,7 @@ class ConversionRateFormView(LoginRequiredMixin, FormView):
     def get_context_data(self, **kwargs):
         """Add current_default and other_currencies for the company to context."""
         context = super().get_context_data(**kwargs)
-        company = getattr(self.request, "active_company", None)
+        company = get_active_company(self.request)
         if company:
             context["current_default"] = MultipleCurrency.objects.filter(
                 company=company, is_default=True
@@ -710,7 +1081,7 @@ class ConversionRateFormView(LoginRequiredMixin, FormView):
 
 @method_decorator(htmx_required, name="dispatch")
 @method_decorator(
-    permission_required_or_denied("core.add_datedconversionrate", modal=True),
+    permission_required_or_denied("core.change_multiplecurrency", modal=True),
     name="dispatch",
 )
 class DatedConversionRateFormView(LoginRequiredMixin, FormView):
@@ -725,15 +1096,13 @@ class DatedConversionRateFormView(LoginRequiredMixin, FormView):
     def get_form_kwargs(self):
         """Pass current company to the dated conversion rate form."""
         kwargs = super().get_form_kwargs()
-        company = getattr(self.request, "active_company", None)
+        company = get_active_company(self.request)
         kwargs["company"] = company if company else self.request.user.company
         return kwargs
 
     def form_valid(self, form):
         """Create DatedConversionRate for each non-default currency; return tab trigger script."""
-        company = (
-            getattr(self.request, "active_company", None) or self.request.user.company
-        )
+        company = get_active_company(self.request)
         start_date = form.cleaned_data["start_date"]
 
         # Save dated conversion rates for each non-default currency
@@ -754,9 +1123,7 @@ class DatedConversionRateFormView(LoginRequiredMixin, FormView):
                     updated_by=self.request.user,
                 )
 
-        return HttpResponse(
-            "<script>closeModal();$('#reloadCurrencyButton').click();</script>"
-        )
+        return ScriptResponse(close=True, extra="$('#tab-currency-view').click();")
 
     def form_invalid(self, form):
         """Re-render dated conversion rate form with validation errors."""
@@ -765,9 +1132,7 @@ class DatedConversionRateFormView(LoginRequiredMixin, FormView):
     def get_context_data(self, **kwargs):
         """Add current_default and other_currencies for the company to context."""
         context = super().get_context_data(**kwargs)
-        company = (
-            getattr(self.request, "active_company", None) or self.request.user.company
-        )
+        company = get_active_company(self.request)
         context["current_default"] = MultipleCurrency.objects.filter(
             company=company, is_default=True
         ).first()
@@ -782,7 +1147,7 @@ class DatedConversionRateFormView(LoginRequiredMixin, FormView):
 
 @method_decorator(htmx_required, name="dispatch")
 @method_decorator(
-    permission_required_or_denied("core.view_datedconversionrate"),
+    permission_required_or_denied("core.view_multiplecurrency"),
     name="dispatch",
 )
 class DatedCurrencyListView(LoginRequiredMixin, HorillaListView):
@@ -791,8 +1156,10 @@ class DatedCurrencyListView(LoginRequiredMixin, HorillaListView):
     """
 
     model = DatedConversionRate
+    # Dated rates follow the Multiple Currency permissions (the page is already
+    # gated above), so no separate view filter on the rate model.
+    owner_filtration = False
     view_id = "dated-currency-list-view"
-    table_width = False
     bulk_select_option = False
     search_url = reverse_lazy("core:dated_currency_list_view")
     main_url = reverse_lazy("core:dated_currency_list_view")
@@ -815,7 +1182,36 @@ class DatedCurrencyListView(LoginRequiredMixin, HorillaListView):
                 instance._meta.get_field("conversion_rate").verbose_name,
                 "conversion_rate",
             ),
+            (instance._meta.get_field("source").verbose_name, "get_source_display"),
         ]
+
+    actions = [
+        {
+            "action": "Edit",
+            "src": "assets/icons/edit.svg",
+            "img_class": "w-4 h-4 flex gap-4",
+            "permission": "core.change_multiplecurrency",
+            "attrs": """
+                        hx-get="{get_edit_url}"
+                        hx-target="#modalBox"
+                        hx-swap="innerHTML"
+                        onclick="openModal()"
+                        """,
+        },
+        {
+            "action": "Delete",
+            "src": "assets/icons/a4.svg",
+            "img_class": "w-4 h-4",
+            "permission": "core.change_multiplecurrency",
+            "attrs": """
+                            hx-post="{get_delete_url}"
+                            hx-target="#modalBox"
+                            hx-swap="innerHTML"
+                            hx-trigger="click"
+                            onclick="openModal()"
+                            """,
+        },
+    ]
 
     def get_queryset(self):
         """
@@ -850,15 +1246,135 @@ class CurrencyDeleteView(LoginRequiredMixin, HorillaSingleDeleteView):
     def delete(self, request, *args, **kwargs):
         self.object = self.get_object()
         if self.object.is_default:
-            messages.error(self.request, "Default Currency can not delete")
-            response = HttpResponse(
-                "<script>$('#reloadCurrencyButton').click();closeModal();</script>"
+            messages.error(self.request, _("Default Currency can not delete"))
+            response = ScriptResponse(
+                extra="$('#reloadCurrencyButton').click();", close=True
             )
             response["HX-Retarget"] = "#currency-list-view"
             return response
         return super().delete(request, *args, **kwargs)
 
+    def get(self, request, *args, **kwargs):
+        """If the record is already gone, just refresh the currency section."""
+        if not MultipleCurrency.all_objects.filter(pk=kwargs.get("pk")).exists():
+            messages.error(
+                request,
+                _("%(model)s matching query does not exist.")
+                % {"model": MultipleCurrency._meta.verbose_name},
+            )
+            return self.get_post_delete_response()
+        return super().get(request, *args, **kwargs)
+
+    def post(self, request, *args, **kwargs):
+        """If the record is already gone, just refresh the currency section."""
+        if not MultipleCurrency.all_objects.filter(pk=kwargs.get("pk")).exists():
+            messages.error(
+                request,
+                _("%(model)s matching query does not exist.")
+                % {"model": MultipleCurrency._meta.verbose_name},
+            )
+            return self.get_post_delete_response()
+        return super().post(request, *args, **kwargs)
+
     def get_post_delete_response(self):
-        return HttpResponse(
-            "<script>$('#reloadCurrencyButton').click();closeDeleteModeModal();</script>"
+        # Some delete confirmations post with hx-swap="none", which would drop
+        # this body; retarget so the script runs, then reload the tab like Add.
+        response = ScriptResponse(
+            msgs=True,
+            close=True,
+            extra="$('#tab-currency-view').click();" + CLOSE_DELETE_MODALS_JS,
         )
+        response["HX-Retarget"] = "#modalBox"
+        response["HX-Reswap"] = "innerHTML"
+        return response
+
+
+@method_decorator(htmx_required, name="dispatch")
+@method_decorator(
+    permission_required_or_denied("core.change_multiplecurrency", modal=True),
+    name="dispatch",
+)
+class DatedConversionRateEditView(LoginRequiredMixin, HorillaSingleFormView):
+    """
+    View to edit the conversion rate of a dated exchange rate.
+    """
+
+    model = DatedConversionRate
+    permission_required = "core.change_multiplecurrency"
+    form_title = _("Update Dated Conversion Rate")
+    modal_height = False
+    fields = ["conversion_rate", "company"]
+    hidden_fields = ["company"]
+    full_width_fields = ["conversion_rate"]
+    return_response = ScriptResponse(
+        close=True, extra="$('#tab-currency-view').click();"
+    )
+
+    def dispatch(self, request, *args, **kwargs):
+        """If the rate is already gone, close the modal and refresh."""
+        pk = kwargs.get("pk")
+        if pk and not DatedConversionRate.all_objects.filter(pk=pk).exists():
+            messages.error(
+                request,
+                _("%(model)s matching query does not exist.")
+                % {"model": DatedConversionRate._meta.verbose_name},
+            )
+            return ScriptResponse(
+                msgs=True, close=True, extra="$('#tab-currency-view').click();"
+            )
+        return super().dispatch(request, *args, **kwargs)
+
+    @cached_property
+    def form_url(self):
+        """Form URL for editing the dated conversion rate."""
+        return reverse_lazy(
+            "core:edit_dated_conversion_rate", kwargs={"pk": self.kwargs.get("pk")}
+        )
+
+
+@method_decorator(htmx_required, name="dispatch")
+@method_decorator(
+    permission_required_or_denied("core.change_multiplecurrency", modal=True),
+    name="dispatch",
+)
+class DatedConversionRateDeleteView(LoginRequiredMixin, HorillaSingleDeleteView):
+    """
+    HTMX endpoint to delete a dated conversion rate.
+    """
+
+    model = DatedConversionRate
+    # Gated by core.change_multiplecurrency above, not a rate-model permission.
+    check_delete_permission = False
+
+    def get(self, request, *args, **kwargs):
+        """If the rate is already gone, just refresh the list."""
+        if not DatedConversionRate.all_objects.filter(pk=kwargs.get("pk")).exists():
+            messages.error(
+                request,
+                _("%(model)s matching query does not exist.")
+                % {"model": DatedConversionRate._meta.verbose_name},
+            )
+            return self.get_post_delete_response()
+        return super().get(request, *args, **kwargs)
+
+    def post(self, request, *args, **kwargs):
+        """If the rate is already gone, just refresh the list."""
+        if not DatedConversionRate.all_objects.filter(pk=kwargs.get("pk")).exists():
+            messages.error(
+                request,
+                _("%(model)s matching query does not exist.")
+                % {"model": DatedConversionRate._meta.verbose_name},
+            )
+            return self.get_post_delete_response()
+        return super().post(request, *args, **kwargs)
+
+    def get_post_delete_response(self):
+        response = ScriptResponse(
+            msgs=True,
+            close=True,
+            extra="$('#tab-currency-view').click();" + CLOSE_DELETE_MODALS_JS,
+        )
+        # Keep the body from being dropped by hx-swap="none" confirmations
+        response["HX-Retarget"] = "#modalBox"
+        response["HX-Reswap"] = "innerHTML"
+        return response

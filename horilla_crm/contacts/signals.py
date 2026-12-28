@@ -4,16 +4,16 @@
 import threading
 
 # Third-party imports (Django)
-from django.db.models.signals import post_save
 from django.dispatch import receiver
 
-# First-party / Horilla imports
+# First party imports (Horilla)
 from horilla.apps import apps
 from horilla.auth.models import User
 from horilla.contrib.keys.models import ShortcutKey
 from horilla.contrib.keys.utils import resolve_page_url
+from horilla.db.models.signals import post_save
 
-# First-party / Horilla apps
+# Local imports
 from horilla_crm.contacts.models import Contact, ContactAccountRelationship
 
 _thread_locals = threading.local()

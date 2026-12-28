@@ -1,0 +1,44 @@
+<div class="p-5">
+    <h2 class="text-md font-semibold mb-2">{{ action.label }}</h2>
+    <p class="text-sm text-gray-600 mb-4">
+        {% blocktrans trimmed with label=action.label sender=incoming_mail.sender_name|default:incoming_mail.sender_email email=incoming_mail.sender_email %}
+            "{{ label }}" will be run for <strong>{{ sender }}</strong> ({{ email }}).
+        {% endblocktrans %}
+        <br>
+        {% trans "Are you sure you want to proceed ?" %}
+    </p>
+    {% if warning %}
+        <div class="mb-4 p-3 bg-yellow-50 border border-[#f3edb0] rounded-lg text-xs text-yellow-800">
+            {{ warning|safe }}
+        </div>
+    {% endif %}
+    <form
+        hx-post="{{ request.path }}"
+        hx-target="#modalBox"
+        hx-swap="innerHTML"
+    >
+        {% csrf_token %}
+        {% if form %}
+            <div class="space-y-3 mb-4">
+                {% error_box form.non_field_errors size="sm" extra_attr="data-form-error" %}
+                {% for field in form.visible_fields %}
+                    <div>
+                        <label
+                            for="{{ field.id_for_label }}"
+                            class="block text-sm font-medium text-gray-700 mb-1"
+                        >{{ field.label }}</label>
+                        <div>{{ field }}</div>
+                        {% if field.help_text %}
+                            <p class="text-xs text-gray-500 mt-1">{{ field.help_text }}</p>
+                        {% endif %}
+                        {% error_box field.errors extra_attr="data-field-error" %}
+                    </div>
+                {% endfor %}
+            </div>
+        {% endif %}
+        <div class="flex justify-end gap-2">
+            {% btn _("Cancel") variant="outline" sizing="text-sm px-6 py-2" type="button" onclick="closeModal()" %}
+            {% btn _("Confirm") sizing="text-sm px-6 py-2" type="submit" %}
+        </div>
+    </form>
+</div>

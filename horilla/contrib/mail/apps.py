@@ -26,8 +26,9 @@ class MailConfig(AppLauncher):
     auto_import_modules = [
         "registration",
         "signals",
-        "scheduler",
         "menu",
+        "onboarding",
+        "view_extensions",
     ]
 
     celery_schedule_module = "celery_schedules"

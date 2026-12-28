@@ -11,6 +11,32 @@ from horilla.db.models import ForeignKey, OneToOneField, Q
 from .models import DuplicateRule
 
 
+def _to_comparable(value):
+    """Best-effort conversion of a raw value to something orderable (number or date/datetime).
+
+    Falls back to None (rather than raw strings) when the value can't be
+    reasonably compared, so gt/gte/lt/lte/between conditions are skipped
+    instead of producing misleading lexicographic string comparisons.
+    """
+    if value is None or value == "":
+        return None
+    if isinstance(value, (int, float)):
+        return value
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        pass
+    try:
+        from django.utils.dateparse import parse_date, parse_datetime
+
+        parsed = parse_datetime(str(value)) or parse_date(str(value))
+        if parsed:
+            return parsed
+    except Exception:
+        pass
+    return None
+
+
 def check_duplicates(instance, is_edit=False):
     """
     Check for potential duplicates based on duplicate rules.
@@ -64,7 +90,9 @@ def check_duplicates(instance, is_edit=False):
         }
 
     # Get duplicate rules for this content type
-    duplicate_rules = DuplicateRule.objects.filter(content_type=content_type)
+    duplicate_rules = DuplicateRule.objects.filter(
+        content_type=content_type, is_active=True
+    )
 
     if not duplicate_rules.exists():
         return {
@@ -121,7 +149,7 @@ def check_duplicates(instance, is_edit=False):
                 "duplicate_rule": duplicate_rule,
                 "duplicate_records": duplicate_records,
                 "alert_title": duplicate_rule.alert_title,
-                "alert_message": duplicate_rule.alert_message,
+                "alert_message": duplicate_rule.get_alert_message(is_edit=is_edit),
                 "show_duplicate_records": duplicate_rule.show_duplicate_records,
                 "action": action,  # 'allow' or 'block'
             }
@@ -156,7 +184,21 @@ def evaluate_rule_conditions(duplicate_rule, instance):
         logical_operator = condition.logical_operator
 
         try:
-            field_value = getattr(instance, field_name, None)
+            from horilla.contrib.generics.forms.condition_fields import (
+                get_condition_field_extension,
+                get_condition_field_value,
+            )
+
+            if get_condition_field_extension(field_name):
+                # Fields contributed by other apps (e.g. custom fields)
+                field_value = get_condition_field_value(field_name, instance)
+            else:
+                from horilla.contrib.generics.related_fields import (
+                    resolve_instance_path,
+                )
+
+                target, leaf = resolve_instance_path(instance, field_name)
+                field_value = getattr(target, leaf, None)
             if field_value is None:
                 field_value = ""
 
@@ -164,24 +206,43 @@ def evaluate_rule_conditions(duplicate_rule, instance):
             field_value_str = str(field_value)
             value_str = str(value) if value else ""
 
-            # Evaluate condition
             condition_result = False
-            if operator == "equals":
+            if operator in ("equals", "exact"):
                 condition_result = field_value_str.lower() == value_str.lower()
-            elif operator == "not_equals":
+            elif operator in ("not_equals", "ne"):
                 condition_result = field_value_str.lower() != value_str.lower()
-            elif operator == "contains":
+            elif operator in ("contains", "icontains"):
                 condition_result = value_str.lower() in field_value_str.lower()
             elif operator == "not_contains":
                 condition_result = value_str.lower() not in field_value_str.lower()
-            elif operator == "starts_with":
+            elif operator in ("starts_with", "istartswith"):
                 condition_result = field_value_str.lower().startswith(value_str.lower())
-            elif operator == "ends_with":
+            elif operator in ("ends_with", "iendswith"):
                 condition_result = field_value_str.lower().endswith(value_str.lower())
-            elif operator == "empty":
+            elif operator in ("empty", "isnull"):
                 condition_result = not field_value or field_value_str.strip() == ""
-            elif operator == "not_empty":
+            elif operator in ("not_empty", "isnotnull"):
                 condition_result = bool(field_value) and field_value_str.strip() != ""
+            elif operator in ("gt", "gte", "lt", "lte"):
+                left = _to_comparable(field_value)
+                right = _to_comparable(value)
+                if left is not None and right is not None:
+                    if operator == "gt":
+                        condition_result = left > right
+                    elif operator == "gte":
+                        condition_result = left >= right
+                    elif operator == "lt":
+                        condition_result = left < right
+                    elif operator == "lte":
+                        condition_result = left <= right
+            elif operator == "between":
+                bounds = [b.strip() for b in value_str.split(",")]
+                if len(bounds) == 2:
+                    left = _to_comparable(field_value)
+                    low = _to_comparable(bounds[0])
+                    high = _to_comparable(bounds[1])
+                    if left is not None and low is not None and high is not None:
+                        condition_result = low <= left <= high
 
             # Combine with previous result
             if result is None:

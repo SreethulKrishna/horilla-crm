@@ -1,6 +1,4 @@
-{% load static i18n horilla_tags %}
-
-<div class="fixed inset-y-0 left-0 w-auto bg-white border-r border-r-primary-100 z-40">
+<div class="fixed inset-y-0 {% if LANGUAGE_BIDI %}right-0 border-l border-l-primary-100{% else %}left-0 border-r border-r-primary-100{% endif %} w-[5rem] bg-white z-40">
     <div class="p-4">
         <div class="flex items-center justify-center gap-2 mb-8">
             <img src="{% static LOGO_PATH %}" alt="{% trans 'Logo' %}" class="w-8 h-8">
@@ -11,17 +9,41 @@
                 {% has_section_perm_url request.user item.section as perm_url %}
                 {% if perm_url %}
                     <a
-                        href="{{ perm_url }}?section={{ item.section }}"
+                        href="{{ item.url|default:perm_url }}?section={{ item.section }}"
                         class="nav-link"
                         id="{{ item.section }}"
                         title="{{ item.name }}"
                         aria-label="{{ item.name }}"
-                        data-tooltip-placement="right"
+                        data-tooltip-placement="{% if LANGUAGE_BIDI %}left{% else %}right{% endif %}"
+                        {% for attr, value in item.attrs.items %}
+                            {{ attr }}="{{ value }}"
+                        {% endfor %}
                     >
-                        <img src="{% static item.icon %}" alt="" class="w-5 h-5">
+                        <span
+                            class="nav-link-icon w-5 h-5"
+                            style="--icon-url: url('{% static item.icon %}')"
+                        ></span>
+                        <span class="nav-link-label">{{ item.name }}</span>
                     </a>
                 {% endif %}
             {% endfor %}
+            {% has_perm "core.can_view_horilla_settings" as view_global_settings %}
+            {% if view_global_settings %}
+                <a
+                    href="{% url 'core:settings_view' %}"
+                    class="nav-link"
+                    id="settings"
+                    title="{% trans 'Settings' %}"
+                    aria-label="{% trans 'Settings' %}"
+                    data-tooltip-placement="{% if LANGUAGE_BIDI %}left{% else %}right{% endif %}"
+                >
+                    <span
+                        class="nav-link-icon w-5 h-5"
+                        style="--icon-url: url('{% static 'assets/icons/settings.svg' %}')"
+                    ></span>
+                    <span class="nav-link-label">{% trans "Settings" %}</span>
+                </a>
+            {% endif %}
         </nav>
     </div>
     {% if floating_menu %}
@@ -31,7 +53,7 @@
                 name="floating-menu"
                 title="{% trans 'Quick actions' %}"
                 aria-label="{% trans 'Quick actions' %}"
-                data-tooltip-placement="right"
+                data-tooltip-placement="{% if LANGUAGE_BIDI %}left{% else %}right{% endif %}"
             >
             <span class="plus-icon bg-primary-600">
                 <span class="fa fa-plus" aria-hidden="true"></span>
@@ -46,7 +68,7 @@
                         class="bg-primary-600"
                         title="{{ menu.title }}"
                         aria-label="{{ menu.title }}"
-                        data-tooltip-placement="right"
+                        data-tooltip-placement="{% if LANGUAGE_BIDI %}left{% else %}right{% endif %}"
                         role="button"
                         tabindex="0"
                     >

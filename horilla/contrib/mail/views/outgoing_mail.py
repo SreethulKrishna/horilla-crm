@@ -8,12 +8,11 @@ from functools import cached_property
 
 # Third-party imports (Django)
 from django.contrib import messages
-from django.contrib.auth.mixins import LoginRequiredMixin
 from django.core.mail import EmailMultiAlternatives
 from django.template.loader import render_to_string
-from django.utils.html import strip_tags
-from django.views.generic import FormView, TemplateView
 
+# First party imports (Horilla)
+from horilla.auth.mixins import LoginRequiredMixin
 from horilla.contrib.generics.views import (
     HorillaListView,
     HorillaNavView,
@@ -21,17 +20,18 @@ from horilla.contrib.generics.views import (
     HorillaSingleFormView,
     HorillaView,
 )
-from horilla.contrib.utils.middlewares import _thread_local
-
-# First party imports (Horilla)
-from horilla.http import HttpResponse
+from horilla.contrib.utils.middlewares import _thread_local, get_active_company
+from horilla.shortcuts import get_object_or_404
 from horilla.urls import reverse_lazy
 from horilla.utils.decorators import (
     htmx_required,
     method_decorator,
     permission_required_or_denied,
 )
+from horilla.utils.html import strip_tags
 from horilla.utils.translation import gettext_lazy as _
+from horilla.views.generic import FormView, TemplateView
+from horilla.web import HttpResponse, ScriptResponse
 
 from ..backends import HorillaDefaultMailBackend
 
@@ -39,10 +39,13 @@ from ..backends import HorillaDefaultMailBackend
 from ..filters import HorillaMailServerFilter
 from ..forms import DynamicMailTestForm, HorillaMailConfigurationForm
 from ..models import HorillaMailConfiguration
+from .server_actions import MAIL_SERVER_ACTIONS
 
 
 @method_decorator(
-    permission_required_or_denied(["mail.view_horillamailconfiguration"]),
+    permission_required_or_denied(
+        ["mail.view_horillamailconfiguration"], wrapper_id="mail-server-view"
+    ),
     name="dispatch",
 )
 class MailServerView(LoginRequiredMixin, HorillaView):
@@ -50,7 +53,8 @@ class MailServerView(LoginRequiredMixin, HorillaView):
     TemplateView for mail server page.
     """
 
-    template_name = "mail_server_view.html"
+    template_name = "settings/settings_list_shell.html"
+    view_id = "mail-server-view"
     nav_url = reverse_lazy("mail:mail_server_navbar_view")
     list_url = reverse_lazy("mail:mail_server_list_view")
 
@@ -66,10 +70,11 @@ class MailServerNavbar(LoginRequiredMixin, HorillaNavView):
     """
 
     nav_title = _("Outgoing Mail Configurations")
+    nav_description = _("Configure the SMTP server used to send outgoing emails.")
     search_url = reverse_lazy("mail:mail_server_list_view")
+    filterset_class = HorillaMailServerFilter
     main_url = reverse_lazy("mail:mail_server_view")
     nav_width = False
-    gap_enabled = False
     all_view_types = False
     one_view_only = True
     filter_option = False
@@ -79,9 +84,9 @@ class MailServerNavbar(LoginRequiredMixin, HorillaNavView):
     @cached_property
     def new_button(self):
         """Return new button configuration if user has permission"""
-        if self.request.user.has_perm("mail.create_horillaemailconfiguration"):
+        if self.request.user.has_perm("mail.add_horillamailconfiguration"):
             return {
-                "url": f"""{ reverse_lazy('mail:mail_server_type_selection')}?new=true""",
+                "url": f"""{reverse_lazy("mail:mail_server_type_selection")}?new=true""",
                 "attrs": {"id": "mail-server-create"},
                 "onclick": "openhorillaModal()",
                 "target": "#horillaModalBox",
@@ -91,7 +96,7 @@ class MailServerNavbar(LoginRequiredMixin, HorillaNavView):
 
 @method_decorator(htmx_required, name="dispatch")
 @method_decorator(
-    permission_required_or_denied(["mail.view_horillamailconfiguration"]),
+    permission_required_or_denied(["mail.add_horillamailconfiguration"]),
     name="dispatch",
 )
 class MailServerTypeSelectionView(LoginRequiredMixin, TemplateView):
@@ -118,14 +123,45 @@ class MailServerListView(LoginRequiredMixin, HorillaListView):
     main_url = reverse_lazy("mail:mail_server_view")
     filterset_class = HorillaMailServerFilter
     bulk_update_two_column = True
-    table_width = False
     bulk_delete_enabled = False
-    table_height_as_class = "h-[calc(_100vh_-_260px_)]"
     bulk_select_option = False
     list_column_visibility = False
-    action_method = "custom_actions"
+    actions = MAIL_SERVER_ACTIONS
+    max_visible_actions = len(MAIL_SERVER_ACTIONS)
+    store_ordered_ids = True
+
+    @cached_property
+    def no_record_add_button(self):
+        """
+        Get the configuration for the "Add" button when no record exist.
+        """
+        if self.request.user.has_perm("mail.add_horillamailconfiguration"):
+            return {
+                "url": f"""{reverse_lazy("mail:mail_server_type_selection")}?new=true""",
+                "attrs": 'id="mail-server-create"',
+                "onclick": "openhorillaModal()",
+                "target": "#horillaModalBox",
+            }
+        return None
 
     columns = ["username", "type"]
+
+    @cached_property
+    def col_attrs(self):
+        """Open the detail modal when clicking the username column."""
+        query_string = self.request.session.get(self.ordered_ids_key, [])
+        attrs = {}
+        if self.request.user.has_perm("mail.view_horillamailconfiguration"):
+            attrs = {
+                "hx-get": f"{{get_detail_url}}?instance_ids={query_string}",
+                "hx-target": "#detailModalBox",
+                "hx-swap": "innerHTML",
+                "hx-push-url": "false",
+                "hx-on:click": "openDetailModal();",
+                "style": "cursor:pointer",
+                "class": "hover:text-primary-600",
+            }
+        return [{"username": {**attrs}}]
 
     def get_queryset(self):
         queryset = super().get_queryset()
@@ -133,15 +169,6 @@ class MailServerListView(LoginRequiredMixin, HorillaListView):
 
 
 @method_decorator(htmx_required, name="dispatch")
-@method_decorator(
-    permission_required_or_denied(
-        [
-            "mail.view_horillamailconfiguration",
-            "mail.add_horillamailconfiguration",
-        ]
-    ),
-    name="dispatch",
-)
 class OutgoingMailServerFormView(LoginRequiredMixin, HorillaSingleFormView):
     """
     create and update from view for mail server
@@ -149,7 +176,7 @@ class OutgoingMailServerFormView(LoginRequiredMixin, HorillaSingleFormView):
 
     model = HorillaMailConfiguration
     form_class = HorillaMailConfigurationForm
-    form_title = "Outgoing Mail Server Configuration"
+    form_title = _("Outgoing Mail Server Configuration")
     modal_height = False
     hidden_fields = ["company", "type", "mail_channel"]
     save_and_new = False
@@ -158,7 +185,7 @@ class OutgoingMailServerFormView(LoginRequiredMixin, HorillaSingleFormView):
         """Set initial form data for outgoing mail configuration (company and channel)."""
         initial = super().get_initial()
         pk = self.kwargs.get("pk")
-        company = getattr(self.request, "active_company", None)
+        company = get_active_company(self.request)
         if not pk:
             initial["company"] = company
             initial["type"] = "mail"
@@ -175,9 +202,7 @@ class OutgoingMailServerFormView(LoginRequiredMixin, HorillaSingleFormView):
 
     def form_valid(self, form):
         super().form_valid(form)
-        return HttpResponse(
-            "<script>$('#reloadButton').click();closeModal();closehorillaModal();</script>"
-        )
+        return ScriptResponse(reload=True, close=True, extra="closehorillaModal();")
 
 
 @method_decorator(htmx_required, name="dispatch")
@@ -196,6 +221,32 @@ class MailServerTestEmailView(LoginRequiredMixin, FormView):
 
     template_name = "form_email_test.html"
     form_class = DynamicMailTestForm
+
+    def get_object_or_error_response(self, request):
+        """
+        Return an error response (message, reload and close) when the mail
+        server was deleted, otherwise None.
+        """
+        try:
+            get_object_or_404(
+                HorillaMailConfiguration, pk=request.GET.get("instance_id")
+            )
+        except Exception as e:
+            messages.error(request, str(e))
+            return ScriptResponse(reload=True, close=True)
+        return None
+
+    def get(self, request, *args, **kwargs):
+        """Open the test mail form only if the mail server still exists"""
+        return self.get_object_or_error_response(request) or super().get(
+            request, *args, **kwargs
+        )
+
+    def post(self, request, *args, **kwargs):
+        """Send the test mail only if the mail server still exists"""
+        return self.get_object_or_error_response(request) or super().post(
+            request, *args, **kwargs
+        )
 
     def get_html_content(self, company):
         """Generate HTML email content from template"""
@@ -222,16 +273,14 @@ class MailServerTestEmailView(LoginRequiredMixin, FormView):
                 delattr(_thread_local, "invalid_config")
             except Exception:
                 pass
-            return HttpResponse(
-                "<script>$('#reloadButton').click();closeModal();</script>"
-            )
+            return ScriptResponse(reload=True, close=True)
 
         return email_backend
 
     def send_test_email(self, form):
         """Send the test email with inline images"""
         email_to = form.cleaned_data["to_email"]
-        company = self.request.active_company
+        company = get_active_company(self.request)
         subject = f"Test mail from {company}"
 
         html_content = self.get_html_content(company)
@@ -250,7 +299,9 @@ class MailServerTestEmailView(LoginRequiredMixin, FormView):
                 connection=email_backend,
             )
             msg.attach_alternative(html_content, "text/html")
-            msg.send()
+            sent_count = msg.send()
+            if not sent_count:
+                return False, str(_("Mail server did not send the message."))
             return True, None
 
         except Exception as e:
@@ -322,9 +373,11 @@ class MailServerTestEmailView(LoginRequiredMixin, FormView):
             first_sentence = sentences[0].strip()
             if len(first_sentence) > 100:
                 first_sentence = first_sentence[:97] + "..."
-            return first_sentence if first_sentence else "Unknown error occurred"
+            return (
+                first_sentence if first_sentence else str(_("Unknown error occurred"))
+            )
 
-        return "Unknown error occurred"
+        return str(_("Unknown error occurred"))
 
     def form_valid(self, form):
         """Handle valid form submission"""
@@ -339,7 +392,7 @@ class MailServerTestEmailView(LoginRequiredMixin, FormView):
             parsed_error = self.parse_error_message(error)
             messages.error(self.request, f"{_('Something went wrong:')} {parsed_error}")
 
-        return HttpResponse("<script>closeModal();$('#reloadButton').click();</script>")
+        return ScriptResponse(close=True, reload=True)
 
     def get_context_data(self, **kwargs):
         """Add instance_id to context"""
@@ -361,4 +414,4 @@ class MailServerDeleteView(LoginRequiredMixin, HorillaSingleDeleteView):
     model = HorillaMailConfiguration
 
     def get_post_delete_response(self):
-        return HttpResponse("<script>$('#reloadButton').click();</script>")
+        return ScriptResponse(reload=True)

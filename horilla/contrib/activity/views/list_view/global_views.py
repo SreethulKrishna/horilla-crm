@@ -2,9 +2,10 @@
 Global (standalone) per-type list views — shown in the tabbed activity page.
 """
 
-from django.contrib.auth.mixins import LoginRequiredMixin
-
+from horilla.auth.mixins import LoginRequiredMixin
 from horilla.contrib.generics.views import HorillaListView
+
+# First-party imports (Horilla)
 from horilla.urls import reverse_lazy
 from horilla.utils.decorators import (
     htmx_required,
@@ -13,6 +14,8 @@ from horilla.utils.decorators import (
 )
 from horilla.utils.translation import gettext_lazy as _
 
+# Local imports (Horilla)
+from ...type_fields import ACTIVITY_TYPE_EXCLUDED_FIELDS
 from .mixins import GlobalTypeListMixin
 
 
@@ -30,20 +33,19 @@ class GlobalTaskListView(GlobalTypeListMixin, LoginRequiredMixin, HorillaListVie
     view_id = "global-task-list"
 
     columns = [
-        (_("Subject"), "subject"),
-        (_("Due Date"), "due_datetime"),
-        (_("Priority"), "task_priority"),
-        (_("Related To"), "related_object"),
-        (_("Status"), "status_col"),
+        "subject",
+        "due_datetime",
+        "task_priority",
+        (_("Related To"), "related_object_col"),
+        ("status", "status_col"),
     ]
+    # Activity is shared across Task/Meeting/Call/Event views; keep the other
+    # types' exclusive fields out of this view's "Available Fields" picker.
+    exclude_columns = ACTIVITY_TYPE_EXCLUDED_FIELDS["task"]
 
     def get_search_url(self):
         """Return the search URL for the global task list."""
         return reverse_lazy("activity:global_task_list")
-
-    def get_main_url(self):
-        """Return the main URL for the activity tabbed view."""
-        return reverse_lazy("activity:activity_tabbed_view")
 
 
 @method_decorator(htmx_required, name="dispatch")
@@ -60,21 +62,20 @@ class GlobalMeetingListView(GlobalTypeListMixin, LoginRequiredMixin, HorillaList
     view_id = "global-meeting-list"
 
     columns = [
-        (_("Subject"), "subject"),
-        (_("Start Date"), "get_start_date"),
-        (_("End Date"), "get_end_date"),
-        (_("Meeting Link"), "meeting_link_col"),
-        (_("Related To"), "related_object"),
-        (_("Status"), "status_col"),
+        "subject",
+        ("start_datetime", "get_start_date"),
+        ("end_datetime", "get_end_date"),
+        ("meeting_url", "meeting_link_col"),
+        (_("Related To"), "related_object_col"),
+        ("status", "status_col"),
     ]
+    # Activity is shared across Task/Meeting/Call/Event views; keep the other
+    # types' exclusive fields out of this view's "Available Fields" picker.
+    exclude_columns = ACTIVITY_TYPE_EXCLUDED_FIELDS["meeting"]
 
     def get_search_url(self):
         """Return the search URL for the global meeting list."""
         return reverse_lazy("activity:global_meeting_list")
-
-    def get_main_url(self):
-        """Return the main URL for the activity tabbed view."""
-        return reverse_lazy("activity:activity_tabbed_view")
 
 
 @method_decorator(htmx_required, name="dispatch")
@@ -91,21 +92,20 @@ class GlobalCallListView(GlobalTypeListMixin, LoginRequiredMixin, HorillaListVie
     view_id = "global-call-list"
 
     columns = [
-        (_("Subject"), "subject"),
-        (_("Purpose"), "call_purpose"),
-        (_("Type"), "call_type"),
-        (_("Duration"), "call_duration_display"),
-        (_("Related To"), "related_object"),
-        (_("Status"), "status_col"),
+        "subject",
+        "call_purpose",
+        "call_type",
+        "call_duration_display",
+        (_("Related To"), "related_object_col"),
+        ("status", "status_col"),
     ]
+    # Activity is shared across Task/Meeting/Call/Event views; keep the other
+    # types' exclusive fields out of this view's "Available Fields" picker.
+    exclude_columns = ACTIVITY_TYPE_EXCLUDED_FIELDS["log_call"]
 
     def get_search_url(self):
         """Return the search URL for the global call list."""
         return reverse_lazy("activity:global_call_list")
-
-    def get_main_url(self):
-        """Return the main URL for the activity tabbed view."""
-        return reverse_lazy("activity:activity_tabbed_view")
 
 
 @method_decorator(htmx_required, name="dispatch")
@@ -122,18 +122,17 @@ class GlobalEventListView(GlobalTypeListMixin, LoginRequiredMixin, HorillaListVi
     view_id = "global-event-list"
 
     columns = [
-        (_("Subject"), "subject"),
-        (_("Start Date"), "get_start_date"),
-        (_("End Date"), "get_end_date"),
-        (_("Location"), "location"),
-        (_("Related To"), "related_object"),
-        (_("Status"), "status_col"),
+        "subject",
+        ("start_datetime", "get_start_date"),
+        ("end_datetime", "get_end_date"),
+        "location",
+        (_("Related To"), "related_object_col"),
+        ("status", "status_col"),
     ]
+    # Activity is shared across Task/Meeting/Call/Event views; keep the other
+    # types' exclusive fields out of this view's "Available Fields" picker.
+    exclude_columns = ACTIVITY_TYPE_EXCLUDED_FIELDS["event"]
 
     def get_search_url(self):
         """Return the search URL for the global event list."""
         return reverse_lazy("activity:global_event_list")
-
-    def get_main_url(self):
-        """Return the main URL for the activity tabbed view."""
-        return reverse_lazy("activity:activity_tabbed_view")

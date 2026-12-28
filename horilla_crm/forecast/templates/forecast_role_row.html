@@ -1,0 +1,66 @@
+{% load forecast_filters %}
+{% comment %}
+    One role as a nested Group By strip inside a period group. Its row carries the role's
+    team totals in the same columns as the rows around it: count badge and role name,
+    "N in team" with the own / below split, chevron, then Target, Achievement, Gap and the
+    four forecast figures. What is inside it appears when it is open: its own users
+    (fetched the first time it is opened) and the roles below it as deeper strips.
+    Params: role_row (from build_period_role_rows), forecast (the period row).
+    The class "role-subtotal-row" keeps the user pagination (which selects
+    tr.user-details-row) from ever reloading it.
+{% endcomment %}
+<tr
+    class="group cursor-pointer role-subtotal-row bg-primary-300/30 hover:bg-primary-300/60 [&.row-expanded]:bg-primary-300/70"
+    data-key="{{ forecast.view_id }}-{{ role_row.role_id|default_if_none:'none' }}"
+    data-parent="{% if role_row.parent_role_id is not None %}{{ forecast.view_id }}-{{ role_row.parent_role_id }}{% else %}{{ forecast.view_id }}{% endif %}"
+    data-open="{% if period_open %}1{% else %}0{% endif %}"
+    {# the roles of an open period start open; their users start shown when it is the only period, otherwise they load when asked for (the users chip) #}
+    data-users-open="{% if period_open and not users_open %}0{% else %}1{% endif %}"
+    onclick="gbToggle(this, event)"
+    {% if role_row.own_users %}
+        hx-get="{% url 'forecast:forecast_role_users' %}?forecast_type_id={{ forecast_type.id }}&fiscal_year_id={{ fiscal_year.id }}&period_id={{ forecast.period.id }}&role_id={{ role_row.role_id|default_if_none:'none' }}&depth={{ role_row.depth }}"
+        hx-trigger="gbload once"
+        hx-target="this"
+        hx-swap="afterend"
+    {% endif %}
+>
+    <td class="text-[13px] text-start pe-3 py-2 border-b border-[#e5e7eb] whitespace-nowrap" style="padding-inline-start: calc(1rem + {{ role_row.depth }} * 1.25rem)">
+        <div class="flex items-center gap-3 min-h-[28px]">
+            <span class="text-[13px] font-semibold text-dark-500 group-[.row-expanded]:text-primary-600">{{ role_row.role_name|default:_("No Role") }}</span>
+            {% if role_row.role_target and not role_row.role_target.matches %}
+                {# the role total that was entered no longer matches what its targets add up to #}
+                <span
+                    class="inline-flex w-fit text-[11px] font-medium px-1.5 py-px rounded-full bg-red-100 text-red-700"
+                    title="{% trans 'The targets of this role no longer add up to the role target that was set.' %}"
+                >{% blocktrans with total=role_row.role_target.total|floatformat:"-2g" now=role_row.role_target.current|floatformat:"-2g" %}Role target {{ total }} &middot; now {{ now }}{% endblocktrans %}</span>
+            {% endif %}
+            {% if role_row.own_users %}
+                {# the role's own users: shown whenever the role is open; this chip hides or shows just them #}
+                <button
+                    type="button"
+                    class="gb-users-chip inline-flex items-center justify-center h-4 px-1.5 pt-px leading-none rounded-full border border-primary-600 bg-white text-[10px] font-medium text-primary-600 hover:bg-primary-300"
+                    aria-expanded="{% if period_open and not users_open %}false{% else %}true{% endif %}"
+                    title="{% trans 'Show or hide the users in this role' %}"
+                    onclick="gbToggleUsers(this)"
+                >
+                    {% blocktrans count counter=role_row.own_users %}{{ counter }} user{% plural %}{{ counter }} users{% endblocktrans %}
+                </button>
+            {% endif %}
+            {% if role_row.has_children %}
+                <span class="gb-help flex items-center gap-1 text-[11px] font-medium text-dark-200">
+                    {% blocktrans with count=role_row.user_count %}{{ count }} in team{% endblocktrans %}
+                    {# own target and what the roles below add up to #}
+                    {% forecast_amount role_row.own_target role_row as own_text %}
+                    {% forecast_amount role_row.below_target role_row as below_text %}
+                    {% blocktrans with own=own_text below=below_text asvar split_text %}Own target: {{ own }} + Team below: {{ below }}{% endblocktrans %}
+                    {% include "forecast_target/_help_icon.html" with text=split_text %}
+                </span>
+            {% endif %}
+        </div>
+    </td>
+    {# the figures open the deals of this role and the roles below it #}
+    {% include "forecast_row_cells.html" with row=role_row link_id=forecast.id role_id=role_row.role_id|default_if_none:"none" %}
+    <td class="w-10 text-center px-3 border-b border-[#e5e7eb]">
+        <i class="fas fa-chevron-down text-[10px] text-dark-200 transition-transform group-[.row-expanded]:rotate-180"></i>
+    </td>
+</tr>

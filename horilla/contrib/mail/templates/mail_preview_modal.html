@@ -1,31 +1,11 @@
-{% load static i18n %}
-
 <div class="p-5">
-    <div class="flex justify-between items-center">
-        <h2 class="text-lg font-semibold text-gray-800">
-            {% if draft %}
-                <svg
-                    class="inline-block w-5 h-5 mr-2 text-green-600"
-                    xmlns="http://www.w3.org/2000/svg"
-                    viewBox="0 0 24 24"
-                    fill="none"
-                    stroke="currentColor"
-                    stroke-width="2"
-                >
-                    <circle cx="12" cy="12" r="3" />
-                    <path d="M20.188 10.934c.388.472.582.707.582 1.066s-.194.594-.582 1.066C18.768 14.79 15.636 18 12 18s-6.768-3.21-8.188-4.934c-.388-.472-.582-.707-.582-1.066s.194-.594.582-1.066C5.232 9.21 8.364 6 12 6s6.768 3.21 8.188 4.934Z" />
-                </svg>
-                {% trans "Mail Preview" %}
-            {% else %}
-                {% trans "Email Snapshot" %}
-            {% endif %}
-        </h2>
-        <button onclick="closeContentModal()" class="text-gray-500 hover:text-red-500 text-xl cursor-pointer">
-            <img src="{% static 'assets/icons/close.svg' %}" alt="{% trans 'Close' %}">
-        </button>
-    </div>
+    {% if draft %}
+        {% modal_header _("Mail Preview") on_close="closeContentModal()" %}
+    {% else %}
+        {% modal_header _("Email Snapshot") on_close="closeContentModal()" %}
+    {% endif %}
 
-    <div class="p-5 max-h-[80vh] overflow-y-auto">
+    <div class="max-h-[80vh] overflow-y-auto">
         <div class="">
             <div class="space-y-2">
                 <div class="flex">
@@ -40,10 +20,14 @@
                     </span>
                 </div>
                 <div class="flex">
-                    <span class="font-medium text-gray-700 w-16">To:</span>
-                    <span
-                        class="text-gray-900"
-                    >{{ to_email|default:"<em class='text-gray-500'>No recipient specified</em>" }}</span>
+                    <span class="font-medium text-gray-700 w-16 shrink-0">{% trans "To:" %}</span>
+                    <span class="text-gray-900 min-w-0 break-all max-h-24 overflow-y-auto">
+                        {% if to_email %}
+                            {{ to_email }}
+                        {% else %}
+                            <em class="text-gray-500">{% trans "No recipient specified" %}</em>
+                        {% endif %}
+                    </span>
                 </div>
 
                 {% if cc_email %}
@@ -118,7 +102,7 @@
         <div class="flex justify-between items-center p-5">
             <div class="text-sm text-gray-600">
                 <svg
-                    class="inline-block w-4 h-4 mr-1"
+                    class="inline-block w-4 h-4 me-1"
                     xmlns="http://www.w3.org/2000/svg"
                     viewBox="0 0 24 24"
                     fill="none"

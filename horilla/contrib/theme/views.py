@@ -2,24 +2,24 @@
 
 # Third-party imports (Django)
 from django.contrib import messages
-from django.contrib.auth.mixins import LoginRequiredMixin
-from django.db import transaction
 from django.template.loader import render_to_string
-from django.views import View
-from django.views.generic import TemplateView
 
 # First party imports (Horilla)
-from horilla.http import HttpResponse
+from horilla.auth.mixins import LoginRequiredMixin
+from horilla.contrib.utils.middlewares import get_active_company
+from horilla.db import transaction
 from horilla.shortcuts import get_object_or_404
 from horilla.utils.decorators import method_decorator, permission_required_or_denied
 from horilla.utils.translation import gettext_lazy as _
+from horilla.views.generic import TemplateView, View
+from horilla.web import Http404, HttpResponse, ScriptResponse
 
 # Local imports
 from .models import CompanyTheme, HorillaColorTheme
 
 
 @method_decorator(
-    permission_required_or_denied(["theme.view_horillacolortheme"]),
+    permission_required_or_denied(["theme.view_companytheme"]),
     name="dispatch",
 )
 class ThemeView(LoginRequiredMixin, TemplateView):
@@ -30,8 +30,9 @@ class ThemeView(LoginRequiredMixin, TemplateView):
     template_name = "theme/theme_view.html"
 
     def get_context_data(self, **kwargs):
+        """Add themes, active theme, and company theme context for the settings page."""
         context = super().get_context_data(**kwargs)
-        active_company = getattr(self.request, "active_company", None)
+        active_company = get_active_company(self.request)
         context["themes"] = HorillaColorTheme.objects.all()
         context["active_theme"] = self._get_active_theme()
         context["active_company"] = active_company
@@ -52,14 +53,12 @@ class ThemeView(LoginRequiredMixin, TemplateView):
 
     def _get_active_theme(self):
         """Get the active theme for the current company"""
-        active_company = getattr(self.request, "active_company", None)
+        active_company = get_active_company(self.request)
         return CompanyTheme.get_theme_for_company(active_company)
 
 
 @method_decorator(
-    permission_required_or_denied(
-        ["theme.change_companytheme", "theme.add_companytheme"]
-    ),
+    permission_required_or_denied(["theme.change_companytheme"]),
     name="dispatch",
 )
 class ChangeThemeView(LoginRequiredMixin, View):
@@ -75,7 +74,13 @@ class ChangeThemeView(LoginRequiredMixin, View):
         if not theme_id:
             return self._error_response(request, _("Theme ID is required"), 400)
 
-        active_company = getattr(request, "active_company", None)
+        # Only a plain integer that fits the id column can match a theme.
+        if not (
+            theme_id.isascii() and theme_id.isdigit() and int(theme_id) <= 2**63 - 1
+        ):
+            return self._error_response(request, _("Invalid theme ID"), 400)
+
+        active_company = get_active_company(request)
         if not active_company:
             return self._error_response(request, _("No active company found"), 400)
 
@@ -93,6 +98,8 @@ class ChangeThemeView(LoginRequiredMixin, View):
 
             return self._render_themes(request, theme)
 
+        except Http404:
+            return self._error_response(request, _("Theme not found"), 404)
         except Exception as e:
             return self._error_response(
                 request,
@@ -115,14 +122,14 @@ class ChangeThemeView(LoginRequiredMixin, View):
     def _render_themes(self, request, active_theme=None, status=200):
         """Render the theme cards HTML."""
         if active_theme is None:
-            active_company = getattr(request, "active_company", None)
+            active_company = get_active_company(request)
             if active_company:
                 active_theme = CompanyTheme.get_theme_for_company(active_company)
             else:
                 active_theme = CompanyTheme.get_default_theme()
 
         themes = HorillaColorTheme.objects.all()
-        active_company = getattr(request, "active_company", None)
+        active_company = get_active_company(request)
 
         # Get current company theme to check if it's default
         current_company_theme = None
@@ -149,11 +156,17 @@ class ChangeThemeView(LoginRequiredMixin, View):
     def _error_response(self, request, message, status):
         """Generate an error response with appropriate message and status."""
         messages.error(request, message)
-        return HttpResponse("<script>$('#reloadButton').click();</script>")
+        return ScriptResponse(reload=True, msgs=True)
 
 
+# Permission note: "Set as Default" used to need ``theme.add_horillacolortheme``.
+# The Theme page now follows the Company Theme permissions only
+# , so it needs ``theme.change_companytheme``, the same as
+# choosing a theme. Effect: a role that only had add_horillacolortheme can no
+# longer set the default and must be given change_companytheme. Note that the
+# default is global (it also sets the login page theme for every company).
 @method_decorator(
-    permission_required_or_denied(["theme.add_horillacolortheme"]),
+    permission_required_or_denied(["theme.change_companytheme"]),
     name="dispatch",
 )
 class SetDefaultThemeView(LoginRequiredMixin, View):
@@ -168,7 +181,13 @@ class SetDefaultThemeView(LoginRequiredMixin, View):
         if not theme_id:
             return self._error_response(request, _("Theme ID is required"), 400)
 
-        active_company = getattr(request, "active_company", None)
+        # Only a plain integer that fits the id column can match a theme.
+        if not (
+            theme_id.isascii() and theme_id.isdigit() and int(theme_id) <= 2**63 - 1
+        ):
+            return self._error_response(request, _("Invalid theme ID"), 400)
+
+        active_company = get_active_company(request)
         if not active_company:
             return self._error_response(request, _("No active company found"), 400)
 
@@ -191,6 +210,8 @@ class SetDefaultThemeView(LoginRequiredMixin, View):
 
             return self._render_themes(request)
 
+        except Http404:
+            return self._error_response(request, _("Theme not found"), 404)
         except Exception as e:
             return self._error_response(
                 request,
@@ -201,7 +222,7 @@ class SetDefaultThemeView(LoginRequiredMixin, View):
 
     def _render_themes(self, request, status=200):
         """Render the theme cards HTML."""
-        active_company = getattr(request, "active_company", None)
+        active_company = get_active_company(request)
         active_theme = None
         current_company_theme = None
 
@@ -233,4 +254,6 @@ class SetDefaultThemeView(LoginRequiredMixin, View):
     def _error_response(self, request, message, status):
         """Generate an error response with appropriate message and status."""
         messages.error(request, message)
-        return self._render_themes(request, status=status)
+        # HTMX does not swap 4xx responses, so reload the content and the
+        # messages area instead of returning the cards with an error status.
+        return ScriptResponse(reload=True, msgs=True)

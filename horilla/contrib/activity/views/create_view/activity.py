@@ -2,21 +2,27 @@
 Generic (multi-type) Activity create/update form view.
 """
 
+# Standard library imports
 import datetime
 from types import SimpleNamespace
 
-from django.contrib.auth.mixins import LoginRequiredMixin
-from django.utils import timezone
-from django.utils.functional import cached_property  # type: ignore
+# Third-party imports (Django)
+from django.forms.utils import ErrorDict
 
+from horilla.auth.mixins import LoginRequiredMixin
 from horilla.contrib.core.models import HorillaContentType
 from horilla.contrib.generics.views import HorillaSingleFormView
-from horilla.http import HttpResponse
 from horilla.urls import reverse_lazy
+from horilla.utils import timezone
 from horilla.utils.decorators import htmx_required, method_decorator
-from horilla.utils.translation import gettext_lazy as _
+from horilla.utils.functional import cached_property  # type: ignore
 
+# First party imports (Horilla)
+from horilla.web import ScriptResponse
+
+# Local imports (Horilla)
 from ...forms import ActivityCreateForm
+from ...methods import can_change_activity
 from ...models import Activity
 from .meeting_helpers import generate_meeting_url, send_meeting_invites
 
@@ -35,30 +41,51 @@ class ActivityCreateView(LoginRequiredMixin, HorillaSingleFormView):
     save_and_new = False
     full_width_fields = ["description", "notes"]
 
+    def has_permission(self):
+        """
+        Editing follows the activity's own permission or the record it is listed
+        on (the same rule as the Edit icon and the status dropdown); creating
+        and duplicating use the usual add permissions.
+        """
+        user = self.request.user
+        if user.is_superuser:
+            return True
+        pk = self.kwargs.get("pk")
+        duplicating = str(self.request.GET.get("duplicate", "")).lower() == "true"
+        if pk and not duplicating:
+            activity = Activity.objects.filter(pk=pk).first()
+            if activity is None:
+                return True  # the view reports "not found"
+            return can_change_activity(user, activity)
+        return super().has_permission()
+
+    # Fields shared by every activity type's form, in the order they should
+    # appear before the type-specific fields.
+    COMMON_LEADING_FIELDS = [
+        "activity_type",
+        "subject",
+        "content_type",
+        "object_id",
+        "owner",
+        "assigned_to",
+        "status",
+    ]
+    # Shared trailing field appended after the type-specific fields.
+    COMMON_TRAILING_FIELDS = ["description"]
+
     ACTIVITY_FIELD_MAP = {
         "event": [
-            "activity_type",
-            "subject",
-            "content_type",
-            "object_id",
-            "owner",
-            "status",
+            *COMMON_LEADING_FIELDS,
             "title",
             "start_datetime",
             "end_datetime",
             "location",
             "is_all_day",
-            "assigned_to",
             "participants",
-            "description",
+            *COMMON_TRAILING_FIELDS,
         ],
         "meeting": [
-            "activity_type",
-            "subject",
-            "content_type",
-            "object_id",
-            "owner",
-            "status",
+            *COMMON_LEADING_FIELDS,
             "title",
             "start_datetime",
             "end_datetime",
@@ -69,25 +96,16 @@ class ActivityCreateView(LoginRequiredMixin, HorillaSingleFormView):
             "meeting_provider",
             "participants",
             "reminder",
-            "description",
+            *COMMON_TRAILING_FIELDS,
         ],
         "task": [
-            "activity_type",
-            "subject",
-            "content_type",
-            "object_id",
-            "status",
-            "owner",
+            *COMMON_LEADING_FIELDS,
             "task_priority",
             "due_datetime",
-            "description",
+            *COMMON_TRAILING_FIELDS,
         ],
         "email": [
-            "activity_type",
-            "subject",
-            "content_type",
-            "object_id",
-            "status",
+            *COMMON_LEADING_FIELDS,
             "sender",
             "to_email",
             "email_subject",
@@ -96,25 +114,21 @@ class ActivityCreateView(LoginRequiredMixin, HorillaSingleFormView):
             "sent_at",
             "scheduled_at",
             "is_sent",
-            "description",
+            *COMMON_TRAILING_FIELDS,
         ],
         "log_call": [
-            "activity_type",
-            "subject",
-            "content_type",
-            "object_id",
-            "owner",
-            "status",
+            *COMMON_LEADING_FIELDS,
             "call_duration_display",
             "call_duration_seconds",
             "call_type",
             "call_purpose",
             "notes",
-            "description",
+            *COMMON_TRAILING_FIELDS,
         ],
     }
 
     def get_initial(self):
+        """Set initial activity type, related record, toggles, and calendar date/time from request."""
         initial = super().get_initial()
         is_create = not (self.kwargs.get("pk") or self.object)
 
@@ -169,7 +183,9 @@ class ActivityCreateView(LoginRequiredMixin, HorillaSingleFormView):
                     )
                     clicked_date = clicked_datetime.date()
                     clicked_time = clicked_datetime.time()
-                    if clicked_time == datetime.time.min:
+                    # A date-only click (month cell, all-day row) opens at 09:00;
+                    # a time slot click, including the 12:00am one, keeps its time.
+                    if "T" not in date_str and clicked_time == datetime.time.min:
                         clicked_time = datetime.time(9, 0)
                     start_datetime = timezone.make_aware(
                         datetime.datetime.combine(clicked_date, clicked_time)
@@ -177,7 +193,8 @@ class ActivityCreateView(LoginRequiredMixin, HorillaSingleFormView):
                     end_datetime = start_datetime + datetime.timedelta(minutes=30)
                     initial["start_datetime"] = start_datetime
                     initial["end_datetime"] = end_datetime
-                    initial["due_datetime"] = end_datetime
+                    # A task's due date is the clicked moment.
+                    initial["due_datetime"] = start_datetime
                 except (ValueError, TypeError):
                     pass
 
@@ -239,6 +256,14 @@ class ActivityCreateView(LoginRequiredMixin, HorillaSingleFormView):
                     value = self.request.GET.get(field)
                     if value:
                         kwargs["initial"][field] = value
+            # Switching an event/meeting form to Task reloads it without
+            # due_datetime; carry the date picked on the calendar over.
+            if activity_type == "task" and not kwargs["initial"].get("due_datetime"):
+                carried = self.request.GET.get(
+                    "start_datetime"
+                ) or self.request.GET.get("end_datetime")
+                if carried:
+                    kwargs["initial"]["due_datetime"] = carried
             if "content_type" in self.request.GET:
                 kwargs["initial"]["content_type"] = self.request.GET.get("content_type")
             if "object_id" in self.request.GET:
@@ -322,7 +347,14 @@ class ActivityCreateView(LoginRequiredMixin, HorillaSingleFormView):
         participant_emails = list(
             inst.participants.exclude(email="").values_list("email", flat=True)
         )
-        all_recipients = list(dict.fromkeys(participant_emails + external_emails))
+        host_email = getattr(inst.meeting_host, "email", "") or ""
+        all_recipients = list(
+            dict.fromkeys(
+                ([host_email] if host_email else [])
+                + participant_emails
+                + external_emails
+            )
+        )
         if all_recipients:
             inst.start_datetime = inst.start_datetime or form.cleaned_data.get(
                 "start_datetime"
@@ -341,34 +373,68 @@ class ActivityCreateView(LoginRequiredMixin, HorillaSingleFormView):
         )
         return "calendar-view" in referer
 
+    def _is_detail_page_request(self):
+        referer = (
+            self.request.META.get("HTTP_HX_CURRENT_URL")
+            or self.request.META.get("HTTP_REFERER")
+            or ""
+        )
+        return "activity-detail/" in referer
+
     def get_object_or_error_response(self, request):
         obj, error_response = super().get_object_or_error_response(request)
         if error_response is not None and self._is_calendar_request():
-            error_response = HttpResponse(
-                "<script>$('#reloadMainContent').click();closeModal();</script>"
+            error_response = ScriptResponse(
+                extra="$('#reloadMainContent').click();", close=True
             )
         return obj, error_response
 
     def post(self, request, *args, **kwargs):
+        """Re-render the form when the is_online toggle is changed via HTMX."""
         if request.POST.get("_toggle_field") == "is_online":
             self.object = getattr(self, "object", None)
             form = self.get_form()
+            # Toggle only re-renders the layout; don't show validation errors
+            form._errors = ErrorDict()
             context = self.get_context_data(form=form)
             return self.render_to_response(context)
         return super().post(request, *args, **kwargs)
 
     def form_valid(self, form):
-        is_meeting = form.cleaned_data.get("activity_type") == "meeting"
+        activity_type = form.cleaned_data.get("activity_type")
+        is_meeting = activity_type == "meeting"
         if is_meeting:
             self._prepare_meeting_activity(form)
         if self._is_calendar_request():
-            self.return_response = HttpResponse(
-                "<script>$('#reloadMainContent').click();closeModal();</script>"
+            self.return_response = ScriptResponse(
+                extra="$('#reloadMainContent').click();", close=True
             )
+        elif self._is_detail_page_request():
+            # The tab ids below only exist in the activities tab/list layout;
+            # on the detail page, refresh via its own #reloadButton instead.
+            self.return_response = ScriptResponse(reload=True, close=True)
         else:
-            self.return_response = HttpResponse(
-                "<script>$('#reloadButton').click();closeModal();</script>"
-            )
+            TAB_MAP = {
+                "task": "tab-tasks",
+                "meeting": "tab-meetings",
+                "log_call": "tab-calls",
+                "event": "tab-events",
+            }
+            tab_id = TAB_MAP.get(activity_type)
+            if tab_id:
+                self.return_response = ScriptResponse(
+                    # The kanban layout names its tab buttons ``tab-kanban-*``;
+                    # refresh whichever tab set is on the page.
+                    extra=(
+                        f"var t=document.querySelector('#tab-kanban-{tab_id[4:]}')"
+                        f"||document.querySelector('#{tab_id}');"
+                        "if(t){htmx.trigger(t,'click');}"
+                        "else{$('#reloadButton').click();}"
+                    ),
+                    close=True,
+                )
+            else:
+                self.return_response = ScriptResponse(reload=True, close=True)
         response = super().form_valid(form)
         if is_meeting:
             self._after_meeting_activity_save(form)

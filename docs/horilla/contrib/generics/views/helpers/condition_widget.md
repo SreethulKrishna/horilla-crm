@@ -53,6 +53,10 @@ Common GET params:
 - `model_name` (or inferred via content type `model`)
 - `condition_model` (used to decide whether to emit operator OOB swap)
 
+### No field chosen yet
+
+When the module has just changed there is no field. `get` then returns the generic operator list (`field_type = "other"`, no model field) instead of an empty string, as long as a target model can be resolved; the value widget is a plain text input. Previously a missing `field_name` returned `""`.
+
 ### Model resolution behavior
 
 If `model_name` is missing, it tries:
@@ -73,7 +77,7 @@ If `model_name` is missing, it tries:
 When `condition_model` and `row_id` are present, this method:
 
 1. resolves model + selected field,
-2. maps field to normalized field type (`_get_field_type_for_condition`),
+2. if `field_name` is a real Django field on the model, maps it to a normalized field type (`_get_field_type_for_condition`); otherwise falls back to the **condition-field extension registry** (`get_condition_field_widget_info(field_name)`, from [`condition_fields.py`](../../forms/condition_fields.md#condition-field-extension-registry)) and uses its `operator_type` — no operator dropdown is emitted if neither resolves the field,
 3. pulls operator choices from `OPERATOR_CHOICES`,
 4. returns an OOB wrapper:
    - container id: `id_operator_<row_id>_container`
@@ -82,6 +86,8 @@ When `condition_model` and `row_id` are present, this method:
 5. wires select change to call `get_field_value_widget` again with proper `hx-include`.
 
 This keeps operator/value widgets in sync (e.g., changing to `between` swaps to two inputs).
+
+The operator select carries `data-placeholder="Select Operator"` and its blank option is marked `data-hide-in-list`, so the blank only shows as the closed-state placeholder (the same as `HorillaSelect`). The single-choice and boolean value selects built by this view do the same, with the placeholder "Select Value". `partials/field_select_empty.html` (the field dropdown returned by `GetModelFieldChoicesView`) also marks its blank option `data-hide-in-list`.
 
 ---
 
@@ -102,6 +108,20 @@ Resolved field-type mapping:
 - email/url/text -> specialized input/textarea
 - default -> text input
 
+### Synthetic (non-model) fields
+
+When `field_name` isn't a real field on the resolved model (e.g. a `custom_fields` synthetic field like `cf_21`), `_get_value_widget_html` falls back to `_render_extension_value_widget(field_name, row_id, existing_value)` **before** giving up and rendering a plain text input:
+
+1. calls `get_condition_field_widget_info(field_name)` (from the [condition-field extension registry](../../forms/condition_fields.md#condition-field-extension-registry)) — `None` means no extension owns the field, so the plain text-input fallback is used;
+2. otherwise renders based on `widget_info["widget"]`:
+   - `"select"` -> `_render_select_input(widget_info["choices"], ...)`
+   - `"multiselect"` -> `_render_multiselect_input(widget_info["choices"], ...)`
+   - `"number"` -> `_render_number_input(...)`
+   - `"textarea"` -> `_render_textarea_input(...)`
+   - anything else (including `"text"`) -> `_render_text_input(...)`
+
+This is how a `custom_fields` Choice/Single Choice field ends up rendering a real dropdown with its configured options instead of a text box — `condition_widget.py` itself never imports `custom_fields`; it only consumes the generic extension interface.
+
 ### Special `between` handling
 
 If operator is `between`:
@@ -109,7 +129,7 @@ If operator is `between`:
 - `DateField` -> two date inputs (`value_start_*`, `value_end_*`)
 - `DateTimeField` -> two datetime-local inputs
 
-The widget is rendered side-by-side in one container.
+The widget is rendered side-by-side in one container. (Not currently supported for synthetic/extension fields — `custom_fields` has no date-typed field.)
 
 ---
 
@@ -143,9 +163,35 @@ Route: `horilla_generics:get_model_field_choices`
 - applies type and choice filters
 - builds field choices list beginning with blank option
 
+- appends `self.get_extra_field_choices(model)` (default `[]`, an extension point for fields that aren't model columns) when the request does not filter by `field_types` or `only_text_fields`, since such fields have no model field class
+
 Returns rendered partial:
 
 - `partials/field_select_empty.html`
+
+The empty-select response (module changed, so the old field is gone) is passed through `append_condition_row_reset(...)`, so the row's operator and value are reset in the same response.
+
+---
+
+## `append_condition_row_reset(response, row_id, model_name, condition_model_str)`
+
+Module-level helper exported from `views/helpers/__init__.py`. It appends out-of-band HTML to a field-choices response that clears the row's operator and value:
+
+- `<div id="id_value_<row_id>_container" hx-swap-oob="innerHTML">` with a plain text input (`_render_text_input(row_id, "")`),
+- the operator select from `_get_operator_oob_html(row_id, "", model_name, condition_model_str, "")` (generic operators, no field).
+
+It returns the same `response` with the content extended. **Every view that swaps a condition row's Field select after the module changes must call it**, otherwise the old operator and value stay next to an empty field (and the new select's on-load request would send them back). `GetModelFieldChoicesView` and the Automations field choices view (`automations/views.py`) call it; any other condition field view can too.
+
+```python
+response = render(request, "partials/field_select_empty.html", {...})
+return append_condition_row_reset(response, row_id, model_name, condition_model_str)
+```
+
+---
+
+## Chips: one line and the "+n" pill (`static/assets/js/global.js`)
+
+Multi-selects in filter and condition rows (`.filterMultiSelect`, `.conditionMultiSelect`) used to wrap their chips onto several lines. `collapseSelectChips(select)` keeps them on one line: it measures the Select2 container (minus `CHIP_CLEAR_WIDTH = 28` for the clear button and `CHIP_PILL_WIDTH = 44` kept for the pill), shows as many chips as fit (at least one), hides the rest with `display: none !important` (theme CSS sets `display` on chips) and appends a `+n` pill (`li.select2-selection__choice.more-chip`) whose `title` lists the hidden names. While the dropdown is open the container has the `select2-container--open` class and every chip is shown, so any of them can still be removed. It runs on `change`, `select2:select`, `select2:unselect`, `select2:open` and `select2:close`, and again 50 ms and 400 ms after every `htmx:afterSettle` because Select2 may initialise after the swap settles.
 
 ---
 
@@ -220,12 +266,23 @@ Backend resolves selected content type and returns allowed field options.
 
 ## Notes
 
-- HTML is built with Django escaping helpers (`format_html`, `format_html_join`, `escape`) to reduce XSS risk.
+- HTML is built with Horilla HTML helpers from `horilla.utils.html` (`format_html`, `format_html_join`, `escape`) to reduce XSS risk.
 - Many model-resolution paths iterate installed apps to locate model by name; this favors flexibility but requires unique model naming expectations.
 - OOB operator replacement is intentionally limited to condition-model flows so generic filter behavior remains predictable.
+
+- `GetModelFieldChoicesView` also catches `ValueError` and `TypeError` when looking up the module and passes the message `The selected module "<value>" is invalid.` to `partials/field_select_empty.html`, which shows it in the shared `error_box` below the empty select (nothing is shown when no error is given).
 
 ---
 
 ## Summary
 
-`condition_widget.py` is the dynamic glue for condition-row UX: it adapts both field options and value/operator widgets in real time based on selected model field type, while keeping responses HTMX-friendly and reusable across many forms.
+`condition_widget.py` is the dynamic glue for condition-row UX: it adapts both field options and value/operator widgets in real time based on selected model field type, while keeping responses HTMX-friendly and reusable across many forms. For a field that isn't a real model column, it defers to the [condition-field extension registry](../../forms/condition_fields.md#condition-field-extension-registry) rather than falling straight back to a plain text input.
+
+
+---
+
+## Changes in v1.20.0 (week of 2026-12-07)
+
+- `append_condition_row_reset` added; `GetModelFieldChoicesView` clears the row's operator and value after a module change.
+- `GetFieldValueWidgetView` returns generic operators when no field is chosen yet.
+- Many-to-many fields use the foreign key operators and value picker (see [filters.md](../../filters.md#many-to-many-fields)).

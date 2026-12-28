@@ -3,32 +3,47 @@
 # Standard library imports
 import json
 import logging
+import re
 from decimal import Decimal
 
 # Third-party imports
 import requests
 from dateutil.parser import parse
 
-# Third-party imports (Django)
-from django.db import transaction
-
 # First party imports (Horilla)
 from horilla.apps import apps
-from horilla.contrib.utils.middlewares import _thread_local
-from horilla.db import models
+from horilla.contrib.utils.middlewares import _thread_local, get_current_request
+from horilla.db import models, transaction
 from horilla.db.models import QuerySet
 from horilla.utils.choices import TABLE_FALLBACK_FIELD_TYPES
 
-# Local imports
 from .models import FieldPermission, HorillaContentType, MultipleCurrency, RecycleBin
+
+# Local imports
+from .services.exchange_providers import fetch_rates
 
 logger = logging.getLogger(__name__)
 
 
+def sanitize_export_value(value):
+    """
+    Sanitize cell values to prevent formula injection in CSV/XLSX exports.
+    Prefixes formula-triggering characters (=, +, -, @, tab, CR) with a single quote.
+    """
+    if not isinstance(value, str):
+        return value
+    if value and value[0] in ("=", "+", "-", "@", "\t", "\r"):
+        # Plain signed numbers (e.g. -5, +3.5, -1,200.50) cannot be formulas
+        if re.fullmatch(r"[+-]?\d+(,\d{3})*(\.\d+)?", value):
+            return value
+        return "'" + value
+    return value
+
+
 def fetch_exchange_rate_from_api(base_currency, target_currency):
     """
-    Fetch exchange rate from Frankfurter API (free, no API key required).
-    Falls back to open.er-api.com if Frankfurter fails.
+    Fetch exchange rate from Frankfurter (free, no API key required).
+    Falls back to the free Currency API (CC0) if Frankfurter fails.
 
     Args:
         base_currency: The base currency code (e.g., 'USD')
@@ -37,56 +52,45 @@ def fetch_exchange_rate_from_api(base_currency, target_currency):
     Returns:
         Decimal: The exchange rate, or None if fetch fails
     """
-    rates = fetch_exchange_rates_bulk(base_currency, [target_currency])
+    rates, _source = fetch_exchange_rates_bulk_with_source(
+        base_currency, [target_currency]
+    )
     return rates.get(target_currency)
 
 
-def fetch_exchange_rates_bulk(base_currency, target_currencies):
+def fetch_exchange_rate_with_source(base_currency, target_currency, preferred="auto"):
+    """
+    Same as fetch_exchange_rate but returns (rate, source_name).
+    """
+    rates, source = fetch_exchange_rates_bulk_with_source(
+        base_currency, [target_currency], preferred
+    )
+    return rates.get(target_currency), source
+
+
+def fetch_exchange_rates_bulk(base_currency, target_currencies, preferred="auto"):
     """
     Fetch exchange rates for multiple target currencies in a single API call.
-
-    Args:
-        base_currency: The base currency code (e.g., 'USD')
-        target_currencies: List of target currency codes (e.g., ['INR', 'EUR', 'GBP'])
-
-    Returns:
-        dict: Mapping of currency code -> Decimal rate for successfully fetched rates
+    Returns a dict of currency code -> Decimal rate.
     """
-    if not target_currencies:
-        return {}
+    return fetch_exchange_rates_bulk_with_source(
+        base_currency, target_currencies, preferred
+    )[0]
 
-    symbols = ",".join(target_currencies)
-    result = {}
 
-    try:
-        url = f"https://api.frankfurter.app/latest?from={base_currency}&to={symbols}"
-        response = requests.get(url, timeout=10)
-        if response.status_code == 200:
-            data = response.json()
-            for code, rate in data.get("rates", {}).items():
-                result[code] = Decimal(str(rate)).quantize(Decimal("0.0001"))
-            if result:
-                return result
-    except Exception as e:
-        logger.warning("Frankfurter bulk API failed: %s", e)
+def fetch_exchange_rates_bulk_with_source(
+    base_currency, target_currencies, preferred="auto"
+):
+    """
+    Fetch exchange rates for several currencies using the chosen provider.
 
-    try:
-        url = f"https://open.er-api.com/v6/latest/{base_currency}"
-        response = requests.get(url, timeout=10)
-        if response.status_code == 200:
-            data = response.json()
-            if data.get("result") == "success":
-                all_rates = data.get("rates", {})
-                for code in target_currencies:
-                    if code in all_rates:
-                        result[code] = Decimal(str(all_rates[code])).quantize(
-                            Decimal("0.0001")
-                        )
-                return result
-    except Exception as e:
-        logger.warning("Fallback exchange rate bulk API failed: %s", e)
+    ``preferred`` is "auto" (the providers marked in_auto, in priority order)
+    or the key of one registered provider. Providers are pluggable: see
+    ``services/exchange_providers.py``.
 
-    return result
+    Returns (rates dict of code -> Decimal, provider label or None).
+    """
+    return fetch_rates(base_currency, target_currencies, preferred)
 
 
 def restore_recycle_bin_records(request, recycle_objs):
@@ -107,9 +111,7 @@ def restore_recycle_bin_records(request, recycle_objs):
     restored_count = 0
     failed_records = []
 
-    if isinstance(recycle_objs, QuerySet):
-        recycle_objs = recycle_objs
-    elif not isinstance(recycle_objs, (list, tuple)):
+    if not isinstance(recycle_objs, (QuerySet, list, tuple)):
         recycle_objs = [recycle_objs]
 
     for recycle_obj in recycle_objs:
@@ -276,7 +278,7 @@ def restore_recycle_bin_records(request, recycle_objs):
                                                     )
                                                     raise ValueError(
                                                         f"No available {related_model.__name__} for required field {field_name}"
-                                                    )
+                                                    ) from e
                                     else:
                                         field_value = None
                                 elif (
@@ -335,9 +337,7 @@ def delete_recycle_bin_records(request, recycle_objs):
     failed_records = []
 
     # Convert input to iterable
-    if isinstance(recycle_objs, QuerySet):
-        recycle_objs = recycle_objs
-    elif not isinstance(recycle_objs, (list, tuple)):
+    if not isinstance(recycle_objs, (QuerySet, list, tuple)):
         recycle_objs = [recycle_objs]
 
     for recycle_obj in recycle_objs:
@@ -356,6 +356,24 @@ def delete_recycle_bin_records(request, recycle_objs):
             logger.error("Failed to delete %s: %s", recycle_obj.record_name(), e)
 
     return deleted_count, failed_records
+
+
+def _get_cached_currency(cache_attr, key, loader):
+    """Memoize a MultipleCurrency lookup on the current request for its
+    lifetime, so formatting many rows (e.g. a group-by table) doesn't repeat
+    the same company/user currency query per cell. Falls back to `loader()`
+    with no caching when there's no request in scope (e.g. shell/tests).
+    """
+    request = get_current_request()
+    if request is None:
+        return loader()
+    cache = getattr(request, cache_attr, None)
+    if cache is None:
+        cache = {}
+        setattr(request, cache_attr, cache)
+    if key not in cache:
+        cache[key] = loader()
+    return cache[key]
 
 
 def get_currency_display_value(obj, field_name, user):
@@ -382,20 +400,29 @@ def get_currency_display_value(obj, field_name, user):
     if not company:
         return str(value)
 
-    # Get currencies
-    default_currency = MultipleCurrency.get_default_currency(company)
-    user_currency = MultipleCurrency.get_user_currency(user)
+    # Get currencies (memoized per request - the same company/user pair is
+    # looked up once per cell otherwise, e.g. once per row in a list/table).
+    default_currency = _get_cached_currency(
+        "_horilla_default_currency_cache",
+        company.pk,
+        lambda: MultipleCurrency.get_default_currency(company),
+    )
+    user_currency = _get_cached_currency(
+        "_horilla_user_currency_cache",
+        getattr(user, "pk", None),
+        lambda: MultipleCurrency.get_user_currency(user),
+    )
 
     if not default_currency:
         return str(value)
 
     # If user currency is same as default or not set, just show default
     if not user_currency or user_currency.pk == default_currency.pk:
-        return default_currency.display_with_symbol(value)
+        return default_currency.display_with_symbol(value, user=user)
 
     converted_amount = user_currency.convert_from_default(value)
-    user_display = user_currency.display_with_symbol(converted_amount)
-    default_display = default_currency.display_with_symbol(value)
+    user_display = user_currency.display_with_symbol(converted_amount, user=user)
+    default_display = default_currency.display_with_symbol(value, user=user)
 
     return f"{default_display} ({user_display})"
 
@@ -410,9 +437,24 @@ def get_user_field_permission(user, model, field_name):
     1. User-specific permission (highest)
     2. Role permission (if user has a role)
     3. Default: 'readwrite' (lowest)
+
+    List/detail renderers call this once per row/action for the same
+    (user, model, field_name), so the result is cached on the current
+    request (mirrors get_custom_field_definitions's request-cache
+    pattern) to avoid repeated FieldPermission queries within a request.
     """
     if user.is_superuser:
         return "readwrite"
+
+    request = get_current_request()
+    cache_key = (model, field_name, user.pk) if request is not None else None
+    if cache_key is not None:
+        cache = getattr(request, "_field_permission_cache", None)
+        if cache is None:
+            cache = {}
+            request._field_permission_cache = cache
+        if cache_key in cache:
+            return cache[cache_key]
 
     content_type = HorillaContentType.objects.get_for_model(model)
 
@@ -421,21 +463,43 @@ def get_user_field_permission(user, model, field_name):
     ).first()
 
     if user_perm:
-        return user_perm.permission_type
+        result = user_perm.permission_type
+    else:
+        result = None
+        if hasattr(user, "role") and user.role:
+            role_perm = FieldPermission.objects.filter(
+                role=user.role, content_type=content_type, field_name=field_name
+            ).first()
 
-    if hasattr(user, "role") and user.role:
-        role_perm = FieldPermission.objects.filter(
-            role=user.role, content_type=content_type, field_name=field_name
-        ).first()
+            if role_perm:
+                result = role_perm.permission_type
 
-        if role_perm:
-            return role_perm.permission_type
+        if result is None:
+            model_defaults = getattr(model, "default_field_permissions", {})
+            result = model_defaults.get(field_name, "readwrite")
 
-    model_defaults = getattr(model, "default_field_permissions", {})
-    if field_name in model_defaults:
-        return model_defaults[field_name]
+    if cache_key is not None:
+        cache[cache_key] = result
 
-    return "readwrite"
+    return result
+
+
+def field_readonly_hidden_if(model, field_name):
+    """
+    Build a `hidden_if` callable for an action dict that hides the action
+    when `field_name` on `model` is readonly for the current user, per the
+    FieldPermission system. Use for actions (e.g. "Change Owner") whose
+    modal form edits a field that may be locked independently of the
+    action's own model permission (permission/own_permission/owner_field).
+    """
+
+    def _hidden_if(_obj):
+        request = get_current_request()
+        if not request or not request.user.is_authenticated:
+            return False
+        return get_user_field_permission(request.user, model, field_name) == "readonly"
+
+    return _hidden_if
 
 
 def get_field_permissions_for_model(user, model):
@@ -445,6 +509,12 @@ def get_field_permissions_for_model(user, model):
 
     This is optimized to reduce database queries by fetching
     all permissions at once instead of one by one.
+
+    List/filter/column builders call ``filter_hidden_fields`` (and thus this
+    helper) several times for the same (user, model) in a single request, so
+    the result is cached on the current request (same pattern as
+    ``get_user_field_permission``) to avoid repeating the user+role
+    FieldPermission queries.
     """
 
     if not user.is_authenticated:
@@ -456,6 +526,16 @@ def get_field_permissions_for_model(user, model):
 
     if user.is_superuser:
         return {}
+
+    request = get_current_request()
+    cache_key = (model, user.pk) if request is not None else None
+    if cache_key is not None:
+        cache = getattr(request, "_field_permissions_for_model_cache", None)
+        if cache is None:
+            cache = {}
+            request._field_permissions_for_model_cache = cache
+        if cache_key in cache:
+            return cache[cache_key]
 
     content_type = HorillaContentType.objects.get_for_model(model)
     permissions_dict = {}
@@ -476,6 +556,9 @@ def get_field_permissions_for_model(user, model):
     for field_name, default_value in model_defaults.items():
         if field_name not in permissions_dict:
             permissions_dict[field_name] = default_value
+
+    if cache_key is not None:
+        cache[cache_key] = permissions_dict
 
     return permissions_dict
 
@@ -550,6 +633,72 @@ def get_editable_fields(user, model, fields_list):
         for field_name in fields_list
         if field_permissions.get(field_name, "readwrite") == "readwrite"
     ]
+
+
+def get_allowed_user_ids(user):
+    """
+    Return the set of user PKs that `user` is considered an owner for.
+
+    Includes the user themselves plus all users in subordinate roles
+    (resolved recursively via the role hierarchy). This is the single
+    canonical implementation used by list views, detail views, forms,
+    and filterset mixins when enforcing view_own / change_own access.
+
+    Loads the whole role tree for the user's company in one query and
+    walks it in memory, instead of issuing a `subroles` + user query per
+    role in the hierarchy.
+
+    List views call this once per owner_field action per row (e.g. Edit,
+    Change Owner, Duplicate, Delete on the same page), so the result is
+    cached on the current request per user, following the same
+    request-cache pattern as get_custom_field_definitions, to avoid
+    re-walking the role tree and re-querying users on every row.
+    """
+    request = get_current_request()
+    cache = None
+    if request is not None:
+        cache = getattr(request, "_allowed_user_ids_cache", None)
+        if cache is None:
+            cache = {}
+            request._allowed_user_ids_cache = cache
+        if user.pk in cache:
+            return cache[user.pk]
+
+    from horilla.auth.models import User
+
+    allowed = {user.pk}
+    role = getattr(user, "role", None)
+    if role is None:
+        if cache is not None:
+            cache[user.pk] = allowed
+        return allowed
+
+    from .models import Role
+
+    children_by_parent = {}
+    for role_id, parent_id in Role.objects.filter(
+        company_id=role.company_id
+    ).values_list("id", "parent_role_id"):
+        children_by_parent.setdefault(parent_id, []).append(role_id)
+
+    subordinate_role_ids = []
+    stack = list(children_by_parent.get(role.pk, []))
+    while stack:
+        role_id = stack.pop()
+        subordinate_role_ids.append(role_id)
+        stack.extend(children_by_parent.get(role_id, []))
+
+    if subordinate_role_ids:
+        allowed.update(
+            User.objects.filter(role_id__in=subordinate_role_ids).values_list(
+                "pk", flat=True
+            )
+        )
+
+    if cache is not None:
+        cache[user.pk] = allowed
+
+    return allowed
 
 
 def is_owner(model_class, pk):

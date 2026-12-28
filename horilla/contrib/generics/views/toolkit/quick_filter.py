@@ -5,28 +5,42 @@ Use these functions from any view; no mixin inheritance required.
 
 # Standard library imports
 import logging
+from urllib.parse import urlparse
 
 from django.contrib import messages
 
 # Third-party imports (Django)
+from django.http import QueryDict
 from django.template.loader import render_to_string
 
 from horilla.contrib.core.models import QuickFilter
-from horilla.http import HttpResponse
 
 # First party imports (Horilla)
 from horilla.shortcuts import render
 from horilla.utils.translation import gettext_lazy as _
+from horilla.web import HttpResponse
 
 logger = logging.getLogger(__name__)
 
 
+def _quick_filters_enabled(view):
+    """Quick filters are a plain-list-view feature - `supports_quick_filters`
+    (False on Kanban/GroupBy/Card/Split/Chart/Timeline) overrides whatever
+    `enable_quick_filters` a concrete view class sets.
+    """
+    return getattr(view, "enable_quick_filters", False) and getattr(
+        view, "supports_quick_filters", True
+    )
+
+
 def get_available_quick_filter_fields(view):
     """Auto-detect fields suitable for quick filtering (ForeignKey, Choice, Boolean)."""
-    if not getattr(view, "enable_quick_filters", False):
+    if not _quick_filters_enabled(view):
         return []
 
-    exclude = getattr(view, "exclude_quick_filter_fields", [])
+    exclude = list(getattr(view, "exclude_quick_filter_fields", []) or [])
+    if not view.request.session.get("show_all_companies", False):
+        exclude.append("company")
     available_fields = []
 
     for field in view.model._meta.fields:
@@ -63,23 +77,30 @@ def get_available_quick_filter_fields(view):
         if field_info:
             available_fields.append(field_info)
 
+    available_fields.extend(view.get_extra_quick_filter_fields())
     return available_fields
 
 
 def get_quick_filters(view):
     """Get active quick filters for current user and model."""
-    if not getattr(view, "enable_quick_filters", False):
+    if not _quick_filters_enabled(view):
         return []
 
-    return QuickFilter.objects.filter(
+    quick_filters = QuickFilter.objects.filter(
         user=view.request.user,
         app_label=view.model._meta.app_label,
         model_name=view.model.__name__,
     )
+    if not view.request.session.get("show_all_companies", False):
+        quick_filters = quick_filters.exclude(field_name="company")
+    return quick_filters
 
 
 def get_quick_filter_choices(view, field_name):
     """Get choices for a quick filter field."""
+    extra_choices = view.get_extra_quick_filter_choices(field_name)
+    if extra_choices is not None:
+        return extra_choices
     try:
         field = view.model._meta.get_field(field_name)
         if getattr(field, "editable", True) is False:
@@ -100,9 +121,14 @@ def get_quick_filter_choices(view, field_name):
             related_model = field.related_model
             queryset = related_model.objects.all()
 
-            if getattr(view, "filterset_class", None) and field_name:
+            filterset_class = (
+                view.get_filterset_class()
+                if hasattr(view, "get_filterset_class")
+                else getattr(view, "filterset_class", None)
+            )
+            if filterset_class and field_name:
                 try:
-                    temp_filterset = view.filterset_class(request=view.request, data={})
+                    temp_filterset = filterset_class(request=view.request, data={})
                     if field_name in temp_filterset.filters:
                         filter_obj = temp_filterset.filters[field_name]
                         if hasattr(filter_obj, "field") and hasattr(
@@ -141,11 +167,7 @@ def is_valid_quick_filter_value(view, field_name, filter_value):
 
 def apply_quick_filters(queryset, view):
     """Apply active quick filters to queryset. Invalid choice values are ignored (show All)."""
-    if not getattr(view, "enable_quick_filters", False):
-        return queryset
-
-    view_type = view.request.GET.get("view_type") or view.get_default_view_type()
-    if view_type != "all":
+    if not _quick_filters_enabled(view):
         return queryset
 
     for qf in get_quick_filters(view):
@@ -153,6 +175,12 @@ def apply_quick_filters(queryset, view):
         if not filter_value or not is_valid_quick_filter_value(
             view, qf.field_name, filter_value
         ):
+            continue
+        extra_queryset = view.apply_extra_quick_filter(
+            queryset, qf.field_name, filter_value
+        )
+        if extra_queryset is not None:
+            queryset = extra_queryset
             continue
         try:
             field = view.model._meta.get_field(qf.field_name)
@@ -311,18 +339,37 @@ def handle_quick_filter_get(request, view):
         available_fields = [
             f for f in available_fields if f["name"] not in existing_field_names
         ]
+        # Carry the filters/search currently applied in the browser. The nav link
+        # can be stale (the nav isn't re-rendered when a search is applied), so
+        # prefer the page URL htmx reports over the link's own query string.
+        current_url = request.headers.get("HX-Current-URL", "")
+        if current_url:
+            search_params = QueryDict(urlparse(current_url).query, mutable=True)
+        else:
+            search_params = request.GET.copy()
+        for key in (
+            "show_add_quick_filter",
+            "page",
+            "remove_filter",
+            "clear_all_filters",
+        ):
+            search_params.pop(key, None)
         context = {
             "available_fields": available_fields,
             "search_url": getattr(view, "search_url", None) or request.path,
             "view_id": getattr(view, "view_id", ""),
+            "search_params": search_params.urlencode(),
         }
-        return render(request, "partials/add_quick_filter_form.html", context)
+        response = render(request, "partials/add_quick_filter_form.html", context)
+        # The form opens in a modal; it must never change the browser URL
+        response["HX-Push-Url"] = "false"
+        return response
     return None
 
 
 def update_quick_filter_context(context, view):
     """Inject quick filter data into the template context."""
-    if not getattr(view, "enable_quick_filters", False):
+    if not _quick_filters_enabled(view):
         context["enable_quick_filters"] = False
         context["quick_filters"] = []
         context["available_quick_filter_fields"] = []
@@ -368,13 +415,13 @@ def update_quick_filter_context(context, view):
     num_filters = len(quick_filters)
     if num_filters > 0:
         if num_filters <= 4:
-            context["quick_filters_height_adjustment"] = 285
+            context["quick_filters_height_adjustment"] = 265
         else:
             rows_lg = (num_filters + 3) // 4
-            base_height = 285
+            base_height = 265
             height_per_row = 50
             additional_rows = rows_lg - 1
             total_height_reduction = base_height + (additional_rows * height_per_row)
             context["quick_filters_height_adjustment"] = total_height_reduction
     else:
-        context["quick_filters_height_adjustment"] = 245
+        context["quick_filters_height_adjustment"] = 225

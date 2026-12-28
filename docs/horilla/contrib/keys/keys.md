@@ -59,7 +59,54 @@ For uniqueness rules and conflict handling, see [default_shortcut_registration.m
 
 ## Menu (`menu.py`)
 
-Registers **My Settings** or **Settings** entry for the shortcut editor (`short-key-view` path). Exact HTMX attributes live in `menu.py`.
+`ShortKeySettings` is registered with `@my_settings_menu.register`:
+
+| Attribute | Value |
+|-----------|-------|
+| `title` | `_("Short Keys")` |
+| `url` | `reverse_lazy("keys:short_key_view")` |
+| `active_urls` | `["keys:short_key_view"]` |
+| `order` | `6` |
+| `perm` | `["keys.view_shortcutkey", "keys.view_own_shortcutkey"]` |
+
+The `perm` attribute uses **any-of** semantics (`has_any_perms`): the menu entry is visible when the user holds **either** `view_shortcutkey` **or** `view_own_shortcutkey`. Users without either permission do not see the entry in the My Settings sidebar.
+
+---
+
+## View permissions (`views.py`)
+
+`ShortKeyView` uses the shared [My Settings list shell](../../horilla/contrib/core/settings_list_shell.md#my-settings-list-shell-my_settings_list_shellhtml):
+
+```python
+class ShortKeyView(LoginRequiredMixin, HorillaView):
+    template_name = "settings/my_settings_list_shell.html"
+    view_id = "short-key-view"
+    nav_url = reverse_lazy("keys:short_key_nav")
+    list_url = reverse_lazy("keys:short_key_list")
+```
+
+`ShortKeyView` is protected at the dispatch level:
+
+```python
+@method_decorator(
+    permission_required_or_denied(
+        ["keys.view_shortcutkey", "keys.view_own_shortcutkey"]
+    ),
+    name="dispatch",
+)
+class ShortKeyView(View):
+    ...
+```
+
+Any request from a user who lacks both `view_shortcutkey` and `view_own_shortcutkey` is denied (HTTP 403) before the view body runs. This mirrors the menu-level `perm` filter so the two layers stay consistent.
+
+`ShortKeyListView` exposes the user's keys as a queryset property and does not override `get_queryset`, so the base list view applies search, filters and sorting. `ShortKeyFilter.filter_search` matches the stored page path, the displayed page title, the key and the command.
+
+---
+
+## Form (`forms.py`)
+
+`ShortcutKeyForm` (`HorillaModelForm`) sets `field_order = ["page", "command", "key"]`, so the user picks the page, then the command key, then types the key ("Alt + R" built left to right). The view hides `user` and `company`, which keep their place after these.
 
 ---
 
@@ -82,3 +129,4 @@ Read **`ShortcutKey`** for:
 ## Related documentation
 
 - Step-by-step extension guide for other apps: [default_shortcut_registration.md](default_shortcut_registration.md)
+- My Settings list shell: [../core/settings_list_shell.md](../core/settings_list_shell.md#my-settings-list-shell-my_settings_list_shellhtml)

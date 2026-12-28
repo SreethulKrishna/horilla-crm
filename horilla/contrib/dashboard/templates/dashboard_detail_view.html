@@ -1,89 +1,15 @@
 {% extends "components/modelcontent_layout.html" %}
-{% load static i18n horilla_tags dashboard_tags %}
-
+{% load  dashboard_tags %}
 {% block main_content_classes %}overflow-hidden overflow-y-auto h-[100vh]{% endblock %}
 
 {% block navbar %}
-    <button
-        id="reloadButton"
-        hidden
-        hx-get="{{ request.path }}?{{request.GET.urlencode}}"
-        hx-target="#mainContent"
-        hx-trigger="click"
-        hx-swap="outerHTML"
-        hx-select="#mainContent"
-    >
-        click
-    </button>
+    {% reload_button "#mainContent" %}
 
-    <div class="bg-white px-5 border-b border-b-dark-50 fixed w-fill-available z-30">
-        <div class="flex flex-wrap items-center gap-2 justify-between">
-            <div class="flex items-start">
-                <button
-                    class=""
-                    hx-get="{{ previous_url }}"
-                    hx-target="#mainContent"
-                    hx-select-oob="#sideMenuContainer"
-                    hx-swap="outerHTML"
-                    hx-select="#mainContent"
-                    hx-push-url="true"
-                    onclick="console.log('Back button clicked. URL:', '{{ previous_url }}'); return true"
-                >
-                    <i class="fas fa-arrow-left mr-2"></i>
-                </button>
-                <div>
-                    <h3 class="text-md font-semibold">{{ dashboard.name }}</h3>
-                </div>
-            </div>
-            <div class="flex items-center gap-5 h-[70px]">
-                <div class="flex items-center gap-5">
-                    <div class="flex items-center gap-3">
-                        {% has_perm "dashboard.add_dashboardcomponent" as can_add_component %}
-                        {% if can_add_component %}
-                            <button
-                                id="addComponentBtn"
-                                hx-get="{% url 'dashboard:component_create' %}?{{ request.GET.urlencode}}&dashboard={{current_obj.pk}}"
-                                onclick="openModal()"
-                                hx-target="#modalBox"
-                                hx-swap="innerHTML"
-                                class="border border-primary-500 btn-with-icon flex items-center gap-3 text-sm px-4 py-2 rounded-md text-primary-600 bg-primary-100 hover:bg-primary-600 hover:text-[white] transition duration-300 cursor-pointer"
-                            >
-                                <i class="fa-solid fa-plus"></i>
-                                {% trans "Add components"|force_escape %}
-                            </button>
-                        {% endif %}
-                        {% if has_components %}
-                            <button
-                                type="button"
-                                id="editLayoutBtn"
-                                onclick="toggleEditMode()"
-                                class="text-sm px-4 py-2 bg-primary-600 rounded-md hover:bg-primary-800 transition duration-300 text-[white]"
-                            >
-                                {% trans "Reorder"|force_escape %}
-                            </button>
-                            <span id="editModeActions" class="hidden items-center gap-2">
-                                <button
-                                    type="button"
-                                    onclick="saveDragOrder()"
-                                    id="saveOrderBtn"
-                                    class="text-sm px-4 py-2 bg-primary-600 rounded-md transition duration-300 text-[white]"
-                                >
-                                    {% trans "Save"|force_escape %}
-                                </button>
-                                <button
-                                    type="button"
-                                    onclick="toggleEditMode()"
-                                    id="cancelEditBtn"
-                                    class="text-sm px-4 py-2 rounded-md border border-primary-600 text-primary-600 transition duration-300 cursor-pointer"
-                                >
-                                    {% trans "Cancel"|force_escape %}
-                                </button>
-                            </span>
-                        {% endif %}
-                    </div>
-                </div>
-            </div>
-        </div>
+    <div
+        id="navBar"
+        hx-get="{% url 'dashboard:dashboard_detail_nav_view' %}?{{ request.GET.urlencode }}&dashboard={{ current_obj.pk }}&previous_url={{ previous_url|urlencode:'' }}"
+        hx-trigger="load"
+    >
     </div>
 {% endblock navbar %}
 
@@ -106,7 +32,7 @@
                                     data-component-id="{{ component.id }}"
                                 >
                                     <div
-                                        class="edit-drag-handle hidden absolute left-2 top-2 cursor-grab text-gray-400 z-20"
+                                        class="edit-drag-handle hidden flex absolute end-2 top-2 cursor-grab z-[6] w-7 h-7 items-center justify-center rounded-md text-primary-600 hover:bg-primary-300"
                                         title="{% trans 'Drag to reorder' %}"
                                     >
                                         <i class="fa-solid fa-grip-vertical"></i>
@@ -144,19 +70,26 @@
                                     data-component-id="{{ component.id }}"
                                 >
                                     {# overflow-visible on chart cards so ECharts tooltips are not clipped; tables keep overflow hidden via inner wrapper if needed #}
-                                    <div class="shadow-sm bg-white rounded-lg z-0 p-4 relative {% if component.component_type == 'chart' %}overflow-visible{% else %}overflow overflow-hidden{% endif %}">
+                                    <div class="h-full shadow-sm bg-white rounded-lg p-4 relative {% if component.component_type == 'chart' %}overflow-visible{% else %}overflow overflow-hidden{% endif %}">
                                         <div
-                                            class="edit-drag-handle hidden absolute left-2 top-2 cursor-grab text-gray-400 z-20"
+                                            class="edit-drag-handle hidden flex absolute end-2 top-2 cursor-grab z-[6] w-7 h-7 items-center justify-center rounded-md text-primary-600 hover:bg-primary-300"
                                             title="{% trans 'Drag to reorder' %}"
                                         >
                                             <i class="fa-solid fa-grip-vertical"></i>
                                         </div>
                                         <div class="flex items-center justify-between mb-3">
-                                            <h3 class="text-md font-semibold">{{ component.name }}</h3>
+                                            <div>
+                                                <h3 class="text-md font-semibold">{{ component.name }}</h3>
+                                                {% if component.description %}
+                                                    <p class="text-xs text-gray-500">{{ component.description }}</p>
+                                                {% endif %}
+                                            </div>
                                             {% has_perm "dashboard.change_dashboard" as can_change_dashboard %}
+                                            {% has_perm "dashboard.change_own_dashboard" as can_change_own_dashboard %}
                                             {% has_perm "dashboard.delete_dashboard" as can_delete_dashboard %}
-                                            {% if component.component_type == 'chart' or component.component_type == 'table_data' and can_change_dashboard or component.component_type == 'table_data' and instance.dashboard_owner == request.user or component.component_type == 'table_data' and can_delete_dashboard %}
-                                                <div class="relative dropdown-wrapper z-[10]">
+                                            {% has_perm "dashboard.delete_own_dashboard" as can_delete_own_dashboard %}
+                                            {% if component.component_type == 'chart' or component.component_type == 'table_data' and can_change_dashboard or component.component_type == 'table_data' and can_change_own_dashboard and instance.dashboard_owner == request.user or component.component_type == 'table_data' and can_delete_dashboard or component.component_type == 'table_data' and can_delete_own_dashboard and instance.dashboard_owner == request.user %}
+                                                <div class="component-actions relative dropdown-wrapper z-[5]">
                                                     <button
                                                         id="dropdownbtn-{{ component.id }}"
                                                         type="button"
@@ -164,7 +97,7 @@
                                                     >
                                                         <i class="fa fa-ellipsis-h" aria-hidden="true"></i>
                                                     </button>
-                                                    <div class="dropdown-content absolute bg-white border-primary-300 rounded-lg shadow-lg min-w-[150px] py-2 right-0 border border-gray-200 z-[9]">
+                                                    <div class="dropdown-content absolute bg-white border-primary-300 rounded-lg shadow-lg min-w-[150px] py-2 end-0 border border-gray-200 z-[9]">
                                                         <ul
                                                             class="text-sm py-1"
                                                             aria-labelledby="dropdownbtn-{{ component.id }}"
@@ -193,7 +126,8 @@
 
                                                             <!-- Edit/Update option - for chart and table components -->
                                                             {% has_perm "dashboard.change_dashboard" as can_change_dashboard %}
-                                                            {% if can_change_dashboard or instance.dashboard_owner == request.user %}
+                                                            {% has_perm "dashboard.change_own_dashboard" as can_change_own_dashboard %}
+                                                            {% if can_change_dashboard or can_change_own_dashboard and instance.dashboard_owner == request.user %}
                                                                 {% if component.component_type == 'chart' or component.component_type == 'table_data' %}
                                                                     {% if not component.reports %}
                                                                         <li>
@@ -205,7 +139,7 @@
                                                                                 hx-target="#modalBox"
                                                                                 hx-swap="innerHTML"
                                                                             >
-                                                                                {% trans "Update"|force_escape %}
+                                                                                {% trans "Edit"|force_escape %}
                                                                             </a>
                                                                         </li>
                                                                     {% endif %}
@@ -225,8 +159,7 @@
                                                                 </li>
                                                             {% endif %}
 
-                                                            {% has_perm "dashboard.delete_dashboard" as can_delete_dashboard %}
-                                                            {% if can_delete_dashboard %}
+                                                            {% if can_delete_dashboard or can_delete_own_dashboard and instance.dashboard_owner == request.user %}
                                                                 <li>
                                                                     <a
                                                                         href="#"
@@ -250,7 +183,7 @@
                                         {% if component.component_type == 'chart' %}
                                             <div
                                                 class="chart-container relative w-full overflow-visible"
-                                                style="height: 344px; min-height: 344px"
+                                                style="height: 280px; min-height: 280px"
                                             >
                                                 <div
                                                     hx-get="{% url 'dashboard:component_chart' component_id=component.id %}"
@@ -259,38 +192,38 @@
                                                     class="w-full h-full"
                                                 >
                                                     <div class="text-gray-500 text-sm flex items-center justify-center h-full">
-                                                        {% trans " Loading chart..."|force_escape %}
+                                                        {% trans "Loading chart..."|force_escape %}
                                                     </div>
                                                 </div>
                                             </div>
-                                            {% if component.reports %}
-                                                <div class="mt-3 flex items-center gap-2 text-xs text-gray-600">
-                                                    <span
-                                                        class="inline-flex items-center gap-1.5 px-2.5 py-1 bg-primary-300 rounded-md"
-                                                    >
-                                                        <i class="fa-solid fa-file-lines text-black"></i>
-                                                        <span
-                                                            class="font-bold"
-                                                        >{% trans "Created From report"|force_escape %}</span>
-                                                        <a
-                                                            href="{% url 'reports:report_detail' component.reports.pk %}?section=analytics"
-                                                            class="text-primary-600 hover:text-blue-800 font-bold"
-                                                            hx-get="{% url 'reports:report_detail' component.reports.pk %}?section=analytics"
-                                                            hx-target="#mainContent"
-                                                            hx-swap="outerHTML"
-                                                            hx-select="#mainContent"
-                                                            hx-push-url="true"
-                                                        >
-                                                            {{ component.reports.name }}
-                                                        </a>
-                                                    </span>
-                                                </div>
-                                            {% endif %}
                                         {% elif component.component_type == 'table_data' %}
                                             <div>
                                                 {% with ctx=table_contexts|lookup:component.id %}
                                                     {% unpack_context ctx %} {% include "list_view.html" %}
                                                 {% endwith %}
+                                            </div>
+                                        {% endif %}
+                                        {% if component.reports %}
+                                            <div class="mt-3 flex items-center gap-2 text-xs text-gray-600">
+                                                <span
+                                                    class="inline-flex items-center gap-1.5 px-2.5 py-1 bg-primary-300 rounded-md"
+                                                >
+                                                    <i class="fa-solid fa-file-lines text-black"></i>
+                                                    <span
+                                                        class="font-bold"
+                                                    >{% trans "Created From report"|force_escape %}</span>
+                                                    <a
+                                                        href="{% url 'reports:report_detail' component.reports.pk %}?section=analytics"
+                                                        class="text-primary-600 hover:text-blue-800 font-bold"
+                                                        hx-get="{% url 'reports:report_detail' component.reports.pk %}?section=analytics"
+                                                        hx-target="#mainContent"
+                                                        hx-swap="outerHTML"
+                                                        hx-select="#mainContent"
+                                                        hx-push-url="true"
+                                                    >
+                                                        {{ component.reports.name }}
+                                                    </a>
+                                                </span>
                                             </div>
                                         {% endif %}
                                     </div>
@@ -318,7 +251,7 @@
                     </svg>
                 </div>
                 <h3 class="text-xl font-semibold text-gray-700 mb-2">
-                    {% trans 'No Components Added'|force_escape %}
+                    {% trans "No Components Added"|force_escape %}
                 </h3>
                 <p class="text-gray-500 mb-6 max-w-md">
                     {% trans "This dashboard doesn't have any components yet. Add charts, tables, KPIs, or targets to visualize your data."|force_escape %}
@@ -328,212 +261,6 @@
 
         <!-- Ensure jsPDF is available for chart PDF export (e.g. when view is loaded via HTMX) -->
         <script src="{% static 'assets/js/jspdf/jspdf.umd.min.js' %}"></script>
-        <script>
-            $(document).ready(function () {
-                initializeSelect2();
-                bindEventHandlers();
-            });
-
-            function initializeSelect2() {
-                $("#exportFormat").select2({
-                    width: "100%",
-                    theme: "default",
-                });
-
-                $("select").on("select2:select", function (e) {
-                    this.dispatchEvent(new Event("change"));
-                });
-            }
-
-            var sortableKpis = null;
-            var sortableComponents = null;
-            var editMode = false;
-
-            function toggleEditMode() {
-                editMode = !editMode;
-                var $view = $("#dashboard-detail-view");
-                if (editMode) {
-                    $("#editLayoutBtn").addClass("hidden");
-                    $("#editModeActions").removeClass("hidden").addClass("flex");
-                    $("#addComponentBtn").addClass("hidden");
-                    $view.addClass("edit-mode");
-                    $view.find(".edit-drag-handle").removeClass("hidden");
-                    initDragSortables();
-                } else {
-                    $("#editLayoutBtn").removeClass("hidden");
-                    $("#editModeActions").addClass("hidden").removeClass("flex");
-                    $("#addComponentBtn").removeClass("hidden");
-                    $view.removeClass("edit-mode");
-                    $view.find(".edit-drag-handle").addClass("hidden");
-                    destroyDragSortables();
-                }
-            }
-
-            function initDragSortables() {
-                if (typeof Sortable === "undefined") return;
-                var kpiList = document.getElementById("reorderable-kpis");
-                var compList = document.getElementById("reorderable-components");
-                var handle = ".edit-drag-handle";
-                if (kpiList && !sortableKpis) {
-                    sortableKpis = Sortable.create(kpiList, {
-                        handle: handle,
-                        animation: 150,
-                        ghostClass: "opacity-50"
-                    });
-                }
-                if (compList && !sortableComponents) {
-                    sortableComponents = Sortable.create(compList, {
-                        handle: handle,
-                        animation: 150,
-                        ghostClass: "opacity-50"
-                    });
-                }
-            }
-
-            function destroyDragSortables() {
-                if (sortableKpis) { sortableKpis.destroy(); sortableKpis = null; }
-                if (sortableComponents) { sortableComponents.destroy(); sortableComponents = null; }
-            }
-
-            function saveDragOrder() {
-                var $view = $("#dashboard-detail-view");
-                var url = $view.data("reorder-url");
-                var csrfToken = $view.data("csrf-token");
-                if (!url) return;
-
-                function postOrder(reorderType, order) {
-                    var formData = new FormData();
-                    formData.append("csrfmiddlewaretoken", csrfToken);
-                    formData.append("reorder_type", reorderType);
-                    order.forEach(function(id) { formData.append("component_order", id); });
-                    return $.ajax({
-                        url: url,
-                        method: "POST",
-                        data: formData,
-                        processData: false,
-                        contentType: false,
-                        headers: { "X-CSRFToken": csrfToken }
-                    });
-                }
-
-                var kpiIds = [];
-                $("#reorderable-kpis").find("[data-component-id]").each(function() {
-                    kpiIds.push($(this).data("component-id"));
-                });
-                var compIds = [];
-                $("#reorderable-components").find("[data-component-id]").each(function() {
-                    compIds.push($(this).data("component-id"));
-                });
-
-                if (!kpiIds.length && !compIds.length) {
-                    toggleEditMode();
-                    return;
-                }
-                $("#saveOrderBtn").prop("disabled", true);
-                var p = $.Deferred().resolve();
-                if (kpiIds.length) p = p.then(function() { return postOrder("kpi", kpiIds); });
-                if (compIds.length) p = p.then(function() { return postOrder("components", compIds); });
-                p.done(function() {
-                    toggleEditMode();
-                    window.location.reload();
-                }).fail(function() {
-                    window.location.reload();
-                }).always(function() {
-                    $("#saveOrderBtn").prop("disabled", false);
-                });
-            }
-
-
-            window.toggleEditMode = toggleEditMode;
-            window.saveDragOrder = saveDragOrder;
-
-            function exportChart(chartId, chartName, format) {
-                const $chartDom = $("#" + chartId);
-
-                if ($chartDom.length === 0) {
-                    console.error("Chart DOM element not found for ID:", chartId);
-                    alert("Failed to export chart: Chart element not found.");
-                    return;
-                }
-
-                if (
-                    typeof EChartsConfig === "undefined" ||
-                    typeof echarts === "undefined"
-                ) {
-                    console.error("EChartsConfig or echarts not available");
-                    alert("Failed to export chart: Required libraries are not available.");
-                    return;
-                }
-
-                const myChart = echarts.getInstanceByDom($chartDom[0]);
-
-                if (myChart) {
-                    EChartsConfig.exportChart(myChart, chartName, format);
-                } else {
-                    console.error("Chart instance not found for ID:", chartId);
-                    alert("Failed to export chart: Chart instance not found.");
-                }
-            }
-
-            // Dashboard-specific PDF export, similar to report_detail.html
-            function exportDashboardChartAsPDF(componentId, filename) {
-                try {
-                    if (!window.jspdf || !window.jspdf.jsPDF) {
-                        console.error('jsPDF library is not loaded.');
-                        alert('Failed to export PDF: jsPDF library is not loaded.');
-                        return;
-                    }
-
-                    var compKey = 'dashboard-component-' + componentId;
-                    var entry = window.chartInstances && window.chartInstances[compKey];
-
-                    if (!entry || !entry.instance || entry.instance.isDisposed()) {
-                        console.error('Chart instance not found or disposed for component ID:', componentId);
-                        alert('Failed to export PDF: Chart instance not available.');
-                        return;
-                    }
-
-                    var chartInstance = entry.instance;
-                    chartInstance.resize();
-
-                    var imgData = chartInstance.getDataURL({
-                        pixelRatio: 2,
-                        backgroundColor: '#fff',
-                        excludeComponents: ['toolbox']
-                    });
-
-                    if (!imgData) {
-                        console.error('Failed to generate chart image data.');
-                        alert('Failed to export PDF: Could not generate chart image.');
-                        return;
-                    }
-
-                    var jsPDF = window.jspdf.jsPDF;
-                    var pdf = new jsPDF({
-                        orientation: 'landscape',
-                        unit: 'px',
-                        format: [800, 400]
-                    });
-
-                    var imgProps = pdf.getImageProperties(imgData);
-                    var pdfWidth = pdf.internal.pageSize.getWidth();
-                    var pdfHeight = pdf.internal.pageSize.getHeight();
-                    var imgWidth = 700;
-                    var imgHeight = (imgProps.height * imgWidth) / imgProps.width;
-
-                    var x = (pdfWidth - imgWidth) / 2;
-                    var y = (pdfHeight - imgHeight) / 2;
-
-                    pdf.addImage(imgData, 'PNG', x, y, imgWidth, imgHeight);
-                    pdf.save(filename + '.pdf');
-                } catch (error) {
-                    console.error('Error exporting chart as PDF:', error);
-                    alert('Failed to export PDF: An error occurred.');
-                }
-            }
-
-            window.exportChart = exportChart;
-            window.exportDashboardChartAsPDF = exportDashboardChartAsPDF;
-        </script>
+        <script src="{% static 'dashboard/assets/js/dashboard_detail_view.js' %}"></script>
     </div>
 {% endblock main %}

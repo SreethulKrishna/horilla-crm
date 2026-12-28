@@ -8,10 +8,11 @@ import logging
 # Third-party imports (Django)
 from django import forms
 
-# First party imports (Horilla)
-from horilla.auth.models import User
-
 # First-party imports (Horilla)
+from horilla.auth.models import User
+from horilla.contrib.generics.forms.form_class_mixin import guard_model_choice_overflow
+from horilla.contrib.utils.middlewares import get_active_company
+from horilla.core.exceptions import ValidationError
 from horilla.urls import reverse_lazy
 from horilla.utils.translation import gettext_lazy as _
 
@@ -41,9 +42,10 @@ class AddUsersToRoleForm(forms.Form):
                         "model_name": str(User.__name__),
                     },
                 ),
-                "data-placeholder": "Select user",
+                "data-placeholder": "Select User",
                 "multiple": "multiple",
                 "data-field-name": "users",
+                "data-form-class": "horilla.contrib.core.forms.AddUsersToRoleForm",
                 "id": "id_users",
             }
         ),
@@ -67,6 +69,34 @@ class AddUsersToRoleForm(forms.Form):
                 self.fields[field_name].widget = forms.HiddenInput()
                 self.fields[field_name].widget.attrs.update({"class": "hidden-input"})
 
+        # Only offer users from the selected role's company
+        role = self.initial.get("role")
+        if not isinstance(role, Role):
+            role_id = self.data.get("role") or role
+            try:
+                role = Role.objects.filter(pk=role_id).first() if role_id else None
+            except (ValueError, TypeError):
+                # Invalid input (e.g. "abc"): let the form field report it
+                # as a normal validation error instead of a server error.
+                role = None
+        company = (role.company if role else None) or get_active_company(self.request)
+        if company:
+            self.fields["users"].queryset = User.objects.filter(company=company)
+
+    @classmethod
+    def get_select2_label(cls, obj, field_name):
+        """Show the user's current role next to their name in the dropdown."""
+        if field_name != "users":
+            return None
+        role = getattr(obj, "role", None)
+        label = str(obj)
+        return f"{label} ({role})" if role else f"{label} ({_('No role')})"
+
+    def full_clean(self):
+        """Report out of range ids as an invalid choice instead of a 500."""
+        guard_model_choice_overflow(self)
+        super().full_clean()
+
     def clean(self):
         """Ensure no user is already assigned to the selected role."""
         cleaned_data = super().clean()
@@ -74,9 +104,15 @@ class AddUsersToRoleForm(forms.Form):
         users = cleaned_data.get("users")
 
         if role and users:
+            if role.company_id:
+                other_company = users.exclude(company_id=role.company_id)
+                if other_company.exists():
+                    raise ValidationError(
+                        _("The following user(s) do not belong to the role's company")
+                    )
             duplicates = users.filter(role=role)
             if duplicates.exists():
-                raise forms.ValidationError(
+                raise ValidationError(
                     _("The following user(s) are already assigned to this role")
                 )
 
@@ -113,7 +149,7 @@ class AddSuperUsersForm(forms.Form):
                         "model_name": str(User.__name__),
                     },
                 ),
-                "data-placeholder": "Select users",
+                "data-placeholder": "Select Users",
                 "multiple": "multiple",
                 "data-field-name": "users",
                 "data-form-class": "horilla.contrib.core.forms.AddSuperUsersForm",
@@ -137,13 +173,7 @@ class AddSuperUsersForm(forms.Form):
         super().__init__(*args, **kwargs)
 
         # Filter users to only show non-superusers from the same company
-        company = (
-            getattr(self.request, "active_company", None) if self.request else None
-        ) or (
-            self.request.user.company
-            if self.request and self.request.user.is_authenticated
-            else None
-        )
+        company = get_active_company(self.request)
 
         if company:
             self.fields["users"].queryset = User.objects.filter(
@@ -156,6 +186,11 @@ class AddSuperUsersForm(forms.Form):
             if field_name in self.fields:
                 self.fields[field_name].widget = forms.HiddenInput()
                 self.fields[field_name].widget.attrs.update({"class": "hidden-input"})
+
+    def full_clean(self):
+        """Report out of range ids as an invalid choice instead of a 500."""
+        guard_model_choice_overflow(self)
+        super().full_clean()
 
     def clean(self):
         """Ensure selected users are not already superusers."""
@@ -172,7 +207,7 @@ class AddSuperUsersForm(forms.Form):
                         for user in already_superusers
                     ]
                 )
-                raise forms.ValidationError(
+                raise ValidationError(
                     _("The following user(s) are already superusers: {users}").format(
                         users=user_names
                     )

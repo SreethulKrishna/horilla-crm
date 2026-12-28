@@ -75,7 +75,7 @@ open http://localhost:8000
 ```
 
 On first launch, Horilla CRM will:
-1. Wait for PostgreSQL to be ready (30s timeout)
+1. Wait for the database host/port from `DATABASE_URL` (or `DB_HOST`/`DB_PORT`) via `python manage.py wait_for_db` (30 attempts, 1s apart). The PostgreSQL Compose service does **not** have to be named `db`.
 2. Run database migrations automatically
 3. Collect static files
 4. Start the Uvicorn ASGI server (with WebSocket support)
@@ -115,8 +115,8 @@ make logs
                │  ┌──────────────────────────────────┐  │
                │  │  Nginx (production profile only)  │  │
                │  │  - Static files (/static/)       │  │
-               │  │  - Media files (/media/)         │  │
                │  │  - Reverse proxy to web:8000     │  │
+               │  │    including /media/ (login)     │  │
                │  │  - WebSocket proxy (/ws/)        │  │
                │  │  - Gzip + security headers       │  │
                │  └──────────────┬───────────────────┘  │
@@ -184,8 +184,8 @@ make logs
 
 | Variable | Default | Description |
 |----------|---------|-------------|
-| `DEBUG` | `1` | Set to `0` for production |
-| `SECRET_KEY` | `dev-secret-key...` | **Change for production** — generate with `python -c "from django.core.management.utils import get_random_secret_key; print(get_random_secret_key())"` |
+| `DEBUG` | `0` | Set `DEBUG=1` on the host only for a local Compose run. The production profile uses this default. |
+| `SECRET_KEY` | generated into the `secret_key` volume | Leave unset. A shipped placeholder is rejected. Set your own long random value to choose the key, and keep it stable across restarts. |
 | `ALLOWED_HOSTS` | `localhost,127.0.0.1` | Comma-separated hostnames. Add your domain for production |
 | `CSRF_TRUSTED_ORIGINS` | `http://localhost:8000` | Full URLs for CSRF validation. Must include protocol |
 | `DATABASE_URL` | `postgres://...@db:5432/...` | PostgreSQL connection string. `db` is the Docker service name |
@@ -604,9 +604,11 @@ docker system df -v
 
 ### Common Issues
 
-#### Container won't start — "PostgreSQL not available"
+#### Container won't start — "PostgreSQL not available" / `wait_for_db` failed
 
-The web container waits up to 30 seconds for PostgreSQL. If it times out:
+The web container runs `python manage.py wait_for_db --attempts 30`, which polls
+the host and port Django will actually use (`DATABASE_URL` or `DB_HOST`/`DB_PORT`).
+If it times out:
 
 ```bash
 # Check if db container is running
@@ -750,7 +752,7 @@ Before going to production, verify the following:
 ```
 docker/
 ├── entrypoint.sh        # Container startup script
-│                          - Waits for PostgreSQL (30 attempts, 1s interval)
+│                          - Waits for DB via manage.py wait_for_db (30 attempts, 1s interval; host/port from Django settings)
 │                          - Runs migrations
 │                          - Collects static files
 │                          - Starts Uvicorn via exec "$@"

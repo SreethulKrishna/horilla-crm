@@ -12,14 +12,15 @@ from urllib.parse import urlencode
 
 # Third-party imports (Django)
 from django.contrib import messages
-from django.contrib.auth.mixins import LoginRequiredMixin
-from django.contrib.auth.views import redirect_to_login
-from django.utils import timezone
-from django.utils.html import format_html
-from django.views.generic import DetailView, TemplateView, View
+from django.template.loader import render_to_string
+from django.utils.encoding import force_str
 
-# First-party / Horilla imports
+# First party imports (Horilla)
+from horilla.auth.mixins import LoginRequiredMixin, login_redirect
 from horilla.auth.models import User
+from horilla.contrib.generics.templatetags.horilla_tags.display_tags import (
+    render_user_chip,
+)
 from horilla.contrib.generics.views import (
     HorillaListView,
     HorillaNavView,
@@ -27,18 +28,30 @@ from horilla.contrib.generics.views import (
     HorillaSingleFormView,
     HorillaView,
 )
-from horilla.contrib.utils.middlewares import _thread_local
-from horilla.http import HttpNotFound, HttpResponse, RefreshResponse
+from horilla.contrib.generics.views.details import check_record_change_access
+from horilla.contrib.utils.middlewares import _thread_local, get_active_company
+from horilla.core.exceptions import PermissionDenied
 from horilla.shortcuts import get_object_or_404, render
 from horilla.urls import reverse, reverse_lazy
+from horilla.utils import timezone
 from horilla.utils.decorators import (
     htmx_required,
     method_decorator,
     permission_required_or_denied,
 )
+from horilla.utils.html import format_html
 from horilla.utils.translation import gettext_lazy as _
+from horilla.views.generic import DetailView, TemplateView, View
+from horilla.web import (
+    HttpNotFound,
+    HttpResponse,
+    HxTriggerResponse,
+    RedirectResponse,
+    RefreshResponse,
+    ScriptResponse,
+)
 
-# First-party / Horilla apps
+# Local imports
 from horilla_crm.opportunities.filters import (
     OpportunityTeamFilter,
     OpportunityTeamMembersFilter,
@@ -48,6 +61,8 @@ from horilla_crm.opportunities.forms import (
     OpportunityMemberForm,
     OpportunityTeamForm,
     OpportunityTeamMemberForm,
+    TeamSellingAccessRolesForm,
+    TeamSellingAccessUsersForm,
 )
 from horilla_crm.opportunities.models import (
     DefaultOpportunityMember,
@@ -70,10 +85,8 @@ class TeamSellingRequiredMixin:
     """
 
     def dispatch(self, request, *args, **kwargs):
-        """Block access when team selling is disabled for the active company."""
-        if not OpportunitySettings.is_team_selling_enabled(
-            getattr(request, "active_company", None)
-        ):
+        """Block access when team selling is disabled for the user's company."""
+        if not OpportunitySettings.user_can_use_team_selling(request):
             if request.headers.get("HX-Request") == "true":
                 messages.error(request, _("Team Selling is not enabled."))
                 response = HttpResponse(status=204)
@@ -95,7 +108,8 @@ class TeamSellingRequiredMixin:
 class OpportunityTeamView(LoginRequiredMixin, TeamSellingRequiredMixin, HorillaView):
     """Displays the main opportunity team page."""
 
-    template_name = "opportunity_team/opportunity_team_view.html"
+    template_name = "settings/my_settings_list_shell.html"
+    view_id = "opportunity-team-view"
     nav_url = reverse_lazy("opportunities:opportunity_team_nav_view")
     list_url = reverse_lazy("opportunities:opportunity_team_list_view")
 
@@ -112,7 +126,6 @@ class OpportunityTeamNavbar(
     model_name = "OpportunityTeam"
     model_app_label = "opportunities"
     nav_width = False
-    gap_enabled = False
     all_view_types = False
     recently_viewed_option = False
     filter_option = False
@@ -123,7 +136,7 @@ class OpportunityTeamNavbar(
     def new_button(self):
         """Return 'New' button config if user has add permission."""
         return {
-            "url": f"""{ reverse_lazy('opportunities:create_opportunity_team')}?new=true""",
+            "url": f"""{reverse_lazy("opportunities:create_opportunity_team")}?new=true""",
             "attrs": {"id": "opportunity-team-create"},
         }
 
@@ -143,6 +156,7 @@ class OpportunityTeamListView(
     bulk_select_option = False
     table_width = False
     enable_sorting = False
+    owner_filtration = False
 
     def get_queryset(self):
         queryset = super().get_queryset()
@@ -172,7 +186,7 @@ class OpportunityTeamListView(
     def no_record_add_button(self):
         """Return 'Add' button config for no-record state."""
         return {
-            "url": f"""{ reverse_lazy('opportunities:create_opportunity_team')}?new=true""",
+            "url": f"""{reverse_lazy("opportunities:create_opportunity_team")}?new=true""",
             "attrs": 'id="opportunity-team-create"',
         }
 
@@ -217,9 +231,23 @@ class OpportunityTeamFormView(
     full_width_fields = ["team_name", "description"]
     condition_fields = ["user", "team_role", "opportunity_access_level"]
     modal_height = False
-    form_title = _("Create Opportunity Team")
     condition_field_title = _("Add Members")
+    condition_fields_required = True
     save_and_new = False
+
+    def has_permission(self):
+        """
+        Any authenticated user may create their own Opportunity Team, and may
+        edit a team they own, without needing an admin-granted permission -
+        every user manages their own Opportunity Team.
+        """
+        if super().has_permission():
+            return True
+        pk = self.kwargs.get("pk")
+        if not pk:
+            return True
+        team = OpportunityTeam.objects.filter(pk=pk).first()
+        return bool(team and team.owner_id == self.request.user.pk)
 
     def get_form_kwargs(self):
         kwargs = super().get_form_kwargs()
@@ -247,13 +275,8 @@ class OpportunityTeamFormView(
         return context
 
     def form_valid(self, form):
-        if not self.request.user.is_authenticated:
-            messages.error(
-                self.request, "You must be logged in to perform this action."
-            )
-            return self.form_invalid(form)
-
         self.object = form.save(commit=False)
+
         if self.kwargs.get("pk"):
             self.object.updated_at = timezone.now()
             self.object.updated_by = self.request.user
@@ -263,11 +286,7 @@ class OpportunityTeamFormView(
             self.object.updated_at = timezone.now()
             self.object.updated_by = self.request.user
         self.object.owner = self.request.user
-        self.object.company = (
-            getattr(_thread_local, "request", None).active_company
-            if hasattr(_thread_local, "request")
-            else self.request.user.company
-        )
+        self.object.company = get_active_company()
         self.object.save()
         form.save_m2m()
 
@@ -286,11 +305,7 @@ class OpportunityTeamFormView(
                     created_by=self.request.user,
                     updated_at=timezone.now(),
                     updated_by=self.request.user,
-                    company=(
-                        getattr(_thread_local, "request", None).active_company
-                        if hasattr(_thread_local, "request")
-                        else self.request.user.company
-                    ),
+                    company=get_active_company(),
                 )
             except Exception as e:
                 messages.error(self.request, f"Failed to save team member: {str(e)}")
@@ -300,9 +315,9 @@ class OpportunityTeamFormView(
         self.request.session.modified = True
         messages.success(
             self.request,
-            f"{self.model._meta.verbose_name.title()} {'updated' if self.kwargs.get('pk') else 'created'} successfully.",
+            f"{self.model._meta.verbose_name} {'updated' if self.kwargs.get('pk') else 'created'} successfully.",
         )
-        return HttpResponse("<script>$('#reloadButton').click();closeModal();</script>")
+        return ScriptResponse(reload=True, close=True)
 
     @cached_property
     def form_url(self):
@@ -317,11 +332,11 @@ class OpportunityTeamFormView(
         else:
             base_url = reverse_lazy("opportunities:create_opportunity_team")
         if model_name:
-            return f"{base_url}?{urlencode({'model_name': model_name,'obj': obj})}"
+            return f"{base_url}?{urlencode({'model_name': model_name, 'obj': obj})}"
         return base_url
 
 
-class OpportunityTeamDetailView(LoginRequiredMixin, DetailView):
+class OpportunityTeamDetailView(DetailView):
     """Shows details and members of a specific opportunity team."""
 
     template_name = "opportunity_team/opportunity_team_detail_view.html"
@@ -330,10 +345,8 @@ class OpportunityTeamDetailView(LoginRequiredMixin, DetailView):
     def dispatch(self, request, *args, **kwargs):
         """Validate access and object existence before rendering detail view."""
         if not request.user.is_authenticated:
-            return redirect_to_login(request.get_full_path())
-        if not OpportunitySettings.is_team_selling_enabled(
-            getattr(request, "active_company", None)
-        ):
+            return login_redirect(request)
+        if not OpportunitySettings.is_team_selling_enabled(get_active_company(request)):
             if request.headers.get("HX-Request") == "true":
                 messages.error(request, _("Team Selling is not enabled."))
                 response = HttpResponse(status=204)
@@ -388,7 +401,6 @@ class OpportunityTeamDetailNavbar(
     reload_option = False
     model_name = "OpportunityTeam"
     nav_width = False
-    gap_enabled = False
     navbar_indication = True
     navbar_indication_attrs = {
         "hx-get": reverse_lazy("opportunities:opportunity_team_view"),
@@ -435,6 +447,11 @@ class OpportunityTeamDetailListView(
     bulk_select_option = False
     table_width = False
     enable_sorting = False
+    # Scoped explicitly to the requested team below (get_queryset), and
+    # DefaultOpportunityMember has no OWNER_FIELDS for the generic
+    # view/view_own permission gate to resolve against - without this,
+    # the gate falls through to an empty queryset for normal users.
+    owner_filtration = False
 
     def __init__(self, **kwargs):
         super().__init__(**kwargs)
@@ -489,13 +506,27 @@ class OpportunityTeamMemberCreateView(
 
     model = DefaultOpportunityMember
     form_class = OpportunityTeamMemberForm
-    fields = ["team"]
     condition_fields = ["user", "team_role", "opportunity_access_level"]
     modal_height = False
-    form_title = _("Create Opportunity Team")
     hidden_fields = ["team"]
     condition_field_title = _("Add Members")
+    condition_fields_required = True
     save_and_new = False
+
+    def has_permission(self):
+        """
+        Any authenticated user may manage default members of an Opportunity
+        Team they own, without needing an admin-granted permission.
+        """
+        if super().has_permission():
+            return True
+        obj_id = self.request.GET.get("obj")
+        if obj_id:
+            obj_id = str(obj_id).split("?")[0].strip()
+        if not obj_id:
+            return False
+        team = OpportunityTeam.objects.filter(pk=obj_id).first()
+        return bool(team and team.owner_id == self.request.user.pk)
 
     def get_initial(self):
         """Set initial team from GET parameter obj (handles malformed query e.g. ?obj=3?obj=3)."""
@@ -531,7 +562,7 @@ class OpportunityTeamMemberCreateView(
         """Validate form before creating multiple instances"""
         team_id = form.cleaned_data.get("team")
         if not team_id:
-            form.add_error("team", "Team is required.")
+            form.add_error("team", _("Team is required."))
             return False
         return True
 
@@ -548,7 +579,7 @@ class OpportunityTeamMemberCreateView(
         # Check if user already in this submission
         cache_key = (user_id, team_pk)
         if cache_key in unique_cache:
-            return "User has already been added to this team."
+            return str(_("User has already been added to this team."))
 
         # Check if user already exists in team
         if self.model.objects.filter(user_id=user_id, team_id=team_pk).exists():
@@ -557,7 +588,7 @@ class OpportunityTeamMemberCreateView(
                 name = f"{user.first_name} {user.last_name}".strip() or user.username
             except Exception:
                 name = f"User ID {user_id}"
-            return f"{name} is already a member of this team."
+            return _("%(name)s is already a member of this team.") % {"name": name}
 
         unique_cache.add(cache_key)
         return None  # No duplicate
@@ -588,9 +619,52 @@ class OpportunityTeamMemberUpdateView(
     model = DefaultOpportunityMember
     fields = ["team", "user", "team_role", "opportunity_access_level"]
     full_width_fields = ["user", "team_role", "opportunity_access_level"]
-    form_title = _("Update Team Member")
     modal_height = False
     hidden_fields = ["team"]
+
+    def has_permission(self):
+        """
+        Any authenticated user may edit default members of an Opportunity
+        Team they own, without needing an admin-granted permission.
+        """
+        if super().has_permission():
+            return True
+        pk = self.kwargs.get("pk")
+        if not pk:
+            return False
+        member = (
+            DefaultOpportunityMember.objects.filter(pk=pk)
+            .select_related("team")
+            .first()
+        )
+        return bool(
+            member and member.team and member.team.owner_id == self.request.user.pk
+        )
+
+    def get_form(self, form_class=None):
+        """Scope the "user" field to the active company.
+
+        The form has no custom form_class, so "user" is built by the
+        generic ForeignKey-widget branch, which defaults to an unfiltered
+        ``User.objects.all()[:100]``. Narrow it here the same way the
+        condition-field version of this picker already does.
+        """
+        form = super().get_form(form_class)
+        active_company = get_active_company(self.request)
+        if "user" in form.fields and active_company:
+            user_field = form.fields["user"]
+            user_qs = User.objects.filter(company=active_company)
+            user_field.queryset = user_qs
+            choices = [("", "---------")] + [
+                (user.pk, str(user)) for user in user_qs[:100]
+            ]
+            selected_value = user_field.widget.attrs.get("data-initial")
+            if selected_value and selected_value not in [str(c[0]) for c in choices]:
+                selected_user = User.objects.filter(pk=selected_value).first()
+                if selected_user:
+                    choices.insert(1, (selected_user.pk, str(selected_user)))
+            user_field.widget.choices = choices
+        return form
 
     @cached_property
     def form_url(self):
@@ -612,8 +686,30 @@ class OpportunityMemberUpdateView(
     model = OpportunityTeamMember
     fields = ["team_role", "opportunity_access"]
     full_width_fields = ["team_role", "opportunity_access"]
-    form_title = _("Update Team Member")
     modal_height = False
+
+    def has_permission(self):
+        """
+        Anyone who can change the parent Opportunity (owner, granted
+        edit/owner-level team access, or an admin) may edit a team member's
+        role/access level. No OpportunityTeamMember permission is needed:
+        ownership lives on the opportunity the member belongs to.
+        """
+        if getattr(self.request.user, "is_superuser", False):
+            return True
+        pk = self.kwargs.get("pk")
+        if not pk:
+            return False
+        member = (
+            OpportunityTeamMember.objects.filter(pk=pk)
+            .select_related("opportunity")
+            .first()
+        )
+        return bool(
+            member
+            and member.opportunity
+            and check_record_change_access(self.request.user, member.opportunity)
+        )
 
     @cached_property
     def form_url(self):
@@ -633,9 +729,30 @@ class OpportunityTeamDeleteView(
     """Deletes an opportunity team and returns HTMX response."""
 
     model = OpportunityTeam
+    check_delete_permission = False
+
+    def get_object(self, queryset=None):
+        """
+        Any authenticated user may delete an Opportunity Team they own,
+        without needing an admin-granted delete permission.
+        """
+        obj = super().get_object(queryset)
+        user = self.request.user
+        if getattr(user, "is_superuser", False) or obj.owner_id == user.pk:
+            return obj
+        app_label = self.model._meta.app_label
+        model_name = self.model._meta.model_name
+        if user.has_perm(f"{app_label}.delete_{model_name}") or user.has_perm(
+            f"{app_label}.delete_own_{model_name}"
+        ):
+            return obj
+        raise PermissionDenied(
+            _("You don't have permission to delete this %(model)s.")
+            % {"model": force_str(self.model._meta.verbose_name)}
+        )
 
     def get_post_delete_response(self):
-        return HttpResponse("<script>htmx.trigger('#reloadButton','click');</script>")
+        return HxTriggerResponse()
 
 
 @method_decorator(htmx_required, name="dispatch")
@@ -645,9 +762,33 @@ class OpportunityTeamMembersDeleteView(
     """Deletes an opportunity team member and returns HTMX response."""
 
     model = DefaultOpportunityMember
+    check_delete_permission = False
+
+    def get_object(self, queryset=None):
+        """
+        Any authenticated user may remove a default member from an
+        Opportunity Team they own, without needing an admin-granted
+        delete permission.
+        """
+        obj = super().get_object(queryset)
+        user = self.request.user
+        if getattr(user, "is_superuser", False) or (
+            obj.team and obj.team.owner_id == user.pk
+        ):
+            return obj
+        app_label = self.model._meta.app_label
+        model_name = self.model._meta.model_name
+        if user.has_perm(f"{app_label}.delete_{model_name}") or user.has_perm(
+            f"{app_label}.delete_own_{model_name}"
+        ):
+            return obj
+        raise PermissionDenied(
+            _("You don't have permission to delete this %(model)s.")
+            % {"model": force_str(self.model._meta.verbose_name)}
+        )
 
     def get_post_delete_response(self):
-        return HttpResponse("<script>htmx.trigger('#reloadButton','click');</script>")
+        return HxTriggerResponse()
 
 
 @method_decorator(htmx_required, name="dispatch")
@@ -657,13 +798,32 @@ class OpportunityMembersDeleteView(
     """Deletes an opportunity team member and returns HTMX response."""
 
     model = OpportunityTeamMember
+    check_delete_permission = False
+
+    def get_object(self, queryset=None):
+        """
+        Anyone who can change the parent Opportunity (owner, granted
+        edit/owner-level team access, or an admin) may remove a team member -
+        OpportunityTeamMember has no OWNER_FIELDS/has_granted_access of its
+        own, so ownership is resolved via the opportunity it belongs to.
+        """
+        obj = super().get_object(queryset)
+        user = self.request.user
+        if getattr(user, "is_superuser", False) or (
+            obj.opportunity and check_record_change_access(user, obj.opportunity)
+        ):
+            return obj
+        raise PermissionDenied(
+            _("You don't have permission to delete this %(model)s.")
+            % {"model": force_str(self.model._meta.verbose_name)}
+        )
 
     def delete(self, request, *args, **kwargs):
         """
         Override delete to check if member has splits assigned before deletion.
         """
+        self.object = self.get_object()
         try:
-            self.object = self.get_object()
             team_member = self.object
             opportunity = team_member.opportunity
             user = team_member.user
@@ -690,8 +850,8 @@ class OpportunityMembersDeleteView(
                         f"This member has splits assigned in: {split_types_list}. "
                     ),
                 )
-                return HttpResponse(
-                    "<script>$('#reloadButton').click();$('#reloadMessagesButton').click();closeDeleteModeModal();</script>"
+                return ScriptResponse(
+                    reload=True, msgs=True, extra="closeDeleteModeModal();"
                 )
 
             # If no splits, proceed with normal deletion
@@ -702,12 +862,12 @@ class OpportunityMembersDeleteView(
             messages.error(
                 request, _("An error occurred while deleting the team member.")
             )
-            return HttpResponse(
-                "<script>$('#reloadButton').click();$('#reloadMessagesButton').click();closeDeleteModeModal();</script>"
+            return ScriptResponse(
+                reload=True, msgs=True, extra="closeDeleteModeModal();"
             )
 
     def get_post_delete_response(self):
-        return HttpResponse("<script>htmx.trigger('#reloadButton','click');</script>")
+        return HxTriggerResponse()
 
 
 @method_decorator(htmx_required, name="dispatch")
@@ -723,8 +883,22 @@ class AddDefaultTeamView(
     view_id = "add-default-team"
     full_width_fields = ["team"]
     modal_height = False
-    permission_required = ["opportunities.add_opportunityteammember"]
     save_and_new = False
+
+    def has_permission(self):
+        """
+        Anyone who can change the target Opportunity (owner, granted
+        edit/owner-level team access, or an admin) may apply a default team
+        to it, without needing a separate admin-granted permission.
+        """
+        user = self.request.user
+        if getattr(user, "is_superuser", False):
+            return True
+        opp_id = self.request.GET.get("id") or self.request.GET.get("opportunity_id")
+        if not opp_id:
+            return False
+        opportunity = Opportunity.objects.filter(pk=opp_id).first()
+        return bool(opportunity and check_record_change_access(user, opportunity))
 
     def get_form_kwargs(self):
         kwargs = super().get_form_kwargs()
@@ -759,7 +933,7 @@ class AddDefaultTeamView(
                     self.request,
                     _("The selected team has no default members configured."),
                 )
-                return HttpResponse("<script>closeModal();</script>")
+                return ScriptResponse(close=True)
 
             added_count = 0
             skipped_count = 0
@@ -800,15 +974,13 @@ class AddDefaultTeamView(
                     ),
                 )
 
-            return HttpResponse(
-                "<script>$('#reloadButton').click();closeModal();</script>"
-            )
+            return ScriptResponse(reload=True, close=True)
 
         except Exception as e:
             messages.error(
                 self.request, _(f"Error adding default team members: {str(e)}")
             )
-            return self.form_invalid(form)
+            return ScriptResponse(msgs=True, close=True)
 
     @cached_property
     def form_url(self):
@@ -824,13 +996,29 @@ class AddOpportunityMemberView(
 
     model = OpportunityTeamMember
     form_class = OpportunityMemberForm
-    fields = ["opportunity"]
     condition_fields = ["user", "team_role", "opportunity_access"]
     modal_height = False
     form_title = _("Add Opportunity Members")
     hidden_fields = ["opportunity"]
     condition_field_title = _("Add Members")
+    condition_fields_required = True
     save_and_new = False
+
+    def has_permission(self):
+        """
+        Anyone who can change the target Opportunity (owner, granted
+        edit/owner-level team access, or an admin) may add members to its
+        team, without needing a separate admin-granted permission.
+        """
+        if getattr(self.request.user, "is_superuser", False):
+            return True
+        opp_id = self.request.GET.get("id")
+        if not opp_id:
+            return False
+        opportunity = Opportunity.objects.filter(pk=opp_id).first()
+        return bool(
+            opportunity and check_record_change_access(self.request.user, opportunity)
+        )
 
     def get_initial(self):
         """Set initial opportunity from GET parameter"""
@@ -852,7 +1040,7 @@ class AddOpportunityMemberView(
         """Validate form before creating multiple instances"""
         opp_id = form.cleaned_data.get("opportunity")
         if not opp_id:
-            form.add_error("opportunity", "Opportunity is required.")
+            form.add_error("opportunity", _("Opportunity is required."))
             return False
         return True
 
@@ -868,7 +1056,7 @@ class AddOpportunityMemberView(
         # Check if user already in this submission
         cache_key = (user_id, opp_pk)
         if cache_key in unique_cache:
-            return "Duplicate user in submission"
+            return str(_("Duplicate user in submission"))
 
         if self.model.objects.filter(user_id=user_id, opportunity_id=opp_pk).exists():
             try:
@@ -877,9 +1065,13 @@ class AddOpportunityMemberView(
                     f"{user_obj.first_name} {user_obj.last_name}".strip()
                     or user_obj.username
                 )
-                return f"{user_name} is already a member of this opportunity"
+                return _("%(name)s is already a member of this opportunity") % {
+                    "name": user_name
+                }
             except Exception:
-                return f"User ID {user_id} is already a member of this opportunity"
+                return _(
+                    "User ID %(user_id)s is already a member of this opportunity"
+                ) % {"user_id": user_id}
 
         unique_cache.add(cache_key)
         return None
@@ -904,11 +1096,258 @@ class TeamSellingSetupView(LoginRequiredMixin, TemplateView):
     def get_context_data(self, **kwargs):
         """Build setup page context with current company team-selling settings."""
         context = super().get_context_data(**kwargs)
-        company = self.request.active_company
+        company = get_active_company(self.request)
         settings = OpportunitySettings.get_settings(company)
+        if not settings:
+            context["settings"] = None
+            context["team_selling_enabled"] = False
+            return context
         context["settings"] = settings
         context["team_selling_enabled"] = settings.team_selling_enabled
+        context["access_type"] = settings.team_selling_access_type
+        context["selected_role_count"] = settings.team_selling_allowed_roles.count()
+        context["selected_user_count"] = settings.team_selling_allowed_users.count()
         return context
+
+    def get(self, request, *args, **kwargs):
+        """Pre-check (``?check=1``) used before an access change on a stale page."""
+        if request.GET.get("check"):
+            settings = OpportunitySettings.get_settings(get_active_company(request))
+            if settings and settings.team_selling_enabled:
+                return HttpResponse(status=204)
+            messages.warning(
+                request, _("Team Selling is disabled. Enable it to continue.")
+            )
+        return super().get(request, *args, **kwargs)
+
+
+def _team_selling_disabled_refresh(request):
+    messages.warning(
+        request, _("Team Selling is disabled. Enable it to change access.")
+    )
+    return RefreshResponse(request=request)
+
+
+@method_decorator(
+    permission_required_or_denied("opportunities.change_opportunitysettings"),
+    name="dispatch",
+)
+class TeamSellingAccessAllView(LoginRequiredMixin, View):
+    """Set team selling access to all users."""
+
+    def dispatch(self, request, *args, **kwargs):
+        """Go back to the setup page when no company is active."""
+        if request.user.is_authenticated and not get_active_company(request):
+            return RedirectResponse(
+                request, redirect_to=reverse("opportunities:team_selling_setup")
+            )
+        return super().dispatch(request, *args, **kwargs)
+
+    def post(self, request, *args, **kwargs):
+        """Switch the access type to all users and reload the setup page."""
+        settings = OpportunitySettings.get_settings(get_active_company(request))
+        if not settings.team_selling_enabled:
+            return _team_selling_disabled_refresh(request)
+        settings.team_selling_access_type = "all"
+        settings.save(update_fields=["team_selling_access_type"])
+        messages.success(request, _("Access set to All Users."))
+        return RefreshResponse(request=request)
+
+
+class _TeamSellingAllowedModalView(LoginRequiredMixin, View):
+    """Read-only modal listing who can use team selling, as pills."""
+
+    title = ""
+    compact_threshold = 9
+
+    @method_decorator(
+        permission_required_or_denied("opportunities.change_opportunitysettings")
+    )
+    def dispatch(self, request, *args, **kwargs):
+        """Require change permission and an enabled team selling feature."""
+        if request.user.is_authenticated:
+            settings = OpportunitySettings.get_settings(get_active_company(request))
+            if settings and not settings.team_selling_enabled:
+                return _team_selling_disabled_refresh(request)
+        return super().dispatch(request, *args, **kwargs)
+
+    def get_items(self, request, settings, company):
+        """Return a list of ``{"name", "chip"}`` dicts."""
+        raise NotImplementedError
+
+    def get(self, request, *args, **kwargs):
+        """Render the modal, or only the pill list for the search box."""
+        company = get_active_company(request)
+        settings = OpportunitySettings.get_settings(company)
+        items = self.get_items(request, settings, company) if settings else []
+        total = len(items)
+        query = request.GET.get("q", "").strip().lower()
+        items = [item for item in items if query in item["name"].lower()]
+        compact = total <= self.compact_threshold
+        context = {
+            "title": self.title,
+            "items": items,
+            "total": total,
+            "show_search": not compact and self.show_search,
+            "list_class": "flex flex-wrap" if compact else self.list_class,
+            "empty_msg": (
+                _("No Matching Results") if total else _("Nothing Selected Yet")
+            ),
+        }
+        template = (
+            "partials/chip_list.html"
+            if request.headers.get("HX-Target") == "accessList"
+            else "meeting/allowed_access_modal.html"
+        )
+        return render(request, template, context)
+
+    show_search = True
+    list_class = "grid grid-cols-3"
+
+
+@method_decorator(htmx_required, name="dispatch")
+class TeamSellingAllowedUsersListView(_TeamSellingAllowedModalView):
+    """Read-only modal of users allowed to use team selling."""
+
+    title = _("Users With Access")
+
+    def get_items(self, request, settings, company):
+        users = (
+            settings.team_selling_allowed_users.filter(company=company, is_active=True)
+            .select_related("role")
+            .order_by("first_name", "last_name")
+        )
+        return [
+            {
+                "name": user.get_full_name() or user.username,
+                "chip": render_user_chip(user, request.user),
+            }
+            for user in users
+        ]
+
+
+@method_decorator(htmx_required, name="dispatch")
+class TeamSellingAllowedRolesListView(_TeamSellingAllowedModalView):
+    """Read-only modal of roles allowed to use team selling."""
+
+    title = _("Roles With Access")
+    show_search = False
+
+    def get_items(self, request, settings, company):
+        roles = settings.team_selling_allowed_roles.filter(company=company).order_by(
+            "role_name"
+        )
+        return [
+            {
+                "name": role.role_name,
+                "chip": render_to_string(
+                    "partials/role_pill.html", {"role_name": role.role_name}
+                ),
+            }
+            for role in roles
+        ]
+
+
+class _TeamSellingAccessFormView(LoginRequiredMixin, HorillaSingleFormView):
+    """Shared behaviour of the role/user access picker modals."""
+
+    model = OpportunitySettings
+    modal_height = False
+    save_and_new = False
+    # The settings record already exists and is only updated here, so the form is
+    # gated by the settings permission, not the create-time add permission.
+    permission_required = "opportunities.change_opportunitysettings"
+    access_type = ""
+    field_name = ""
+    success_message = ""
+
+    @method_decorator(
+        permission_required_or_denied("opportunities.change_opportunitysettings")
+    )
+    def dispatch(self, request, *args, **kwargs):
+        """Require change permission and an enabled team selling feature."""
+        if request.user.is_authenticated:
+            settings = OpportunitySettings.get_settings(get_active_company(request))
+            if settings and not settings.team_selling_enabled:
+                return _team_selling_disabled_refresh(request)
+        return super().dispatch(request, *args, **kwargs)
+
+    def get_form(self, form_class=None):
+        """Scope the queryset to the company and preselect current values."""
+        form = super().get_form(form_class)
+        settings = OpportunitySettings.get_settings(get_active_company(self.request))
+        field = form.fields[self.field_name]
+        field.queryset = self.get_queryset_for_company(get_active_company(self.request))
+        field.initial = getattr(settings, f"team_selling_{self.field_name}").all()
+        return form
+
+    def form_valid(self, form):
+        """Save the selection and make this the active access type."""
+        settings = OpportunitySettings.get_settings(get_active_company(self.request))
+        if not settings.team_selling_enabled:
+            return _team_selling_disabled_refresh(self.request)
+        settings.team_selling_access_type = self.access_type
+        settings.save(update_fields=["team_selling_access_type"])
+        getattr(settings, f"team_selling_{self.field_name}").set(
+            form.cleaned_data[self.field_name]
+        )
+        messages.success(self.request, self.success_message)
+        return RefreshResponse(request=self.request)
+
+
+@method_decorator(htmx_required, name="dispatch")
+class TeamSellingAccessRolesView(_TeamSellingAccessFormView):
+    """Modal form: select which roles can use team selling."""
+
+    form_class = TeamSellingAccessRolesForm
+    form_title = _("Select Roles")
+    form_url = reverse_lazy("opportunities:team_selling_access_roles")
+    full_width_fields = ["allowed_roles"]
+    access_type = "roles"
+    field_name = "allowed_roles"
+    success_message = _("Allowed roles updated.")
+
+    def dispatch(self, request, *args, **kwargs):
+        """Go back to the settings page when no company is active."""
+        if request.user.is_authenticated and not get_active_company(request):
+            return RedirectResponse(
+                request, redirect_to=reverse("opportunities:team_selling_setup")
+            )
+        return super().dispatch(request, *args, **kwargs)
+
+    def _get_m2m_picker_info(self):
+        return {}
+
+    def get_queryset_for_company(self, company):
+        """Roles of the active company."""
+        from horilla.contrib.core.models import Role
+
+        return Role.objects.filter(company=company)
+
+
+@method_decorator(htmx_required, name="dispatch")
+class TeamSellingAccessUsersView(_TeamSellingAccessFormView):
+    """Modal form: select which users can use team selling."""
+
+    form_class = TeamSellingAccessUsersForm
+    form_title = _("Select Users")
+    form_url = reverse_lazy("opportunities:team_selling_access_users")
+    full_width_fields = ["allowed_users"]
+    access_type = "users"
+    field_name = "allowed_users"
+    success_message = _("Allowed users updated.")
+
+    def dispatch(self, request, *args, **kwargs):
+        """Go back to the settings page when no company is active."""
+        if request.user.is_authenticated and not get_active_company(request):
+            return RedirectResponse(
+                request, redirect_to=reverse("opportunities:team_selling_setup")
+            )
+        return super().dispatch(request, *args, **kwargs)
+
+    def get_queryset_for_company(self, company):
+        """Active users of the active company."""
+        return User.objects.filter(company=company, is_active=True)
 
 
 @method_decorator(
@@ -922,7 +1361,20 @@ class ToggleTeamSellingView(LoginRequiredMixin, View):
 
     def post(self, request, *args, **kwargs):
         """Handle POST request to toggle team selling feature."""
-        company = self.request.active_company
+        company = get_active_company(self.request)
+        view_url = reverse_lazy("opportunities:team_selling_setup")
+
+        response_html = format_html(
+            '<span hx-trigger="load" hx-get="{}" '
+            'hx-select="#opportunity-team-settings" '
+            'hx-target="#opportunity-team-settings" '
+            'hx-swap="outerHTML" hx-push-url="false" '
+            'hx-select-oob="#settings-sidebar"></span>',
+            view_url,
+        )
+        if not company:
+            messages.error(request, _("No active company found. Cannot save settings."))
+            return HttpResponse(response_html)
         settings = OpportunitySettings.get_settings(company)
         action = request.POST.get("action")
 
@@ -937,25 +1389,29 @@ class ToggleTeamSellingView(LoginRequiredMixin, View):
                 ),
             )
         elif action == "disable":
+            splits_were_enabled = settings.split_enabled
             settings.team_selling_enabled = False
+            # OpportunitySettings.save() automatically disables Opportunity
+            # Splits (they require Team Selling) and clears existing splits.
             settings.save()
             OpportunityTeam.objects.all().delete()
             OpportunityTeamMember.objects.all().delete()
-            messages.success(
-                request,
-                _(
-                    "Team Selling has been disabled and all existing opportunity teams "
-                    "and their members have been deleted."
-                ),
-            )
-        view_url = reverse_lazy("opportunities:team_selling_setup")
+            if splits_were_enabled:
+                messages.success(
+                    request,
+                    _(
+                        "Team Selling has been disabled and all existing opportunity teams "
+                        "and their members have been deleted. Opportunity Splits, which "
+                        "require Team Selling, have also been disabled."
+                    ),
+                )
+            else:
+                messages.success(
+                    request,
+                    _(
+                        "Team Selling has been disabled and all existing opportunity teams "
+                        "and their members have been deleted."
+                    ),
+                )
 
-        response_html = format_html(
-            '<span hx-trigger="load" hx-get="{}" '
-            'hx-select="#opportunity-team-settings" '
-            'hx-target="#opportunity-team-settings" '
-            'hx-swap="outerHTML" hx-push-url="false" '
-            'hx-select-oob="#settings-sidebar"></span>',
-            view_url,
-        )
         return HttpResponse(response_html)

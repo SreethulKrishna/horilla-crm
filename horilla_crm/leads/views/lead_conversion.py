@@ -1,26 +1,30 @@
 """Lead Conversion View for Horilla CRM"""
 
-# Third-party imports
+# Third-party imports (other)
 from dateutil.relativedelta import relativedelta
 
 # Third-party imports (Django)
 from django.contrib import messages
-from django.contrib.auth.mixins import LoginRequiredMixin
-from django.db import transaction
-from django.utils import timezone
-from django.views.generic import FormView
 
-from horilla.http import Http404, HttpResponse
+# First party imports (Horilla)
+from horilla.auth.mixins import LoginRequiredMixin
+from horilla.contrib.core.utils import get_allowed_user_ids
+from horilla.contrib.utils.middlewares import _thread_local, get_active_company
+from horilla.db import transaction
 from horilla.shortcuts import get_object_or_404, render
-
-# First-party / Horilla imports
 from horilla.urls import reverse
+from horilla.utils import timezone
 from horilla.utils.decorators import htmx_required, method_decorator
 from horilla.utils.translation import gettext_lazy as _
+from horilla.views.generic import FormView
+from horilla.web import Http404, ScriptResponse
+
+# Local imports
 from horilla_crm.accounts.models import Account
 from horilla_crm.contacts.models import Contact, ContactAccountRelationship
 from horilla_crm.leads.forms import LeadConversionForm
 from horilla_crm.leads.models import Lead, LeadStatus
+from horilla_crm.leads.views import core as lead_core
 from horilla_crm.opportunities.models import (
     Opportunity,
     OpportunityContactRole,
@@ -41,9 +45,12 @@ class LeadConversionView(LoginRequiredMixin, FormView):
             self.lead = Lead.objects.get(pk=self.kwargs["pk"])
         except Exception as e:
             messages.error(self.request, str(e))
-            return HttpResponse(
-                "<script>$('#reloadButton').click();closeContentModal();</script>"
-            )
+            return ScriptResponse(reload=True, extra="closeContentModal();")
+
+        if self.lead.is_convert:
+            messages.error(request, _("This lead is already converted."))
+            return ScriptResponse(reload=True, msgs=True, extra="closeContentModal();")
+
         return super().dispatch(request, *args, **kwargs)
 
     def get_success_url(self):
@@ -54,6 +61,7 @@ class LeadConversionView(LoginRequiredMixin, FormView):
         """Inject lead and optional selected account into form kwargs."""
         kwargs = super().get_form_kwargs()
         kwargs["lead"] = self.lead
+        kwargs["user"] = self.request.user
 
         # Get selected account for filtering opportunities
         selected_account_id = self.request.GET.get("existing_account")
@@ -89,15 +97,21 @@ class LeadConversionView(LoginRequiredMixin, FormView):
             try:
                 lead = get_object_or_404(Lead, pk=pk)
             except Http404:
-                messages.error(request, "Lead not found or no longer exists.")
-                return HttpResponse(
-                    "<script>$('#reloadButton').click();closeModal();</script>"
-                )
+                messages.error(request, _("Lead not found or no longer exists."))
+                return ScriptResponse(reload=True, close=True)
 
-            if lead.lead_owner != request.user and not request.user.has_perm(
-                "leads.change_lead"
+            if not self._has_perm(
+                "leads.convert_lead", "leads.convert_own_lead", lead.lead_owner
             ):
                 return render(request, "403.html")
+
+            missing_targets = self.get_missing_convert_targets()
+            if missing_targets:
+                return render(
+                    request,
+                    "lead_convert_no_permission.html",
+                    {"lead": lead, "missing_targets": missing_targets},
+                )
 
         if "HTTP_HX_REQUEST" in request.META:
             hx_target = request.META.get("HTTP_HX_TARGET", "").replace("#", "")
@@ -107,9 +121,7 @@ class LeadConversionView(LoginRequiredMixin, FormView):
                 return render(request, "lead_convert_opportunity.html", context)
 
             if hx_target:
-                action = request.GET.get(f"{hx_target}_action", "create_new")
                 context = self.get_context_data()
-                context[f"{hx_target}_action"] = action
                 if hx_target == "account-field":
                     return render(request, "lead_convert_account.html", context)
                 if hx_target == "contact-field":
@@ -119,21 +131,135 @@ class LeadConversionView(LoginRequiredMixin, FormView):
 
         return super().get(request, *args, **kwargs)
 
+    def _has_perm(self, perm, own_perm, owner):
+        """Return True if the user holds `perm`, or `own_perm` scoped to `owner`."""
+        user = self.request.user
+        if user.has_perm(perm):
+            return True
+        if owner is not None and owner.pk in get_allowed_user_ids(user):
+            return user.has_perm(own_perm)
+        return False
+
+    def get_missing_convert_targets(self):
+        """
+        Labels of the records (Accounts, Contacts, Opportunities) the user
+        cannot create, which stop the conversion before the form opens.
+
+        Extensions (``_inherit_view``) may narrow it, e.g. a deployment whose
+        conversion does not always create an Account. The check is read from
+        ``lead_core`` at call time, so an ``_inherit_mixin`` patch of
+        ``missing_convert_targets`` reaches this view.
+        """
+        return lead_core.missing_convert_targets(self.request.user)
+
+    def check_conversion_permissions(self, form):
+        """
+        Verify the user can create/update the Account, Contact, and
+        Opportunity this conversion would touch. Returns a list of
+        human-readable reasons for any missing permission (empty if allowed).
+        """
+        owner = form.cleaned_data.get("owner")
+        errors = []
+
+        if not self._has_perm(
+            "leads.convert_lead", "leads.convert_own_lead", self.lead.lead_owner
+        ):
+            errors.append(_("convert this lead"))
+
+        if form.cleaned_data["account_action"] == "create_new":
+            if not self._has_perm(
+                "accounts.add_account", "accounts.add_own_account", owner
+            ):
+                errors.append(_("create an account"))
+        else:
+            existing_account = form.cleaned_data.get("existing_account")
+            account_owner = getattr(existing_account, "account_owner", None)
+            if not self._has_perm(
+                "accounts.change_account", "accounts.change_own_account", account_owner
+            ):
+                errors.append(_("link the selected account"))
+
+        if form.cleaned_data["contact_action"] == "create_new":
+            if not self._has_perm(
+                "contacts.add_contact", "contacts.add_own_contact", owner
+            ):
+                errors.append(_("create a contact"))
+        else:
+            existing_contact = form.cleaned_data.get("existing_contact")
+            contact_owner = getattr(existing_contact, "contact_owner", None)
+            if not self._has_perm(
+                "contacts.change_contact", "contacts.change_own_contact", contact_owner
+            ):
+                errors.append(_("link the selected contact"))
+
+        if form.cleaned_data["opportunity_action"] == "create_new":
+            if not self._has_perm(
+                "opportunities.add_opportunity",
+                "opportunities.add_own_opportunity",
+                owner,
+            ):
+                errors.append(_("create an opportunity"))
+        else:
+            existing_opportunity = form.cleaned_data.get("existing_opportunity")
+            opportunity_owner = getattr(existing_opportunity, "owner", None)
+            if not self._has_perm(
+                "opportunities.change_opportunity",
+                "opportunities.change_own_opportunity",
+                opportunity_owner,
+            ):
+                errors.append(_("link the selected opportunity"))
+
+        return errors
+
     def form_valid(self, form):
         """Convert lead entities in a transaction and return success response."""
+        missing = [
+            _("create %(model)s") % {"model": label}
+            for label in self.get_missing_convert_targets()
+        ] or self.check_conversion_permissions(form)
+        if missing:
+            messages.error(
+                self.request,
+                _("You don't have permission to %(actions)s.")
+                % {"actions": ", ".join(str(action) for action in missing)},
+            )
+            return self.form_invalid(form)
+
         with transaction.atomic():
             try:
-                lead_status = LeadStatus.objects.filter(is_final=True).first()
-                company = getattr(self.request, "active_company", None)
-                account = self._process_account(form, company)
-                contact = self._process_contact(form, account, company)
-                opportunity = self._process_opportunity(form, account, contact, company)
+                lead_status = LeadStatus.objects.filter(stage_type="won").first()
+                company = get_active_company(self.request)
+                account = self.process_account(form, company)
+                contact = self.process_contact(form, account, company)
+                opportunity = self.process_opportunity(form, account, contact, company)
 
-                # Update only the Lead's conversion status
+                # Update only the Lead's conversion status. This view already
+                # created the Account/Contact/Opportunity above, so tell the
+                # is_convert signal (leads/signals.py handle_lead_conversion)
+                # not to run the same conversion a second time.
                 self.lead.is_convert = True
                 self.lead.updated_at = timezone.now()
                 self.lead.lead_status = lead_status
-                self.lead.save()
+                self.lead.converted_contact = contact
+                self.lead.converted_opportunity = opportunity
+                self.lead.converted_at = timezone.now()
+                self.lead._skip_conversion_signal = True
+                # Converting is a system-driven save, not a user edit, so it
+                # must not start an approval on the lead (that would lock the
+                # detail view behind "pending approval" right after converting).
+                previous = (
+                    getattr(_thread_local, "skip_approval_sync", False),
+                    getattr(_thread_local, "skip_approval_edit_guard", False),
+                )
+                _thread_local.skip_approval_sync = True
+                _thread_local.skip_approval_edit_guard = True
+                try:
+                    self.lead.save()
+                finally:
+                    (
+                        _thread_local.skip_approval_sync,
+                        _thread_local.skip_approval_edit_guard,
+                    ) = previous
 
                 messages.success(
                     self.request,
@@ -164,12 +290,18 @@ class LeadConversionView(LoginRequiredMixin, FormView):
         }
         return render(self.request, "lead_convert_success_modal.html", context)
 
-    def _process_account(self, form, company):
+    def process_account(self, form, company):
+        """
+        Return the Account the lead converts into: a new one or the chosen one.
+
+        One of the conversion steps ``form_valid`` runs in one transaction;
+        extensions (``_inherit_view``) may override any of them.
+        """
         if form.cleaned_data["account_action"] == "create_new":
             return Account.objects.create(
                 name=form.cleaned_data["account_name"],
                 account_owner=form.cleaned_data.get("owner"),
-                phone=self.lead.contact_number,
+                contact_number=self.lead.contact_number,
                 annual_revenue=self.lead.annual_revenue,
                 industry=self.lead.industry,
                 number_of_employees=self.lead.no_of_employees,
@@ -179,13 +311,14 @@ class LeadConversionView(LoginRequiredMixin, FormView):
             )
         return form.cleaned_data["existing_account"]
 
-    def _process_contact(self, form, account, company):
+    def process_contact(self, form, account, company):
+        """Return the Contact the lead converts into, linked to ``account``."""
         if form.cleaned_data["contact_action"] == "create_new":
             contact = Contact.objects.create(
                 first_name=form.cleaned_data["first_name"],
                 last_name=form.cleaned_data["last_name"],
                 email=self.lead.email,
-                phone=self.lead.contact_number,
+                contact_number=self.lead.contact_number,
                 contact_owner=form.cleaned_data.get("owner"),
                 company=company,
             )
@@ -202,7 +335,8 @@ class LeadConversionView(LoginRequiredMixin, FormView):
             relationship.save()
         return contact
 
-    def _process_opportunity(self, form, account, contact, company):
+    def process_opportunity(self, form, account, contact, company):
+        """Return the Opportunity the lead converts into, with ``contact`` as primary."""
         if form.cleaned_data["opportunity_action"] == "create_new":
             first_stage = OpportunityStage.objects.filter(order=1).first()
             campaign_member = self.lead.lead_campaign_members.first()

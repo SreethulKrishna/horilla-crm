@@ -1,5 +1,3 @@
-{% load static i18n horilla_tags %}
-
 <div class="stage-item bg-[#efefef96] rounded-md px-3 py-2 flex gap-2 justify-between items-center mb-2 w-full">
     <div class="flex gap-2 items-center w-full">
         <div class="cursor-move drag-handle">
@@ -39,9 +37,9 @@
                     {% if stage.is_final %}
                         checked
                     {% endif %}
-                    class="w-4 h-4 border border-[#cfcfcf] rounded-sm accent-[#e54f38] mr-2"
+                    class="w-4 h-4 border border-[#cfcfcf] rounded-sm accent-[#e54f38] me-2"
                 >
-                <label for="stage-final-{{ stage_index }}" class="cursor-pointer text-sm">Final</label>
+                <label for="stage-final-{{ stage_index }}" class="cursor-pointer text-sm">{% trans "Final" %}</label>
             </span>
         </div>
         <div>

@@ -6,10 +6,8 @@ Jobs list views for the approvals app.
 from functools import cached_property
 from urllib.parse import urlencode
 
-# Third-party imports (Django)
-from django.contrib.auth.mixins import LoginRequiredMixin
-
 # First party imports (Horilla)
+from horilla.auth.mixins import LoginRequiredMixin
 from horilla.contrib.generics.views import (
     HorillaListView,
     HorillaNavView,
@@ -18,6 +16,7 @@ from horilla.contrib.generics.views import (
 )
 
 # First party imports (Horilla)
+from horilla.contrib.utils.middlewares import get_current_request
 from horilla.urls import reverse_lazy
 from horilla.utils.decorators import htmx_required, method_decorator
 from horilla.utils.translation import gettext_lazy as _
@@ -25,7 +24,7 @@ from horilla.utils.translation import gettext_lazy as _
 # Local imports
 from ..filters import ApprovalInstanceFilter
 from ..models import ApprovalInstance
-from ..utils import is_user_pending_approver
+from ..utils import is_user_pending_approver, user_has_approval_model_perm
 
 
 class ApprovalJobView(LoginRequiredMixin, HorillaView):
@@ -42,8 +41,8 @@ class ApprovalJobNavbar(LoginRequiredMixin, HorillaNavView):
 
     nav_title = _("My Approval Jobs")
     search_url = reverse_lazy("approvals:approval_job_list_view")
+    filterset_class = ApprovalInstanceFilter
     main_url = reverse_lazy("approvals:approval_job_view")
-    gap_enabled = False
     all_view_types = False
     recently_viewed_option = False
     filter_option = False
@@ -57,9 +56,9 @@ class ApprovalJobsTabView(LoginRequiredMixin, HorillaTabView):
     """Top tabs for approval jobs and approval history."""
 
     view_id = "approval-jobs-tab-view"
-    tab_class = "h-[calc(_100vh_-_300px_)] overflow-hidden"
 
     def setup(self, request, *args, **kwargs):
+        """Configure approval jobs and history tabs."""
         super().setup(request, *args, **kwargs)
         self.tabs = [
             {
@@ -79,7 +78,12 @@ class ApprovalJobsTabView(LoginRequiredMixin, HorillaTabView):
 
 @method_decorator(htmx_required, name="dispatch")
 class ApprovalJobListView(LoginRequiredMixin, HorillaListView):
-    """List of pending approval jobs for current user."""
+    """
+    Pending approval jobs.
+
+    Users with the Approval Instance view/change permission see every pending
+    job; everyone else only sees the jobs they are an approver of.
+    """
 
     model = ApprovalInstance
     filterset_class = ApprovalInstanceFilter
@@ -90,9 +94,7 @@ class ApprovalJobListView(LoginRequiredMixin, HorillaListView):
     save_to_list_option = False
     list_column_visibility = False
     bulk_select_option = False
-    table_width = False
     enable_sorting = False
-    table_height_as_class = "h-[calc(_100vh_-_350px_)]"
     columns = ["rule", "content_object", "status", "created_at"]
 
     def get_queryset(self):
@@ -103,6 +105,8 @@ class ApprovalJobListView(LoginRequiredMixin, HorillaListView):
             .select_related("rule", "current_step", "content_type")
             .prefetch_related("decisions")
         )
+        if user_has_approval_model_perm(self.request.user):
+            return qs
         allowed_ids = [
             instance.id
             for instance in qs
@@ -142,6 +146,11 @@ class ApprovalJobListView(LoginRequiredMixin, HorillaListView):
             "action": _("Respond"),
             "src": "assets/icons/respond.svg",
             "img_class": "w-4 h-4",
+            # Only a pending approver can respond; a user who sees the job through
+            # the Approval Instance permission sees the Respond button disabled.
+            "disabled_if": lambda job: not is_user_pending_approver(
+                job, getattr(get_current_request(), "user", None)
+            ),
             "attrs": """
                         hx-get="{get_respond_modal_url}"
                         hx-target="#modalBox"

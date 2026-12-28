@@ -1,0 +1,114 @@
+<div class="mb-3">
+    <details class="group" ontoggle="this.querySelector('.toggle-icon').classList.toggle('rotate-90', this.open)">
+        <summary class="text-xs text-primary-600 cursor-pointer list-none flex items-center gap-1 select-none w-fit font-medium">
+            <svg
+                class="toggle-icon w-3 h-3 transition-transform flex-shrink-0"
+                fill="none"
+                stroke="currentColor"
+                viewBox="0 0 24 24"
+            >
+                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7" />
+            </svg>
+            {% trans "How to configure your Caller ID" %}
+        </summary>
+
+        <div class="mt-3 p-3 w-fit max-w-full bg-yellow-50 border border-[#f3edb0] rounded-lg text-yellow-800">
+            {% if card.provider.provider_type == 'twilio' %}
+                <ol class="text-xs space-y-2 list-decimal list-inside">
+                    <li>
+                        <span class="font-medium">{% trans "Log in to Twilio Console" %}</span> — {% trans "Visit" %}
+                        <a href="https://console.twilio.com" target="_blank" class="text-primary-600 underline"
+                        >console.twilio.com</a>
+                        {% trans "and sign in." %}
+                    </li>
+                    <li>
+                        <span class="font-medium">{% trans "Go to Phone Numbers" %}</span> —
+                        {% trans "Navigate to Phone Numbers → Manage → Active numbers." %}
+                    </li>
+                    <li>
+                        <span class="font-medium">{% trans "Copy your number" %}</span> —
+                        {% trans "Copy a number you own in Twilio, in E.164 format (e.g. +12125551234). On a trial account you can also use a number listed under Phone Numbers → Manage → Verified Caller IDs." %}
+                    </li>
+                    <li>
+                        <span class="font-medium">{% trans "Paste below" %}</span> —
+                        {% trans "Enter the number as your Caller ID and click Save. Do not enter your personal mobile number unless it is a Verified Caller ID — Twilio rejects calls from numbers it does not recognise." %}
+                    </li>
+                    <li>
+                        <span class="font-medium">{% trans "Not sure?" %}</span> —
+                        {% trans "Leave this blank. Calls then use the Default Caller ID set by your administrator." %}
+                    </li>
+                </ol>
+            {% elif card.provider.provider_type == 'signalwire' %}
+                <ol class="text-xs space-y-2 list-decimal list-inside">
+                    <li>
+                        <span class="font-medium">{% trans "Log in to SignalWire Dashboard" %}</span> —
+                        {% trans "Visit" %}
+                        <a href="https://signalwire.com" target="_blank" class="text-primary-600 underline"
+                        >signalwire.com</a>
+                        {% trans "and sign in to your Space." %}
+                    </li>
+                    <li>
+                        <span class="font-medium">{% trans "Go to Phone Numbers" %}</span> —
+                        {% trans "Click Phone Numbers in the left menu. Your numbers are listed under Purchased Numbers." %}
+                    </li>
+                    <li>
+                        <span class="font-medium">{% trans "Copy your number" %}</span> —
+                        {% trans "Copy the number in E.164 format, without spaces, brackets or dashes (e.g. +12029004429)." %}
+                    </li>
+                    <li>
+                        <span class="font-medium">{% trans "Paste below" %}</span> —
+                        {% trans "Enter the number as your Caller ID and click Save." %}
+                    </li>
+                </ol>
+            {% elif card.provider.provider_type == 'telnyx' %}
+                <ol class="text-xs space-y-2 list-decimal list-inside">
+                    <li>
+                        <span class="font-medium">{% trans "Log in to Telnyx Portal" %}</span> — {% trans "Visit" %}
+                        <a href="https://portal.telnyx.com" target="_blank" class="text-primary-600 underline"
+                        >portal.telnyx.com</a>
+                        {% trans "and sign in." %}
+                    </li>
+                    <li>
+                        <span class="font-medium">{% trans "Go to Numbers" %}</span> —
+                        {% trans "In the left menu open Numbers → Phone Numbers. Only numbers you bought from Telnyx are listed there." %}
+                    </li>
+                    <li>
+                        <span class="font-medium">{% trans "Copy your number" %}</span> —
+                        {% trans "Copy the number in E.164 format, without spaces, brackets or dashes (e.g. +12125551234)." %}
+                    </li>
+                    <li>
+                        <span class="font-medium">{% trans "Paste below" %}</span> —
+                        {% trans "Enter the number as your Caller ID and click Save." %}
+                    </li>
+                </ol>
+            {% elif card.provider.provider_type == 'sinch' %}
+                <p class="text-xs">
+                    {% trans "Leave this blank to use the Default Caller ID set by your administrator. Only enter a number if it is a Sinch number on the same account, in E.164 format (e.g. +12125551234)." %}
+                </p>
+            {% elif card.provider.provider_type == 'exotel' %}
+                <ol class="text-xs space-y-2 list-decimal list-inside">
+                    <li>
+                        <span class="font-medium">{% trans "Enter your own phone number" %}</span> —
+                        {% trans "Exotel rings your phone first, then connects the customer. Enter your mobile number with the country code (e.g. +919876543210)." %}
+                    </li>
+                    <li>
+                        <span class="font-medium">{% trans "Do not enter the ExoPhone" %}</span> —
+                        {% trans "The ExoPhone is set by your administrator and is shown to the customer as the caller ID." %}
+                    </li>
+                    <li>
+                        <span class="font-medium">{% trans "Save" %}</span> —
+                        {% trans "Click Save. If your account is a trial account, make sure this number is added or verified in the Exotel dashboard." %}
+                    </li>
+                </ol>
+            {% elif card.provider.provider_type == 'mock' %}
+                <p class="text-xs">
+                    {% trans "Mock provider is for testing only. Enter any phone number in E.164 format (e.g. +919XXXXXXXXX) as your Caller ID." %}
+                </p>
+            {% else %}
+                <p class="text-xs">
+                    {% trans "Enter the outbound phone number assigned to your account by your provider in E.164 format (e.g. +12125551234)." %}
+                </p>
+            {% endif %}
+        </div>
+    </details>
+</div>

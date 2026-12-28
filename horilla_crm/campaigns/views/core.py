@@ -8,10 +8,14 @@ from functools import cached_property
 from urllib.parse import urlencode
 
 # Third-party imports (Django)
-from django.contrib.auth.mixins import LoginRequiredMixin
-from django.views.generic import View
+from django.contrib import messages
+from django.db import DataError
+from django.http import Http404
 
+# First party imports (Horilla)
+from horilla.auth.mixins import LoginRequiredMixin
 from horilla.contrib.activity.views import HorillaActivitySectionView
+from horilla.contrib.core.utils import field_readonly_hidden_if
 from horilla.contrib.generics.mixins import RecentlyViewedMixin
 from horilla.contrib.generics.views import (
     HorillaChartView,
@@ -31,8 +35,6 @@ from horilla.contrib.generics.views import (
 from horilla.contrib.generics.views.card import HorillaCardView
 from horilla.contrib.generics.views.timeline import HorillaTimelineView
 from horilla.shortcuts import get_object_or_404, render
-
-# First-party / Horilla imports
 from horilla.urls import reverse_lazy
 from horilla.utils.decorators import (
     htmx_required,
@@ -40,9 +42,12 @@ from horilla.utils.decorators import (
     permission_required,
     permission_required_or_denied,
 )
+from horilla.utils.html import escapejs
 from horilla.utils.translation import gettext_lazy as _
+from horilla.views.generic import View
+from horilla.web import ScriptResponse
 
-# First-party / Horilla apps
+# Local imports
 from horilla_crm.campaigns.filters import CampaignFilter
 from horilla_crm.campaigns.models import Campaign, CampaignMember
 
@@ -53,6 +58,8 @@ class CampaignView(LoginRequiredMixin, HorillaView):
     """
     Render the campaign page
     """
+
+    default_layout = "list"
 
     nav_url = reverse_lazy("campaigns:campaign_nav_view")
     list_url = reverse_lazy("campaigns:campaign_list_view")
@@ -73,6 +80,8 @@ class CampaignNavbar(LoginRequiredMixin, HorillaNavView):
     """
     Navbar View for Campaign page
     """
+
+    default_layout = "list"
 
     search_url = reverse_lazy("campaigns:campaign_list_view")
     main_url = reverse_lazy("campaigns:campaign_view")
@@ -99,7 +108,7 @@ class CampaignNavbar(LoginRequiredMixin, HorillaNavView):
             "campaigns:add_campaign"
         ) or self.request.user.has_perm("campaigns.add_own_campaign"):
             return {
-                "url": f"""{ reverse_lazy('campaigns:campaign_create')}?new=true""",
+                "url": f"""{reverse_lazy("campaigns:campaign_single_create")}?new=true""",
                 "attrs": {"id": "campaign-create"},
             }
         return None
@@ -190,12 +199,27 @@ class CampaignListView(LoginRequiredMixin, HorillaListView):
             "action": "Change Owner",
             "src": "assets/icons/a2.svg",
             "img_class": "w-4 h-4",
+            "hidden_if": field_readonly_hidden_if(Campaign, "campaign_owner"),
             "attrs": """
                         hx-get="{get_change_owner_url}"
                         hx-target="#modalBox"
                         hx-swap="innerHTML"
                         onclick="openModal()"
                         """,
+        },
+        {
+            "action": _("Duplicate"),
+            "src": "assets/icons/duplicate.svg",
+            "img_class": "w-4 h-4",
+            "permission": "campaigns.add_campaign",
+            "own_permission": "campaigns.add_own_campaign",
+            "owner_field": "campaign_owner",
+            "attrs": """
+                            hx-get="{get_duplicate_url}?duplicate=true"
+                            hx-target="#modalBox"
+                            hx-swap="innerHTML"
+                            onclick="openModal()"
+                            """,
         },
         {
             "action": "Delete",
@@ -213,20 +237,6 @@ class CampaignListView(LoginRequiredMixin, HorillaListView):
                         onclick="openDeleteModeModal()"
                     """,
         },
-        {
-            "action": _("Duplicate"),
-            "src": "assets/icons/duplicate.svg",
-            "img_class": "w-4 h-4",
-            "permission": "campaigns.add_campaign",
-            "own_permission": "campaigns.add_own_campaign",
-            "owner_field": "campaign_owner",
-            "attrs": """
-                            hx-get="{get_duplicate_url}?duplicate=true"
-                            hx-target="#modalBox"
-                            hx-swap="innerHTML"
-                            onclick="openModal()"
-                            """,
-        },
     ]
 
     def no_record_add_button(self):
@@ -237,7 +247,7 @@ class CampaignListView(LoginRequiredMixin, HorillaListView):
             "campaigns.add_campaign"
         ) or self.request.user.has_perm("campaigns.add_own_campaign"):
             return {
-                "url": f"""{ reverse_lazy('campaigns:campaign_create')}?new=true""",
+                "url": f"""{reverse_lazy("campaigns:campaign_single_create")}?new=true""",
                 "attrs": 'id="campaign-create"',
             }
         return None
@@ -260,15 +270,15 @@ class CampaignKanbanView(LoginRequiredMixin, HorillaKanbanView):
     search_url = reverse_lazy("campaigns:campaign_list_view")
     main_url = reverse_lazy("campaigns:campaign_view")
     group_by_field = "status"
+    show_subtitle = False
 
     actions = CampaignListView.actions
 
     columns = [
         "campaign_name",
-        "campaign_owner",
         "campaign_type",
+        "start_date",
         "expected_revenue",
-        "budget_cost",
     ]
 
     @cached_property
@@ -310,6 +320,7 @@ class CampaignCardView(LoginRequiredMixin, HorillaCardView):
 
     model = Campaign
     view_id = "campaign-card"
+    show_subtitle = False
     filterset_class = CampaignFilter
     search_url = reverse_lazy("campaigns:campaign_list_view")
     main_url = reverse_lazy("campaigns:campaign_view")
@@ -357,6 +368,7 @@ class CampaignGroupByView(LoginRequiredMixin, HorillaGroupByView):
         "budget_cost",
     ]
     actions = CampaignListView.actions
+    bulk_update_fields = CampaignListView.bulk_update_fields
 
     @cached_property
     def col_attrs(self):
@@ -434,7 +446,8 @@ class CampaignChartView(LoginRequiredMixin, HorillaChartView):
     search_url = reverse_lazy("campaigns:campaign_list_view")
     main_url = reverse_lazy("campaigns:campaign_view")
     group_by_field = "status"
-    exclude_kanban_fields = "company"
+    exclude_chart_fields = "company"
+    chart_numeric_metrics = {"expected_response": ["avg", "min", "max"]}
 
 
 @method_decorator(
@@ -480,6 +493,20 @@ class CampaignDetailView(RecentlyViewedMixin, LoginRequiredMixin, HorillaDetailV
     """
 
     model = Campaign
+
+    @cached_property
+    def new_button(self):
+        """New button shown in the detail header (same as the list's New)"""
+        user = self.request.user
+        if user.has_perm("campaigns.add_campaign") or user.has_perm(
+            "campaigns.add_own_campaign"
+        ):
+            return {
+                "url": f"""{reverse_lazy("campaigns:campaign_single_create")}?new=true""",
+                "attrs": {"id": "campaign-detail-create"},
+            }
+        return None
+
     pipeline_field = "status"
     breadcrumbs = [
         ("Sales", "leads:leads_view"),
@@ -531,8 +558,6 @@ class CampaignDetailsTab(LoginRequiredMixin, HorillaDetailSectionView):
         "is_active",
         "created_by",
         "updated_by",
-        "company",
-        "campaign_owner",
     ]
 
 
@@ -658,7 +683,7 @@ class CampaignRelatedListsTab(LoginRequiredMixin, HorillaRelatedListSectionView)
         ]
 
         members_config = {
-            "title": "Campaign Members",
+            "title": _("Campaign Members"),
             "columns": [
                 ("Name", "get_title"),
                 (
@@ -670,7 +695,7 @@ class CampaignRelatedListsTab(LoginRequiredMixin, HorillaRelatedListSectionView)
                     "get_member_status_display",
                 ),
             ],
-            "can_add": self.request.user.has_perm("campaigns.add_campaignmember"),
+            "can_add": self._can_add_to_related(),
             "add_url": reverse_lazy("campaigns:add_campaign_members"),
             "actions": member_actions,
         }
@@ -699,7 +724,7 @@ class CampaignRelatedListsTab(LoginRequiredMixin, HorillaRelatedListSectionView)
             ]
 
         child_campaigns_config = {
-            "title": "Child Campaigns",
+            "title": _("Child Campaigns"),
             "columns": [
                 (
                     Campaign._meta.get_field("campaign_name").verbose_name,
@@ -716,6 +741,7 @@ class CampaignRelatedListsTab(LoginRequiredMixin, HorillaRelatedListSectionView)
                     "permission": "campaigns.change_campaign",
                     "own_permission": "campaigns.change_own_campaign",
                     "owner_field": "campaign_owner",
+                    "own_record_permissions": True,
                     "attrs": """
                         hx-get="{get_edit_campaign_url}"
                         hx-target="#modalBox"
@@ -730,9 +756,9 @@ class CampaignRelatedListsTab(LoginRequiredMixin, HorillaRelatedListSectionView)
                         "src": "assets/icons/a4.svg",
                         "img_class": "w-4 h-4",
                         "permission": "campaigns.delete_campaign",
-                        "attrs": """
-                        hx-delete="{get_delete_child_campaign_url}"
-                        hx-on:click="hxConfirm(this,'Are you sure you want to remove this child campaign relationship?')"
+                        "attrs": f"""
+                        hx-delete="{{get_delete_child_campaign_url}}"
+                        hx-on:click="hxConfirm(this,'{escapejs(_("Are you sure you want to remove this child campaign relationship?"))}')"
                         hx-target="#deleteModeBox"
                         hx-swap="innerHTML"
                         hx-trigger="confirmed"
@@ -740,7 +766,7 @@ class CampaignRelatedListsTab(LoginRequiredMixin, HorillaRelatedListSectionView)
                     }
                 ),
             ],
-            "can_add": self.request.user.has_perm("campaigns.add_campaign"),
+            "can_add": self._can_add_to_related(),
             "add_url": reverse_lazy("campaigns:create_child_campaign"),
             "custom_buttons": [
                 {
@@ -753,7 +779,7 @@ class CampaignRelatedListsTab(LoginRequiredMixin, HorillaRelatedListSectionView)
                                         hx-indicator="#modalBox"
                                     """,
                     "icon": "fa-solid fa-sitemap",
-                    "class": "text-xs px-4 py-1.5 bg-white border border-primary-600 text-primary-600 rounded-md transition duration-300",
+                    "class": "outline outline-1 outline-offset-[-1px] outline-primary-600 rounded-md hover:bg-primary-300 transition duration-300 text-primary-600 bg-white text-sm px-4 py-1",
                 },
             ],
         }
@@ -778,7 +804,7 @@ class CampaignRelatedListsTab(LoginRequiredMixin, HorillaRelatedListSectionView)
         ]
 
         opportunities_config = {
-            "title": "Related Opportunities",
+            "title": _("Related Opportunities"),
             "columns": [
                 (
                     Campaign._meta.get_field("opportunities")
@@ -837,12 +863,30 @@ class CampaignRelatedListsTab(LoginRequiredMixin, HorillaRelatedListSectionView)
     excluded_related_lists = ["contacts"]
 
 
-def _build_campaign_tree(campaign):
+def _build_campaign_tree(campaign, visited=None):
     """Build tree of campaign and descendants for <details> hierarchy."""
+    if visited is None:
+        visited = set()
+    if campaign.pk in visited:
+        return {"campaign": campaign, "children": []}
+    visited.add(campaign.pk)
     return {
         "campaign": campaign,
-        "children": [_build_campaign_tree(c) for c in campaign.child_campaigns.all()],
+        "children": [
+            _build_campaign_tree(c, visited) for c in campaign.child_campaigns.all()
+        ],
     }
+
+
+def _get_root_campaign(campaign):
+    """Traverse up to the topmost ancestor of a campaign, guarded against cycles."""
+    visited = {campaign.pk}
+    while campaign.parent_campaign is not None:
+        if campaign.parent_campaign_id in visited:
+            break
+        visited.add(campaign.parent_campaign_id)
+        campaign = campaign.parent_campaign
+    return campaign
 
 
 @method_decorator(htmx_required, name="dispatch")
@@ -862,10 +906,16 @@ class CampaignHierarchyView(LoginRequiredMixin, View):
         campaign_id = request.GET.get("id")
         if not campaign_id:
             return render(request, "403.html", {"modal": True})
-        campaign = get_object_or_404(Campaign, pk=campaign_id)
-        root = _build_campaign_tree(campaign)
+        try:
+            campaign = get_object_or_404(Campaign, pk=campaign_id)
+        except (Http404, ValueError, TypeError, OverflowError, DataError):
+            # Missing, non-numeric (e.g. "abc") or oversized campaign id.
+            messages.error(request, _("Campaign not found."))
+            return ScriptResponse(msgs=True, close=True)
+        root_campaign = _get_root_campaign(campaign)
+        root = _build_campaign_tree(root_campaign)
         return render(
             request,
             "campaigns/campaign_hierarchy_modal.html",
-            {"root": root},
+            {"root": root, "active_campaign_id": campaign.pk},
         )

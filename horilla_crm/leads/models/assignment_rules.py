@@ -7,17 +7,23 @@ assigning leads to users or teams in the CRM system.
 from django.conf import settings
 
 from horilla.contrib.core.models import HorillaCoreModel, Role
-from horilla.contrib.mail.models import HorillaMailTemplate
+from horilla.contrib.generics.forms.condition_fields import (
+    get_condition_field_extension,
+    get_condition_field_label,
+)
+from horilla.contrib.mail.models import HorillaMailConfiguration, HorillaMailTemplate
 from horilla.contrib.notifications.models import NotificationTemplate
 from horilla.contrib.utils.methods import render_template
 
-# First-party / Horilla imports
+# First party imports (Horilla)
 from horilla.core.exceptions import ValidationError
-from horilla.db import models
+from horilla.db import models, transaction
 from horilla.registry.permission_registry import permission_exempt_model
 from horilla.urls import reverse_lazy
 from horilla.utils.choices import OPERATOR_CHOICES
 from horilla.utils.translation import gettext_lazy as _
+
+# Local imports
 from horilla_crm.leads.models.base import Lead
 
 NOTIFY_METHOD_CHOICES = [
@@ -31,15 +37,48 @@ ASSIGN_TO_CHOICES = [
     ("role", _("Role")),
 ]
 
+# How one person is chosen from the people a condition can assign to.
+ASSIGNMENT_METHOD_LEAST_LEADS = "least_leads"
+ASSIGNMENT_METHOD_ROUND_ROBIN = "round_robin"
+ASSIGNMENT_METHOD_CHOICES = [
+    (ASSIGNMENT_METHOD_LEAST_LEADS, _("Least Lead Count")),
+    (ASSIGNMENT_METHOD_ROUND_ROBIN, _("Round Robin")),
+]
+
 
 class LeadAssignmentRule(HorillaCoreModel):
     """
     Top-level assignment rule container. Conditions are added from the detail view.
     is_active is inherited from HorillaCoreModel.
+
+    Only one rule of a company is active at a time: saving an active rule
+    deactivates the company's other active rules.
     """
 
     name = models.CharField(max_length=256, verbose_name=_("Rule Name"))
     description = models.TextField(blank=True, verbose_name=_("Description"))
+    # On by default: a lead's owner stays editable exactly as it was before this
+    # option existed. Turned off, users without the "change all leads"
+    # permission cannot change the owner of a lead a rule assigned.
+    allow_owner_reassignment = models.BooleanField(
+        default=True,
+        verbose_name=_("Allow Owner Reassignment"),
+        help_text=_(
+            "Allow users to change the owner of a lead that was assigned by "
+            "this rule. When off, only users who can change all leads can "
+            "change it."
+        ),
+    )
+
+    def save(self, *args, **kwargs):
+        """Save the rule; if it is active, deactivate the company's other rules."""
+        with transaction.atomic():
+            super().save(*args, **kwargs)
+            if self.is_active:
+                # update() so the other rules' save() is not triggered again.
+                type(self).all_objects.filter(
+                    company=self.company, is_active=True
+                ).exclude(pk=self.pk).update(is_active=False)
 
     class Meta:
         """
@@ -61,8 +100,16 @@ class LeadAssignmentRule(HorillaCoreModel):
         Custom method to render the "is_active" column in the admin list view with a toggle switch.
         """
         return render_template(
-            path="lead_assignment_rule/is_active_col.html",
-            context={"instance": self},
+            path="components/toggle_active_col.html",
+            context={
+                "instance": self,
+                "toggle_url": reverse_lazy(
+                    "leads:assignment_rule_activate", kwargs={"pk": self.pk}
+                ),
+                # The switch is greyed out for users who lack this permission
+                # (the activate endpoint requires the same one).
+                "change_permission": "leads.change_leadassignmentrule",
+            },
         )
 
     def get_edit_url(self):
@@ -123,6 +170,26 @@ class LeadAssignmentCondition(HorillaCoreModel):
         related_name="lead_assignment_conditions",
         verbose_name=_("Assign To Roles"),
     )
+    assignment_method = models.CharField(
+        max_length=20,
+        choices=ASSIGNMENT_METHOD_CHOICES,
+        default=ASSIGNMENT_METHOD_LEAST_LEADS,
+        verbose_name=_("Assignment Method"),
+        help_text=_(
+            "How one person is chosen when several can be assigned: "
+            "the one with the fewest leads, or each person in turn."
+        ),
+    )
+    # Round robin pointer: the person who got the last lead from this condition.
+    last_assigned_user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        editable=False,
+        related_name="+",
+        verbose_name=_("Last Assigned User"),
+    )
 
     # Notification
     notify_method = models.CharField(
@@ -172,14 +239,27 @@ class LeadAssignmentCondition(HorillaCoreModel):
         """
 
         super().clean()
-        if self.notify_method in ("email", "both") and not self.mail_template_id:
-            raise ValidationError(
-                {
-                    "mail_template": _(
-                        "Mail template is required for email notification."
-                    )
-                }
-            )
+        if self.notify_method in ("email", "both"):
+            if not self.mail_template_id:
+                raise ValidationError(
+                    {
+                        "mail_template": _(
+                            "Mail template is required for email notification."
+                        )
+                    }
+                )
+            if not HorillaMailConfiguration.objects.filter(
+                mail_channel="outgoing"
+            ).exists():
+                raise ValidationError(
+                    {
+                        "notify_method": _(
+                            "No outgoing mail configuration is set up. "
+                            "Please configure a mail server before enabling "
+                            "email notification."
+                        )
+                    }
+                )
         if (
             self.notify_method in ("notification", "both")
             and not self.notification_template_id
@@ -229,10 +309,16 @@ class LeadAssignmentMatchCriteria(HorillaCoreModel):
         ordering = ["created_at"]
 
     def get_field_label(self):
-        """Return the verbose name of the Lead field (e.g. 'lead_status' → 'Lead Status')."""
+        """Return the verbose name of the Lead field (e.g. 'lead_status' → 'Lead Status'),
+        or a registered condition-field extension's label for synthetic fields
+        (e.g. custom fields — see field_management/extensions/custom_fields_condition_field.py).
+        """
 
+        extension_label = get_condition_field_label(self.field)
+        if extension_label:
+            return extension_label
         try:
-            return Lead._meta.get_field(self.field).verbose_name.title()
+            return Lead._meta.get_field(self.field).verbose_name
         except Exception:
             return self.field.replace("_", " ").title()
 
@@ -241,6 +327,8 @@ class LeadAssignmentMatchCriteria(HorillaCoreModel):
 
         if not self.value:
             return "-"
+        if get_condition_field_extension(self.field) is not None:
+            return self.value
         try:
             meta_field = Lead._meta.get_field(self.field)
             related_model = getattr(meta_field, "related_model", None)

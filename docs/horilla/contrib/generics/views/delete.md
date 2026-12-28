@@ -11,6 +11,15 @@ It combines Django’s `DeleteView` with mixins from `horilla_generics.views.too
 
 Actual dependency scanning and helpers live in those mixins; this file wires them into HTTP GET/POST and templates under `partials/single_delete/`.
 
+### Imports (`delete.py`)
+
+| Symbol | Import |
+|--------|--------|
+| `transaction` | `from horilla.db import transaction` under `# First party imports (Horilla)` |
+| `DeleteView`, `messages` | `django.*` under `# Third-party imports (Django)` |
+
+Do not place `horilla.db` imports in the Django block. See [coding_rule.md](../../../../coding_rule.md#import-order-and-section-comments).
+
 ---
 
 ## Class: `HorillaSingleDeleteView`
@@ -31,15 +40,20 @@ class HorillaSingleDeleteView(DeleteDependencyMixin, DeleteReassignMixin, Delete
 | `reassign_individual_visibility` | `True` | UI/feature flags for per-row actions. |
 | `check_delete_permission` | `True` | If `True`, `get_object()` enforces `delete_*` / `delete_own_*` and `OWNER_FIELDS`. |
 | `hx_target` | `None` | Passed into `delete_all_confirm` partial as `hx_target`. |
-| `excluded_dependency_model_labels` | list of model names | Models ignored when walking dependencies (RecycleBin, ActiveTab, etc.). |
+| `excluded_dependency_model_labels` | list of model names | Models ignored when walking dependencies; defaults to `DEFAULT_EXCLUDED_DEPENDENCY_MODEL_LABELS` (`toolkit/delete_mixins.py`) plus models apps register for the core `delete_dependency` feature. |
 
 ### Resolving the model / queryset
 
 `get_queryset()`:
 
-1. If `self.model` is set → use `model.all_objects.all()` when `all_objects` exists, else `objects.all()`.
-2. Else read URL kwargs `app_label` + `model_name`, call `apps.get_model(...)`, set `self.model`, return queryset as above.
-3. On `LookupError` → render `403.html` with `{"modal": True}`.
+1. If `self.model` is not already set (`getattr(self, "model", None)`), read URL kwargs `app_label` + `model_name`, call `apps.get_model(...)`, and assign `self.model`.
+   - Missing `app_label` or `model_name` → `ImproperlyConfigured`.
+   - `LookupError` → render `403.html` with `{"modal": True}`.
+2. Return one queryset for the resolved model: `model.all_objects.all()` when `all_objects` exists, else `objects.all()`.
+
+Reassign targets (`available_targets`) are built from `model.objects` (company-filtered manager), not `all_objects`, so only the active company's records are offered.
+
+Model resolution happens **before** the queryset is built so `self.model` is always set for downstream `get_object()` / dependency checks.
 
 **Subclass pattern:** set `model = MyModel` on the view; **or** use URL kwargs `app_label` / `model_name`.
 
@@ -49,11 +63,7 @@ class HorillaSingleDeleteView(DeleteDependencyMixin, DeleteReassignMixin, Delete
 
 ### Authentication
 
-If not authenticated → redirect to login:
-
-```text
-{reverse_lazy('horilla_core:login')}?next={request.path}
-```
+If not authenticated → `login_redirect(request)` (`horilla.auth.mixins`): a 302 to login for normal requests, or a 204 with `HX-Redirect` for HTMX requests; `next` is the page the user was on.
 
 ### Query parameters (common)
 
@@ -80,7 +90,9 @@ If not authenticated → redirect to login:
 
 ### Errors
 
-On unexpected exceptions → `raise HttpNotFound(e)` (Horilla custom 404 path).
+Error text on the page goes through `delete_error_text(exc)`: permission, validation and protected record errors are shown as they are, a missing record or a malformed value gives the standard "does not exist" message, and anything else is logged and shown as a generic message, so database or Python error text never reaches the user. All error paths of the single delete view use it, a `delete_mode` other than `main_hard` or `main_soft` is rejected, a missing id gives the standard message, and error responses no longer use status 500 so htmx still runs the returned script.
+
+On unexpected exceptions → `raise HttpNotFound(e) from e` (**`horilla.web`** — Horilla custom 404 path). Chaining preserves the underlying lookup/permission error in logs while returning the standard 404 UX.
 
 ---
 
@@ -95,6 +107,8 @@ Rules:
 
 - User with `delete_perm` → can delete any instance.
 - User with `delete_own_perm` → can delete only if **any** `OWNER_FIELDS` on the model equals `request.user` (FK equality only in this check).
+- User with `delete_own_perm` but no `OWNER_FIELDS` match → falls back to the per-instance **granted access** hook, `user_has_granted_access(obj, user, "delete")` (see [list.md — Granted access](list.md#granted-access-per-model-opt-in-beyond-owner_fields)); if that returns `True`, the object may still be deleted.
+- User with neither permission → the same granted-access hook is still checked, so a per-record grant at delete level (an `Opportunity` team role at Owner level) works without the role-level own permission.
 - Otherwise → `PermissionDenied`.
 
 Set `check_delete_permission = False` only if you enforce permissions elsewhere.
@@ -120,6 +134,7 @@ Set `check_delete_permission = False` only if you enforce permissions elsewhere.
 
 2. **`check_dependencies == "false"` and `delete_mode` set**
    → `transaction.atomic()` → `_delete_main_object(delete_mode, user)` → success message → `get_post_delete_response()`.
+   (`transaction` is imported via `from horilla.db import transaction` in `delete.py`.)
    On failure (e.g. company context) → message + reload script.
 
 3. **`action == "check_dependencies_with_mode"`**
@@ -165,6 +180,7 @@ Override `get_post_delete_response()` in subclasses for custom HTMX behavior (se
 Referenced by this view:
 
 - `delete_mode_modal.html`
+- `_delete_notice.html` — included by the mode modal and the dependency modal. Renders `object.get_delete_notice()` when the model defines it and the return value is not empty. `ForecastTarget.get_delete_notice()` is the shipped example: it says what a role total will add up to after that target is deleted.
 - `delete_dependency_modal.html`
 - `delete_dependency_partial.html`
 - `bulk_reassign_form.html`
@@ -177,8 +193,8 @@ Referenced by this view:
 ## Example: subclass for an app model
 
 ```python
-from django.urls import reverse_lazy
-from django.contrib.auth.mixins import LoginRequiredMixin
+from horilla.urls import reverse_lazy
+from horilla.auth.mixins import LoginRequiredMixin
 from django.utils.decorators import method_decorator
 from horilla.utils.decorators import (
     htmx_required,

@@ -5,8 +5,6 @@ This module mirrors core/accounts API patterns including search, filtering,
 bulk update, bulk delete, permissions, and documentation.
 """
 
-# Third-party imports (Django)
-from django.utils import timezone
 from drf_yasg import openapi
 from drf_yasg.utils import swagger_auto_schema
 
@@ -15,11 +13,12 @@ from rest_framework import permissions, viewsets
 from rest_framework.decorators import action
 from rest_framework.response import Response
 
-from horilla.contrib.core.api.docs import BULK_DELETE_DOCS, BULK_UPDATE_DOCS
-from horilla.contrib.core.api.mixins import BulkOperationsMixin, SearchFilterMixin
+from horilla.api.docs import BULK_DELETE_DOCS, BULK_UPDATE_DOCS
+from horilla.api.mixins import BulkOperationsMixin, SearchFilterMixin
+from horilla.api.permissions import HorillaModelPermissions, IsCompanyMember
 
 # First party imports (Horilla)
-from horilla.contrib.core.api.permissions import IsCompanyMember
+from horilla.utils import timezone
 
 # Local imports
 from ..models import UserAvailability, UserCalendarPreference
@@ -72,7 +71,14 @@ class UserCalendarPreferenceViewSet(
 
     queryset = UserCalendarPreference.objects.all()
     serializer_class = UserCalendarPreferenceSerializer
-    permission_classes = [permissions.IsAuthenticated, IsCompanyMember]
+    permission_classes = [
+        permissions.IsAuthenticated,
+        IsCompanyMember,
+        HorillaModelPermissions,
+    ]
+    # Supporting model with no permissions of its own: see horilla.api.permissions.
+    own_records_field = "user"
+    scope_list_to_view_permission = True
 
     # Enable search across common fields
     search_fields = [
@@ -134,7 +140,15 @@ class UserAvailabilityViewSet(
 
     queryset = UserAvailability.objects.all()
     serializer_class = UserAvailabilitySerializer
-    permission_classes = [permissions.IsAuthenticated, IsCompanyMember]
+    permission_classes = [
+        permissions.IsAuthenticated,
+        IsCompanyMember,
+        HorillaModelPermissions,
+    ]
+    # Supporting model with no permissions of its own: see horilla.api.permissions.
+    own_records_field = "user"
+    scope_list_to_view_permission = True
+    list_actions = ("list", "current")
 
     # Enable search across common fields
     search_fields = [

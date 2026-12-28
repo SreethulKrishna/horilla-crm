@@ -7,6 +7,7 @@ from django import forms
 from horilla.auth.models import User
 from horilla.contrib.core.models import Role
 from horilla.contrib.generics.forms import HorillaModelForm
+from horilla.contrib.utils.middlewares import get_active_company
 from horilla.urls import reverse_lazy
 from horilla.utils.translation import gettext_lazy as _
 
@@ -74,7 +75,7 @@ class MeetingAccessRolesForm(forms.Form):
                     "generics:model_select2",
                     kwargs={"app_label": "core", "model_name": "role"},
                 ),
-                "data-placeholder": _("Select roles"),
+                "data-placeholder": _("Select Roles"),
                 "multiple": "multiple",
                 "data-field-name": "allowed_roles",
                 "id": "id_allowed_roles",
@@ -98,9 +99,12 @@ class MeetingAccessUsersForm(forms.Form):
                 "class": "select2-pagination w-full",
                 "data-url": reverse_lazy(
                     "generics:model_select2",
-                    kwargs={"app_label": "core", "model_name": "HorillaUser"},
+                    kwargs={
+                        "app_label": User._meta.app_label,
+                        "model_name": User._meta.model_name,
+                    },
                 ),
-                "data-placeholder": _("Select users"),
+                "data-placeholder": _("Select Users"),
                 "multiple": "multiple",
                 "data-field-name": "allowed_users",
                 "id": "id_allowed_users",
@@ -113,9 +117,7 @@ class MeetingAccessUsersForm(forms.Form):
         _pop_single_form_view_kwargs(self, kwargs)
         super().__init__(*args, **kwargs)
         if request is not None:
-            from horilla.contrib.meeting.views import _get_active_company
-
-            company = _get_active_company(request)
+            company = get_active_company(request)
             self.fields["allowed_users"].queryset = User.objects.filter(
                 company=company, is_active=True
             )

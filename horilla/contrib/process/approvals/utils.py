@@ -6,7 +6,7 @@ import threading
 from decimal import Decimal
 
 # Third-party imports (Django)
-from django.db import close_old_connections, transaction
+from django.db import close_old_connections
 from django.utils.dateparse import parse_date, parse_datetime
 
 # First party imports (Horilla)
@@ -19,6 +19,8 @@ from horilla.contrib.process.integration import (
 from horilla.contrib.utils.middlewares import _thread_local
 from horilla.core.exceptions import ValidationError
 from horilla.db import models as db_models
+from horilla.db import transaction
+from horilla.utils.translation import gettext_lazy as _
 
 # Local imports
 from .models import ApprovalInstance, ApprovalProcessRule
@@ -35,11 +37,89 @@ def safe_content_object(instance):
         return None
 
 
+def _compare_date_operator(operator, raw_value, value, parser):
+    if operator == "isnull":
+        return raw_value is None
+    if operator == "isnotnull":
+        return raw_value is not None
+    if operator == "ne":
+        return not _compare_date_operator("exact", raw_value, value, parser)
+    parsed = parser(value)
+    if parsed is None or raw_value is None:
+        return str(raw_value) == str(value) if operator == "exact" else False
+    if operator == "exact":
+        return raw_value == parsed
+    if operator == "gt":
+        return raw_value > parsed
+    return raw_value < parsed
+
+
+def _compare_numeric_operator(operator, left, right):
+    try:
+        left_dec = Decimal(left)
+        right_dec = Decimal(right)
+    except Exception:
+        return False
+    if operator == "gt":
+        return left_dec > right_dec
+    if operator == "gte":
+        return left_dec >= right_dec
+    if operator == "lt":
+        return left_dec < right_dec
+    return left_dec <= right_dec
+
+
+def _compare_text_operator(operator, left, right):
+    if operator == "exact":
+        return left == right
+    if operator == "ne":
+        return left != right
+    if operator == "icontains":
+        return right.lower() in left.lower()
+    if operator == "not_contains":
+        return right.lower() not in left.lower()
+    if operator == "istartswith":
+        return left.lower().startswith(right.lower())
+    return left.lower().endswith(right.lower())
+
+
+def _compare_string_operator(operator, left, right):
+    if operator in (
+        "exact",
+        "ne",
+        "icontains",
+        "not_contains",
+        "istartswith",
+        "iendswith",
+    ):
+        return _compare_text_operator(operator, left, right)
+    if operator in ("gt", "gte", "lt", "lte"):
+        return _compare_numeric_operator(operator, left, right)
+    if operator == "isnull":
+        return not left.strip()
+    if operator == "isnotnull":
+        return bool(left.strip())
+    return False
+
+
 def evaluate_condition(instance, condition):
     """Evaluate a single ApprovalCondition against the given model instance."""
     field_name = getattr(condition, "field", "")
     operator = (getattr(condition, "operator", "") or "").strip()
     value = getattr(condition, "value", "")
+    from horilla.contrib.generics.forms.condition_fields import (
+        evaluate_extension_condition,
+    )
+    from horilla.contrib.generics.related_fields import resolve_instance_path
+
+    # Fields contributed by other apps (e.g. custom fields) aren't columns.
+    handled, extension_result = evaluate_extension_condition(
+        field_name, instance, operator, value, _compare_string_operator
+    )
+    if handled:
+        return extension_result
+    # "owner__department" reads the field off the related record.
+    instance, field_name = resolve_instance_path(instance, field_name)
     try:
         field = instance._meta.get_field(field_name)
         raw_value = getattr(instance, field_name, None)
@@ -54,53 +134,13 @@ def evaluate_condition(instance, condition):
     is_datetime = field_type == "DateTimeField"
 
     if is_date or is_datetime:
-        if operator == "isnull":
-            return raw_value is None
-        if operator == "isnotnull":
-            return raw_value is not None
-        parser = parse_date if is_date else parse_datetime
-        if operator in ("exact", "gt", "lt"):
-            parsed = parser(value)
-            if parsed is None or raw_value is None:
-                return str(raw_value) == str(value) if operator == "exact" else False
-            if operator == "exact":
-                return raw_value == parsed
-            if operator == "gt":
-                return raw_value > parsed
-            return raw_value < parsed
+        if operator in ("isnull", "isnotnull", "exact", "ne", "gt", "lt"):
+            parser = parse_date if is_date else parse_datetime
+            return _compare_date_operator(operator, raw_value, value, parser)
 
     left = "" if raw_value is None else str(raw_value)
     right = "" if value is None else str(value)
-    if operator == "exact":
-        return left == right
-    if operator == "ne":
-        return left != right
-    if operator == "icontains":
-        return right.lower() in left.lower()
-    if operator == "not_contains":
-        return right.lower() not in left.lower()
-    if operator == "istartswith":
-        return left.lower().startswith(right.lower())
-    if operator == "iendswith":
-        return left.lower().endswith(right.lower())
-    if operator in ("gt", "gte", "lt", "lte"):
-        try:
-            left_dec = Decimal(left)
-            right_dec = Decimal(right)
-            if operator == "gt":
-                return left_dec > right_dec
-            if operator == "gte":
-                return left_dec >= right_dec
-            if operator == "lt":
-                return left_dec < right_dec
-            return left_dec <= right_dec
-        except Exception:
-            return False
-    if operator == "isnull":
-        return not left.strip()
-    if operator == "isnotnull":
-        return bool(left.strip())
-    return False
+    return _compare_string_operator(operator, left, right)
 
 
 def evaluate_conditions(instance, conditions):
@@ -224,15 +264,27 @@ def _is_role_step(step):
     )
 
 
+def _is_owner_step(step):
+    return bool(step and step.approver_type == "owner_manager")
+
+
 def _is_approver_step(step):
-    """Step with a concrete approver: assigned user or Horilla role by name."""
-    return _is_user_step(step) or _is_role_step(step)
+    """Step with a concrete approver: assigned user, Horilla role, or record owner."""
+    return _is_user_step(step) or _is_role_step(step) or _is_owner_step(step)
 
 
-def user_matches_approver_step(user, step):
-    """True if this user may act on the given step (user assignee or role member)."""
+def _record_owner(instance):
+    """Return the owner user of an approval instance's record, if any."""
+    record = safe_content_object(instance) if instance is not None else None
+    return getattr(record, "owner", None)
+
+
+def user_matches_approver_step(user, step, instance=None):
+    """True if this user may act on the given step (user assignee, role member, or record owner)."""
     if not user or not step:
         return False
+    if instance is not None and instance.delegated_approver_id:
+        return instance.delegated_approver_id == user.id
     if _is_user_step(step):
         return step.approver_user_id == user.id
     if _is_role_step(step):
@@ -243,11 +295,14 @@ def user_matches_approver_step(user, step):
         if not role or not getattr(role, "role_name", None):
             return False
         return role.role_name.strip().lower() == rid.lower()
+    if _is_owner_step(step):
+        owner = _record_owner(instance)
+        return bool(owner and owner.id == user.id)
     return False
 
 
-def users_for_approver_step(step):
-    """Users to notify for this step (one user or all members of a role)."""
+def users_for_approver_step(step, instance=None):
+    """Users to notify for this step (one user, all members of a role, or the record owner)."""
     if _is_user_step(step):
         u = getattr(step, "approver_user", None)
         return [u] if u else []
@@ -260,6 +315,9 @@ def users_for_approver_step(step):
                 is_active=True, role__role_name__iexact=rid
             ).select_related("role")
         )
+    if _is_owner_step(step):
+        owner = _record_owner(instance)
+        return [owner] if owner else []
     return []
 
 
@@ -356,7 +414,7 @@ def _notify_current_approvers_impl(instance, triggered_by=None):
     users = []
     seen_ids = set()
     for step in pending_steps:
-        for user in users_for_approver_step(step):
+        for user in users_for_approver_step(step, instance=instance):
             if not user or user.id in seen_ids:
                 continue
             seen_ids.add(user.id)
@@ -477,14 +535,68 @@ def get_user_pending_step(instance, user):
     if not getattr(user, "is_authenticated", False):
         return None
     for step in get_pending_user_steps(instance):
-        if user_matches_approver_step(user, step):
+        if user_matches_approver_step(user, step, instance=instance):
             return step
+    # Users with the Approval Instance change permission (incl. superusers) may
+    # act on any pending step, even when they are not its configured approver.
+    if user_has_approval_model_perm(user, change=True):
+        steps = get_pending_user_steps(instance)
+        if steps:
+            return steps[0]
     return None
 
 
 def is_user_pending_approver(instance, user):
     """True when user can currently act on the approval instance."""
     return bool(get_user_pending_step(instance, user))
+
+
+VIEW_APPROVAL_PERM = "approvals.view_approvalinstance"
+CHANGE_APPROVAL_PERM = "approvals.change_approvalinstance"
+
+
+def user_has_approval_model_perm(user, *, change=False):
+    """
+    Model-level access to approval instances.
+
+    ``change`` implies ``view``: a user who may change approvals can also see them.
+    """
+    if not getattr(user, "is_authenticated", False):
+        return False
+    if user.has_perm(CHANGE_APPROVAL_PERM):
+        return True
+    return False if change else user.has_perm(VIEW_APPROVAL_PERM)
+
+
+def is_instance_approver(instance, user):
+    """
+    True when user is one of the approvers of this instance.
+
+    Covers whoever can act now (any parallel/role approver or delegate), the
+    approver of the current step, and anyone who already decided on it.
+    """
+    if not getattr(user, "is_authenticated", False):
+        return False
+    if is_user_pending_approver(instance, user):
+        return True
+    if instance.delegated_approver_id and instance.delegated_approver_id == user.id:
+        return True
+    step = instance.current_step
+    if step and user_matches_approver_step(user, step, instance=instance):
+        return True
+    return instance.decisions.filter(decided_by=user).exists()
+
+
+def can_view_approval_instance(user, instance):
+    """Model ``view``/``change`` permission, or being one of the approvers."""
+    return user_has_approval_model_perm(user) or is_instance_approver(instance, user)
+
+
+def can_change_approval_instance(user, instance):
+    """Model ``change`` permission, or being one of the approvers."""
+    return user_has_approval_model_perm(user, change=True) or is_instance_approver(
+        instance, user
+    )
 
 
 def get_first_user_step(process_rule):
@@ -582,7 +694,7 @@ def sync_approval_instances_for_record(record, *, created=False):
                 status="pending",
             ).first()
             if pending:
-                changed = False
+                update_fields = []
                 # Do not reset progression if current step already belongs to this rule.
                 same_rule = bool(
                     pending.current_step
@@ -590,14 +702,15 @@ def sync_approval_instances_for_record(record, *, created=False):
                 )
                 if (not same_rule) and pending.current_step_id != first_step.id:
                     pending.current_step = first_step
-                    changed = True
+                    update_fields.append("current_step")
+                    if pending.delegated_approver_id:
+                        pending.delegated_approver = None
+                        update_fields.append("delegated_approver")
                 if record_company_id and pending.company_id != record_company_id:
                     pending.company_id = record_company_id
-                    changed = True
-                if changed:
-                    pending.save(
-                        update_fields=["current_step", "company", "updated_at"]
-                    )
+                    update_fields.append("company")
+                if update_fields:
+                    pending.save(update_fields=update_fields + ["updated_at"])
                     notify_current_approvers(pending, triggered_by=request_user)
             else:
                 created_instance = ApprovalInstance.objects.create(
@@ -673,7 +786,9 @@ def enforce_pending_edit_policy(instance):
         if is_user_pending_approver(approval, user):
             user_instances.append(approval)
     if pending_instances and not user_instances:
-        raise ValidationError("This record is pending approval and cannot be edited.")
+        raise ValidationError(
+            _("This record is pending approval and cannot be edited.")
+        )
 
     allow_all = False
     allowed_fields = set()
@@ -707,3 +822,48 @@ def enforce_pending_edit_policy(instance):
         raise ValidationError(
             "Only configured fields are editable while this record is in rejected state."
         )
+
+
+def get_bulk_edit_allowed_fields(record, user):
+    """Return the field names ``user`` may edit on ``record`` while it has a
+    pending or rejected approval, or ``None`` when no approval limits editing.
+
+    Mirrors ``enforce_pending_edit_policy`` so the bulk "Edit Details" form can
+    show only the fields the save will actually accept.
+    """
+    if record is None or getattr(record, "pk", None) is None:
+        return None
+    if getattr(_thread_local, "skip_approval_edit_guard", False):
+        return None
+    content_type = HorillaContentType.objects.get_for_model(record.__class__)
+    tracked = list(
+        ApprovalInstance.objects.filter(
+            content_type=content_type,
+            object_id=str(record.pk),
+            status__in=("pending", "rejected"),
+        ).select_related("current_step")
+    )
+    if not tracked:
+        return None
+
+    pending = [i for i in tracked if i.status == "pending"]
+    allowed = set()
+    if pending:
+        approvals = [i for i in pending if is_user_pending_approver(i, user)]
+        for approval in approvals:
+            policy = get_waiting_policy(approval)
+            scope = policy.get("scope", "no_fields")
+            if scope == "all_fields":
+                return None
+            if scope == "specific_fields":
+                allowed.update(policy.get("fields", []) or [])
+        return allowed
+
+    for approval in tracked:
+        policy = get_rejected_policy(approval)
+        scope = policy.get("scope", "all_fields")
+        if scope == "all_fields":
+            return None
+        if scope == "specific_fields":
+            allowed.update(policy.get("fields", []) or [])
+    return allowed

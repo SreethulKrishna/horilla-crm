@@ -1,5 +1,3 @@
-{% load static i18n %}
-
 <div id="currency-form-view-container" class="relative bg-white rounded-lg shadow-sm">
     <form
         method="post"
@@ -12,31 +10,28 @@
         <input type="hidden" name="csrfmiddlewaretoken" value="{{ csrf_token }}">
 
         <div class="p-5">
-            <div class="flex justify-between items-center mb-2">
-                <h2 class="text-md font-semibold">{% trans "Change Default Currency" %}</h2>
-                <button type="button" onclick="closeModal()" class="text-gray-500 hover:text-red-500 text-xl">
-                    <img src='{% static "assets/icons/close.svg" %}' alt="{% trans 'Close' %}">
-                </button>
-            </div>
+            {% modal_header _("Change Default Currency") %}
+
             <div class="overflow-hidden overflow-y-auto pe-2">
                 <div class="mb-3">
                     <p class="text-sm text-gray-600 font-semibold">
-                        {% trans 'Current Default Currency' %}: {{ current_currency.get_currency_display }} -
+                        {% trans "Current Default Currency" %}: {{ current_currency.get_currency_display }} -
                         ({{ current_currency }})
                     </p>
                 </div>
                 <div class="grid grid-cols-1 md:grid-cols-2 gap-4 mb-3">
                     <div id="currency_container" class="col-span-2">
                         <div class="flex justify-between items-center mb-1">
-                            <label for="id_currency" class="text-xs text-color-600">{% trans "New Currency" %}</label>
+                            <label for="id_currency" class="text-xs font-semibold text-color-600">{% trans "New Currency" %}</label>
                         </div>
                         <select
                             name="currency"
                             id="id_currency"
                             required=""
                             class="js-example-basic-single headselect w-full"
+                            data-placeholder="{% trans "Select an Option" %}"
                         >
-                            <option value="" selected>---------</option>
+                            <option value="" selected data-hide-in-list>---------</option>
                             {% for currency in currencies %}
                                 <option value="{{ currency.pk }}">{{ currency.currency }}</option>
                             {% endfor %}
@@ -46,12 +41,7 @@
             </div>
         </div>
         <div class="flex justify-end p-5 pt-0">
-            <button
-                type="submit"
-                class="text-sm px-4 py-2 bg-primary-600 rounded-md hover:bg-primary-800 transition duration-300 text-[white]"
-            >
-                {% trans "Save" %}
-            </button>
+            {% btn type="submit" %}
         </div>
     </form>
 </div>

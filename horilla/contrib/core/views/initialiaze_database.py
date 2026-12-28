@@ -18,25 +18,27 @@ and are protected using custom initialization guards and decorators.
 
 # Third-party imports (Django)
 from django.conf import settings
+from django.contrib import messages
 from django.contrib.auth import authenticate, login
-from django.contrib.auth.mixins import LoginRequiredMixin
 from django.template import Context, Template
-from django.views import View
-from django.views.decorators.csrf import csrf_exempt
-
-from horilla.auth.models import User
-from horilla.contrib.generics.views import HorillaSingleFormView
-from horilla.http import safe_url
-from horilla.shortcuts import redirect, render
 
 # First party imports (Horilla)
+from horilla.auth.mixins import LoginRequiredMixin
+from horilla.auth.models import User
+from horilla.contrib.generics.views import HorillaSingleFormView
+from horilla.contrib.utils.middlewares import get_active_company
+from horilla.shortcuts import redirect, render
 from horilla.urls import reverse_lazy
 from horilla.utils.decorators import db_initialization, htmx_required, method_decorator
+from horilla.utils.translation import gettext_lazy as _
+from horilla.views.generic import View
+from horilla.web import safe_url
 
 # Local imports
 from ..forms import CompanyFormClass, UserFormClassSingle
 from ..models import Company, Role
 from ..progress import ProgressStepsMixin
+from ..signals import initialize_database_go_home
 
 
 class InitializeDatabaseConditionView(View):
@@ -149,7 +151,10 @@ class SignUpFormView(HorillaSingleFormView, ProgressStepsMixin):
     skip_permission_check = True
     html = """{% load i18n static %}
         <div class="flex justify-end pt-5">
-            <button class="border-[1px] border-[solid] border-[#e54f38] hover:border-[#9b210f] hover:bg-secondary-600 rounded-[5px] px-[15px] py-[8px] text-[#e54f38] flex gap-3 btn-with-icon border-[#e54f38] [transition:.3s] hover:text-[white]">
+            <button class="border-[1px] border-[solid] border-[#e54f38] hover:border-[#9b210f] hover:bg-secondary-600 rounded-[5px] px-[15px] py-[8px] text-[#e54f38] flex gap-3 btn-with-icon border-[#e54f38] [transition:.3s] hover:text-white">
+                <span id="single-form-save-spinner" class="htmx-indicator htmx-indicator-inline">
+                    <img src="{% static '/assets/icons/spinner.svg' %}" alt="{% trans 'Loading...' %}" width="25" />
+                </span>
                 {% trans "Next" %}
                 <img src="{% static 'assets/icons/ar3.svg' %}" alt="{% trans 'Next' %}" />
             </button>
@@ -209,7 +214,10 @@ class InitializeCompanyFormView(
     skip_permission_check = True
     html = """{% load i18n static %}
         <div class="flex justify-end pt-5">
-            <button class="border-[1px] border-[solid] border-[#e54f38] hover:border-[#9b210f] hover:bg-secondary-600 rounded-[5px] px-[15px] py-[8px] text-[#e54f38] flex gap-3 btn-with-icon border-[#e54f38] [transition:.3s] hover:text-[white]">
+            <button class="border-[1px] border-[solid] border-[#e54f38] hover:border-[#9b210f] hover:bg-secondary-600 rounded-[5px] px-[15px] py-[8px] text-[#e54f38] flex gap-3 btn-with-icon border-[#e54f38] [transition:.3s] hover:text-white">
+                <span id="single-form-save-spinner" class="htmx-indicator htmx-indicator-inline">
+                    <img src="{% static '/assets/icons/spinner.svg' %}" alt="{% trans 'Loading...' %}" width="25" />
+                </span>
                 {% trans "Next" %}
                 <img src="{% static 'assets/icons/ar3.svg' %}" alt="{% trans 'Next' %}" />
             </button>
@@ -248,7 +256,16 @@ class InitializeCompanyFormView(
         return response
 
 
-@method_decorator(csrf_exempt, name="dispatch")
+def _get_role(role_id):
+    """Return the Role with this id, or None for a missing, non-numeric or out of range id."""
+    if not role_id:
+        return None
+    try:
+        return Role.objects.filter(id=role_id).first()
+    except (ValueError, TypeError, OverflowError):
+        return None
+
+
 class InitializeRoleView(LoginRequiredMixin, View, ProgressStepsMixin):
     """
     View to handle the initial role setup process.
@@ -269,7 +286,7 @@ class InitializeRoleView(LoginRequiredMixin, View, ProgressStepsMixin):
 
         edit_role = None
         if edit_role_id:
-            edit_role = Role.objects.filter(id=edit_role_id).first()
+            edit_role = _get_role(edit_role_id)
 
         if request.session.get("db_password") == settings.DB_INIT_PASSWORD:
             context = {
@@ -299,18 +316,14 @@ class InitializeRoleView(LoginRequiredMixin, View, ProgressStepsMixin):
         edit_role_id = request.POST.get("edit_role_id")
 
         if delete_role_id:
-            role_to_delete = Role.objects.filter(id=delete_role_id).first()
+            role_to_delete = _get_role(delete_role_id)
             if role_to_delete:
                 role_to_delete.delete()
 
         elif role_name and description:
-            parent_role = (
-                Role.objects.filter(id=parent_role_id).first()
-                if parent_role_id
-                else None
-            )
+            parent_role = _get_role(parent_role_id)
             if edit_role_id:
-                role = Role.objects.filter(id=edit_role_id).first()
+                role = _get_role(edit_role_id)
                 if role:
                     role.role_name = role_name
                     role.description = description
@@ -321,7 +334,7 @@ class InitializeRoleView(LoginRequiredMixin, View, ProgressStepsMixin):
                     role_name=role_name,
                     description=description,
                     parent_role=parent_role,
-                    company=request.active_company,
+                    company=get_active_company(request),
                 )
 
         if next_step == "true":
@@ -352,3 +365,38 @@ class InitializeRoleView(LoginRequiredMixin, View, ProgressStepsMixin):
             "select_id": self.select_id if self.select_id else "sec1",
         }
         return render(request, self.template_name, context)
+
+
+class InitializeDatabaseGoHomeView(LoginRequiredMixin, View):
+    """
+    Exit remaining Initialize Database steps and go to the home page.
+    """
+
+    def get(self, request, *args, **kwargs):
+        """Clear init session keys and redirect to the default home page."""
+        if not User.objects.exists() or not Company.objects.exists():
+            messages.error(
+                request,
+                _("Complete user sign-up and company setup before going to home."),
+            )
+            if not User.objects.exists():
+                return redirect(reverse_lazy("core:initialize_database_user"))
+            return redirect(reverse_lazy("core:initialize_database_company"))
+
+        company_id = getattr(request.user, "company_id", None) or request.session.get(
+            "company_id"
+        )
+        company = Company.objects.filter(pk=company_id).first()
+        if company is None and getattr(request.user, "company_id", None):
+            company = request.user.company
+
+        if company:
+            initialize_database_go_home.send(
+                sender=self.__class__,
+                company=company,
+                request=request,
+            )
+
+        request.session.pop("db_password", None)
+        request.session.pop("company_id", None)
+        return redirect(settings.DEFAULT_HOME_REDIRECT)

@@ -8,46 +8,141 @@ msgid ""
 msgstr ""
 "Project-Id-Version: PACKAGE VERSION\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-02-21 08:11+0000\n"
+"POT-Creation-Date: 2026-12-16 08:48+0000\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
-"Language: \n"
+"Language: ar\n"
 "MIME-Version: 1.0\n"
 "Content-Type: text/plain; charset=UTF-8\n"
 "Content-Transfer-Encoding: 8bit\n"
-"Plural-Forms: nplurals=6; plural=n==0 ? 0 : n==1 ? 1 : n==2 ? 2 : n%100>=3 "
-"&& n%100<=10 ? 3 : n%100>=11 && n%100<=99 ? 4 : 5;\n"
+"Plural-Forms: nplurals=6; plural=n==0 ? 0 : n==1 ? 1 : n==2 ? 2 : n%100>=3 && n%100<=10 ? 3 : n%100>=11 && n%100<=99 ? 4 : 5;\n"
 
 msgid "Opportunities"
 msgstr "الفرص"
 
-msgid "Big Deal Alerts"
-msgstr "تنبيهات الصفقات الكبيرة"
+msgid "Unknown"
+msgstr "غير معروف"
 
+msgid "Opportunities by Lead Source"
+msgstr "الفرص حسب مصدر العميل المحتمل"
 
-msgid "Update Big Deal Alert"
-msgstr "تنبيه صفقة كبيرة"
+msgid "Lead Source"
+msgstr "مصدر العميل المتوقع"
 
+msgid "Opportunities by Stage"
+msgstr "الفرص حسب المرحلة"
 
-msgid "Create Big Deal Alert"
-msgstr "تنبيه صفقة كبيرة"
+msgid "Stage"
+msgstr "المرحلة"
 
-msgid "duplicated"
-msgstr "تكرار"
+msgid "Won"
+msgstr "مكسوب"
 
-msgid "updated"
-msgstr "تحديث"
+msgid "In Progress/Lost"
+msgstr "قيد التنفيذ/خاسرة"
 
-msgid "created"
-msgstr "إنشاء"
+msgid "Opportunity Win Rate"
+msgstr "معدل الفوز بالفرص"
+
+msgid "Status"
+msgstr "الحالة"
+
+msgid "<10K"
+msgstr "<10K"
+
+msgid "10K-50K"
+msgstr "10K-50K"
+
+msgid "50K-100K"
+msgstr "50K-100K"
+
+msgid "100K+"
+msgstr "+100K"
+
+msgid "Opportunities by Value Range"
+msgstr "الفرص حسب نطاق القيمة"
+
+msgid "Value Range"
+msgstr "نطاق القيمة"
+
+msgid "Deals by Stage"
+msgstr "الصفقات حسب المرحلة"
+
+msgid "Won Revenue by Month"
+msgstr "الإيرادات المكتسبة حسب الشهر"
+
+msgid "Won Revenue"
+msgstr "الإيرادات المكتسبة"
+
+msgid "My Win / Loss"
+msgstr "أرباحي / خسائري"
 
 #, python-format
-msgid "%(model)s %(action)s successfully!"
-msgstr "تم %(action)s %(model)s بنجاح!"
+msgid "Closed deals: %(rate)d%% won"
+msgstr "الصفقات المغلقة: %(rate)d%% فائزة"
 
-msgid "At least one valid condition row must be provided."
-msgstr "يجب توفير صف واحد صالح على الأقل من الشروط."
+msgid "Lost"
+msgstr "خسارة"
+
+msgid "Closed deals"
+msgstr "الصفقات المغلقة"
+
+msgid "Open Deals"
+msgstr "الصفقات المفتوحة"
+
+msgid "Won Deals"
+msgstr "الصفقات الفائزة"
+
+msgid "Deals Closing in the Next 30 Days"
+msgstr "الصفقات المتوقع إغلاقها خلال 30 يوماً القادمة"
+
+msgid "Open deals expected to close soon, earliest first"
+msgstr "الصفقات المفتوحة المتوقع إغلاقها قريباً، الأقرب أولاً"
+
+msgid "No deals closing in the next 30 days."
+msgstr "لا توجد صفقات يُتوقع إغلاقها خلال 30 يوماً القادمة."
+
+msgid "Opportunity"
+msgstr "الفرصة"
+
+msgid "Account"
+msgstr "الحساب"
+
+msgid "Amount"
+msgstr "المبلغ"
+
+msgid "Close Date"
+msgstr "تاريخ الإغلاق"
+
+msgid "Owner"
+msgstr "المالك"
+
+msgid "Value of deals at each stage, including closed won and lost"
+msgstr "قيمة الصفقات في كل مرحلة، بما في ذلك المغلقة الفائزة والخاسرة"
+
+msgid "Closed-won revenue over the last 6 months"
+msgstr "إيرادات الصفقات المغلقة الفائزة خلال آخر 6 أشهر"
+
+msgid "Closed deals: won against lost"
+msgstr "الصفقات المغلقة: الفائزة مقابل الخاسرة"
+
+msgid "Auto-Calculated from Stage"
+msgstr "محسوب تلقائياً من المرحلة"
+
+msgid "e.g. Acme Corp - Annual License Renewal"
+msgstr "مثال: شركة أكمي - تجديد الترخيص السنوي"
+
+#, python-format
+msgid "%(fields)s is required for member row %(row_id)s."
+msgstr "%(fields)s مطلوب لصف العضو %(row_id)s."
+
+msgid "Add at least one member."
+msgstr "أضف عضواً واحداً على الأقل."
+
+#, python-format
+msgid "%(fields)s is required for member row %(row)s."
+msgstr "%(fields)s مطلوب لصف العضو %(row)s."
 
 msgid "Select Team"
 msgstr "اختر الفريق"
@@ -58,23 +153,47 @@ msgstr "اختر فريقًا لإضافة جميع أعضائه الافترا�
 msgid "Opportunity Team"
 msgstr "فريق الفرصة"
 
-msgid "Opportunity"
-msgstr "الفرصة"
-
 msgid "Opportunity Team Settings"
 msgstr "إعدادات فريق الفرصة"
 
 msgid "Opportunity Split Settings"
 msgstr "إعدادات تقسيم الفرصة"
 
-msgid "Open"
-msgstr "مفتوحة"
+msgid "Big Deal Alerts"
+msgstr "تنبيهات الصفقات الكبيرة"
+
+msgid "Prospecting"
+msgstr "التنقيب"
+
+msgid "Qualification"
+msgstr "التأهيل"
+
+msgid "Needs Analysis"
+msgstr "تحليل الاحتياجات"
+
+msgid "Value Proposition"
+msgstr "عرض القيمة"
+
+msgid "Id. Decision Makers"
+msgstr "تحديد صناع القرار"
+
+msgid "Perception Analysis"
+msgstr "تحليل الإدراك"
+
+msgid "Proposal/Price Quote"
+msgstr "العرض/عرض السعر"
+
+msgid "Negotiation/Review"
+msgstr "التفاوض/المراجعة"
 
 msgid "Closed Won"
 msgstr "مغلقة - ناجحة"
 
 msgid "Closed Lost"
 msgstr "مغلقة - خاسرة"
+
+msgid "Open"
+msgstr "مفتوحة"
 
 msgid "Stage Name"
 msgstr "اسم المرحلة"
@@ -85,8 +204,8 @@ msgstr "الترتيب"
 msgid "Probability"
 msgstr "الاحتمالية"
 
-msgid "Is Final Stage"
-msgstr "هل هي المرحلة النهائية"
+msgid "Default probability percentage for this stage"
+msgstr "نسبة الاحتمالية الافتراضية لهذه المرحلة"
 
 msgid "Stage Type"
 msgstr "نوع المرحلة"
@@ -102,6 +221,18 @@ msgstr "مرحلة الفرصة"
 
 msgid "Opportunity Stages"
 msgstr "مراحل الفرصة"
+
+msgid "Existing Customer - Upgrade"
+msgstr "عميل حالي - ترقية"
+
+msgid "Existing Customer - Replacement"
+msgstr "عميل حالي - استبدال"
+
+msgid "Existing Customer - Downgrade"
+msgstr "عميل حالي - تخفيض"
+
+msgid "New Customer"
+msgstr "عميل جديد"
 
 msgid "Website"
 msgstr "الموقع الإلكتروني"
@@ -130,11 +261,32 @@ msgstr "شريك"
 msgid "Other"
 msgstr "أخرى"
 
+msgid "Omitted"
+msgstr "مستبعدة"
+
+msgid "Pipeline"
+msgstr "مسار المبيعات"
+
+msgid "Best Case"
+msgstr "أفضل سيناريو"
+
+msgid "Commit"
+msgstr "ملتزم بها"
+
+msgid "Closed"
+msgstr "إغلاق"
+
+msgid "Yet to Fulfill"
+msgstr "بانتظار التنفيذ"
+
+msgid "Partially Delivered"
+msgstr "مُسلَّمة جزئياً"
+
+msgid "Completely Delivered"
+msgstr "مُسلَّمة بالكامل"
+
 msgid "Opportunity Name"
 msgstr "اسم الفرصة"
-
-msgid "Amount"
-msgstr "المبلغ"
 
 msgid "Expected Revenue"
 msgstr "الإيرادات المتوقعة"
@@ -142,11 +294,11 @@ msgstr "الإيرادات المتوقعة"
 msgid "Quantity"
 msgstr "الكمية"
 
-msgid "Close Date"
-msgstr "تاريخ الإغلاق"
+msgid "Total Opportunity Quantity"
+msgstr "إجمالي كمية الفرص"
 
-msgid "Stage"
-msgstr "المرحلة"
+msgid "Probability percentage (0-100)"
+msgstr "نسبة الاحتمالية (0-100)"
 
 msgid "Description"
 msgstr "الوصف"
@@ -160,14 +312,11 @@ msgstr "درجة الفرصة"
 msgid "Primary Campaign Source"
 msgstr "المصدر الأساسي للحملة"
 
-msgid "Owner"
-msgstr "المالك"
+msgid "Opportunity Owner"
+msgstr "مالك الفرصة"
 
 msgid "Type"
 msgstr "النوع"
-
-msgid "Lead Source"
-msgstr "مصدر العميل المتوقع"
 
 msgid "Forecast Category"
 msgstr "فئة التنبؤ"
@@ -184,11 +333,11 @@ msgstr "رقم الطلب"
 msgid "Tracking Number"
 msgstr "رقم التتبع"
 
-msgid "Account"
-msgstr "الحساب"
+msgid "Primary Contact"
+msgstr "جهة الاتصال الأساسية"
 
-msgid "Role"
-msgstr "الدور"
+msgid "Customer Role"
+msgstr "دور العميل"
 
 msgid "Opportunity Contact Role"
 msgstr "دور جهة الاتصال في الفرصة"
@@ -217,10 +366,10 @@ msgstr "دور العضو"
 msgid "Team Members"
 msgstr "أعضاء الفريق"
 
-msgid "Opportunity team member"
+msgid "Opportunity Team Member"
 msgstr "عضو فريق الفرصة"
 
-msgid "Opportunity team members"
+msgid "Opportunity Team Members"
 msgstr "أعضاء فريق الفرصة"
 
 msgid "Team Member"
@@ -247,23 +396,44 @@ msgstr ""
 "يمكنك تحديد أدوار لأعضاء الفريق، تعيين صلاحيات وصول على مستوى السجل، وعرض "
 "الفرق في القوائم والتقارير."
 
+msgid "All Users"
+msgstr "جميع المستخدمين"
+
+msgid "Specific Roles"
+msgstr "أدوار محددة"
+
+msgid "Specific Users"
+msgstr "مستخدمون محددون"
+
+msgid "Team Selling Access Type"
+msgstr "نوع الوصول إلى البيع الجماعي"
+
+msgid "Who can use opportunity teams."
+msgstr "من يمكنه استخدام فرق الفرص."
+
+msgid "Team Selling Allowed Roles"
+msgstr "الأدوار المسموح لها بالبيع الجماعي"
+
+msgid "Team Selling Allowed Users"
+msgstr "المستخدمون المسموح لهم بالبيع الجماعي"
+
 msgid "Enable Opportunity Splits"
 msgstr "تفعيل تقسيم الفرص"
 
 msgid ""
-"Allow multiple users to share credit for an opportunity. Splits can be based "
-"on revenue, overlay, or custom metrics."
+"Allow multiple users to share credit for an opportunity. Splits can be based"
+" on revenue, overlay, or custom metrics."
 msgstr ""
 "السماح لعدة مستخدمين بمشاركة نسبة الفرصة. يمكن أن تكون التقسيمات مبنية على "
 "الإيرادات، التراكب، أو مقاييس مخصصة."
 
-msgid "Let users add members to opportunity teams while editing splits"
+msgid "Let Users Add Members to Opportunity Teams While Editing Splits"
 msgstr "السماح للمستخدمين بإضافة أعضاء إلى فرق الفرص أثناء تعديل التقسيمات"
 
 msgid ""
-"When enabled, users can assign splits to any active user in the company, not "
-"just opportunity team members. This allows adding new members while editing "
-"splits."
+"When enabled, users can assign splits to any active user in the company, not"
+" just opportunity team members. This allows adding new members while editing"
+" splits."
 msgstr ""
 "عند التفعيل، يمكن للمستخدمين تعيين التقسيمات لأي مستخدم نشط في الشركة، وليس "
 "فقط لأعضاء فريق الفرصة. هذا يسمح بإضافة أعضاء جدد أثناء تعديل التقسيمات."
@@ -340,34 +510,478 @@ msgstr "تقسيمات الفرص"
 msgid "Opportunity Splits"
 msgstr "تقسيمات الفرص"
 
-msgid "Is Active"
+msgid "Opportunity (Historical)"
+msgstr "فرصة (تاريخية)"
+
+msgid "Opportunities (Historical)"
+msgstr "فرص (تاريخية)"
+
+msgid "Set up your opportunity stages"
+msgstr "أعدّ مراحل الفرص لديك"
+
+msgid "Define the stages your deals move through."
+msgstr "حدد المراحل التي تمر بها صفقاتك."
+
+msgid "Days Open"
+msgstr "أيام الفتح"
+
+msgid "Close Month"
+msgstr "شهر الإغلاق"
+
+msgid "Days to Close"
+msgstr "أيام الإغلاق"
+
+msgid "Edit"
+msgstr "تعديل"
+
+msgid "Delete"
+msgstr "حذف"
+
+msgid "Trigger Amount"
+msgstr "مبلغ التفعيل"
+
+msgid "Trigger Probability"
+msgstr "احتمالية التفعيل"
+
+msgid "Is Null"
+msgstr "فارغ"
+
+msgid "Is Not Null"
+msgstr "غير فارغ"
+
+msgid "Notify Emails"
+msgstr "إشعار عبر البريد الإلكتروني"
+
+msgid "Notify CC Emails"
+msgstr "إشعار نسخ إلى البريد الإلكتروني"
+
+msgid "Mail Template"
+msgstr "قالب البريد الإلكتروني"
+
+msgid "Sender Email"
+msgstr "بريد المرسل الإلكتروني"
+
+msgid "Trigger"
+msgstr "مبلغ التفعيل"
+
+msgid "Delivery Channel"
+msgstr "قناة التسليم"
+
+msgid "Nothing to show yet. Please add your big deal alerts"
+msgstr "لا يوجد شيء للعرض بعد. الرجاء إضافة تنبيهات الصفقات."
+
+msgid "Add New"
+msgstr "إضافة جديد"
+
+msgid "Select Closed Stage"
+msgstr "اختر الفريق"
+
+msgid "Please select whether this opportunity is Closed Won or Closed Lost:"
+msgstr "نوع المرحلة - مفتوحة، مغلقة ناجحة، أو مغلقة خاسرة"
+
+msgid "Current stage:"
+msgstr "المرحلة الحالية:"
+
+msgid "Please select Closed Won or Closed Lost."
+msgstr "يرجى اختيار مغلقة فائزة أو مغلقة خاسرة."
+
+msgid ""
+"No closed stages are configured for this company. Please configure Closed "
+"Won and Closed Lost stages first."
+msgstr ""
+"لم يتم تكوين مراحل مغلقة لهذه الشركة. يرجى تكوين مرحلتي الفوز المغلق "
+"والخسارة المغلقة أولاً."
+
+msgid "Close Opportunity"
+msgstr "إغلاق الفرصة"
+
+msgid "Are you sure you want to delete this split?"
+msgstr "هل أنت متأكد من حذف هذا التقسيم؟"
+
+msgid "Cannot delete opportunity owner"
+msgstr "لا يمكن حذف مالك الفرصة"
+
+msgid "Delete Split"
+msgstr "حذف التقسيم"
+
+msgid "Edit All Opportunity Splits"
+msgstr "تعديل جميع تقسيمات الفرص"
+
+msgid ""
+"Opportunity Splits let multiple team members share revenue and credit for an"
+" opportunity, tracked as Revenue, Overlay or Expected Revenue."
+msgstr ""
+"تتيح تقسيمات الفرصة لعدة أعضاء في الفريق مشاركة الإيرادات والفضل في الفرصة، "
+"ويتم تتبعها كإيرادات أو تراكب أو إيرادات متوقعة."
+
+msgid ""
+"Set a percentage for each member, and choose whether all users or only "
+"opportunity team members can be added."
+msgstr ""
+"حدد نسبة مئوية لكل عضو، واختر ما إذا كان يمكن إضافة جميع المستخدمين أو أعضاء"
+" فريق الفرصة فقط."
+
+msgid "Enable Opportunity Split"
+msgstr "تفعيل تقسيم الفرصة"
+
+msgid "Are you sure you want to disable Opportunity Split?"
+msgstr "هل أنت متأكد من أنك تريد تعطيل تقسيم الفرصة؟"
+
+msgid "Are you sure you want to enable Opportunity Split?"
+msgstr "هل أنت متأكد من أنك تريد تفعيل تقسيم الفرصة؟"
+
+msgid "Opportunity Splits enabled — users can now split opportunities"
+msgstr "تم تفعيل تقسيمات الفرص — يمكن للمستخدمين الآن تقسيم الفرص"
+
+msgid "Opportunity Splits disabled — users cannot split opportunities"
+msgstr "تم تعطيل تقسيمات الفرص — لا يمكن للمستخدمين تقسيم الفرص"
+
+msgid ""
+"Are you sure you want to restrict split members to only opportunity team "
+"members?"
+msgstr "هل أنت متأكد من أنك تريد قصر أعضاء التقسيم على أعضاء فريق الفرصة فقط؟"
+
+msgid "Are you sure you want to allow all users to be added in splits?"
+msgstr "هل أنت متأكد من أنك تريد السماح بإضافة جميع المستخدمين في التقسيمات؟"
+
+msgid "Let users add members to opportunity teams while editing splits"
+msgstr "السماح للمستخدمين بإضافة أعضاء إلى فرق الفرص أثناء تعديل التقسيمات"
+
+msgid ""
+"When enabled, users can assign splits to any active user in the company,not "
+"just opportunity team members. This allows adding new members while editing "
+"splits."
+msgstr ""
+"عند التفعيل، يمكن للمستخدمين تعيين التقسيمات لأي مستخدم نشط في الشركة، وليس "
+"فقط لأعضاء فريق الفرصة. هذا يسمح بإضافة أعضاء جدد أثناء تعديل التقسيمات."
+
+msgid "Please Activate opporunity team settings"
+msgstr "يرجى تفعيل إعدادات فريق الفرصة"
+
+msgid "Select User"
+msgstr "اختر المستخدم"
+
+msgid "Not in team"
+msgstr "ليس في الفريق"
+
+msgid "Percent"
+msgstr "النسبة المئوية"
+
+msgid "Actions"
+msgstr "الإجراءات"
+
+msgid "Remove"
+msgstr "إزالة"
+
+msgid "Add Row"
+msgstr "إضافة صف"
+
+msgid ""
+"Only opportunity team members can be assigned splits.To allow all users, "
+"enable Let users add members to opportunity teams while editing splits in  "
+"Opportunity Settings"
+msgstr ""
+"يمكن تعيين التقسيمات لأعضاء فريق الفرصة فقط. للسماح لجميع المستخدمين، قم "
+"بتفعيل 'السماح للمستخدمين بإضافة أعضاء إلى فرق الفرص أثناء تعديل التقسيمات' "
+"في إعدادات الفرصة."
+
+msgid "All active users in the company can be assigned splits."
+msgstr "يمكن تعيين التقسيمات لجميع المستخدمين النشطين في الشركة."
+
+#, python-format
+msgid "Total percentage must equal 100%% for this split type."
+msgstr "يجب أن يكون مجموع النسب 100%% لهذا النوع من التقسيم."
+
+msgid "Saving..."
+msgstr "جارٍ الحفظ..."
+
+msgid "TOTAL PERCENT"
+msgstr "إجمالي النسبة"
+
+msgid "TOTAL AMOUNT"
+msgstr "إجمالي المبلغ"
+
+msgid "Manage Custom Stages"
+msgstr "إدارة المراحل المخصصة"
+
+msgid "Drag"
+msgstr "سحب"
+
+msgid "Final"
+msgstr "نهائي"
+
+msgid "Close"
+msgstr "إغلاق"
+
+msgid "Add Stage"
+msgstr "إضافة مرحلة"
+
+msgid "Cancel"
+msgstr "إلغاء"
+
+msgid "Are you sure you want to change the final stage?"
+msgstr "هل أنت متأكد من أنك تريد تغيير المرحلة النهائية؟"
+
+msgid "Initialize Database"
+msgstr "تهيئة قاعدة البيانات"
+
+msgid "Get started by using default stages or adding your custom stages."
+msgstr "ابدأ باستخدام المراحل الافتراضية أو إضافة مراحل مخصصة."
+
+msgid "Default Stages"
+msgstr "المراحل الافتراضية"
+
+msgid "Stages"
+msgstr "المراحل"
+
+#, python-format
+msgid "Select Opportunity Stages for %(company_name)s"
+msgstr "اختر مراحل الفرص لـ %(company_name)s"
+
+msgid "Custom Stages"
+msgstr "المراحل المخصصة"
+
+msgid "Team Selling Setup"
+msgstr "إعداد بيع الفريق"
+
+msgid ""
+"Configure opportunity team settings to enable collaboration among sales team"
+" members"
+msgstr "تكوين إعدادات فريق الفرصة لتمكين التعاون بين أعضاء فريق المبيعات"
+
+msgid "Team Selling"
+msgstr "البيع الجماعي"
+
+msgid ""
+"Opportunity Teams help multiple users to better collaborate on opportunities"
+" by defining a role for each team member, setting record-level access "
+"individually, and viewing teams in list views and reports."
+msgstr ""
+"تساعد فرق الفرص عدة مستخدمين على التعاون بشكل أفضل في الفرص من خلال تحديد "
+"دور لكل عضو فريق، تعيين صلاحيات وصول على مستوى السجل بشكل فردي، وعرض الفرق "
+"في القوائم والتقارير."
+
+msgid ""
+"When disabled, all existing opportunity teams and their members will be "
+"deleted."
+msgstr "عند التعطيل، سيتم حذف جميع فرق الفرص الحالية وأعضائها."
+
+msgid ""
+"When enabled, opportunity teams are available throughout the application. "
+"Users may prepare default opportunity teams for speedy setup of new "
+"opportunities."
+msgstr ""
+"عند التفعيل، تتوفر فرق الفرص في كامل التطبيق. يمكن للمستخدمين تحضير فرق فرص "
+"افتراضية لتسهيل إنشاء فرص جديدة بسرعة."
+
+msgid "Are you sure you want to disable Team Selling?"
+msgstr "هل أنت متأكد من أنك تريد تعطيل البيع الجماعي؟"
+
+msgid "Are you sure you want to enable Team Selling?"
+msgstr "هل أنت متأكد من أنك تريد تفعيل البيع الجماعي؟"
+
+msgid ""
+"Team Selling enabled — opportunity teams are available across your system"
+msgstr "تم تفعيل البيع الجماعي — فرق الفرص متاحة في جميع أنحاء النظام"
+
+msgid "Team Selling disabled — users cannot use opportunity teams"
+msgstr "تم تعطيل البيع الجماعي — لا يمكن للمستخدمين استخدام فرق الفرص"
+
+msgid "Access Control"
+msgstr "التحكم في الوصول"
+
+msgid "Choose who can use team selling."
+msgstr "اختر من يمكنه استخدام البيع الجماعي."
+
+msgid "Set access to All Users?"
+msgstr "تعيين الوصول لجميع المستخدمين؟"
+
+msgid "Every user in the company will be able to use team selling."
+msgstr "سيتمكن كل مستخدم في الشركة من استخدام البيع الجماعي."
+
+msgid "Every user in the company can use team selling."
+msgstr "يمكن لكل مستخدم في الشركة استخدام البيع الجماعي."
+
+msgid "Active"
 msgstr "نشط"
 
-msgid ""
-"Opportunity Splits has been enabled successfully! Users can now split "
-"opportunities and assign percentages to team members."
-msgstr ""
-"تم تفعيل تقسيم الفرص بنجاح! يمكن للمستخدمين الآن تقسيم الفرص وتعيين النسب "
-"لأعضاء الفريق."
+msgid "Click To Activate"
+msgstr "انقر للتفعيل"
+
+msgid "Select Specific Roles?"
+msgstr "تحديد أدوار معينة؟"
+
+msgid "Only users with selected roles will be able to use team selling."
+msgstr "سيتمكن المستخدمون ذوو الأدوار المحددة فقط من استخدام البيع الجماعي."
+
+msgid "Only users with selected roles can use team selling."
+msgstr "يمكن للمستخدمين ذوي الأدوار المحددة فقط استخدام البيع الجماعي."
+
+msgid "· Click To Add Or Remove Roles"
+msgstr "· انقر لإضافة الأدوار أو إزالتها"
+
+msgid "Role(s)"
+msgstr "الدور/الأدوار"
+
+msgid "Click To Select"
+msgstr "انقر للاختيار"
+
+msgid "Select Specific Users?"
+msgstr "تحديد مستخدمين معينين؟"
+
+msgid "Only selected users will be able to use team selling."
+msgstr "سيتمكن المستخدمون المحددون فقط من استخدام البيع الجماعي."
+
+msgid "Only selected individual users can use team selling."
+msgstr "يمكن للمستخدمين الأفراد المحددين فقط استخدام البيع الجماعي."
+
+msgid "· Click To Add Or Remove Users"
+msgstr "· انقر لإضافة المستخدمين أو إزالتهم"
+
+msgid "User(s)"
+msgstr "المستخدم/المستخدمون"
+
+msgid "Working with the Opportunities List"
+msgstr "العمل مع قائمة الفرص"
 
 msgid ""
-"Opportunity Splits has been disabled. Existing splits will no longer be "
-"visible or accessible."
-msgstr "تم تعطيل تقسيم الفرص. لن تكون التقسيمات الحالية مرئية أو قابلة للوصول."
+"Find your deals, switch layouts, select rows and add a new opportunity."
+msgstr "ابحث عن صفقاتك، وبدّل التخطيطات، واختر الصفوف، وأضف فرصة جديدة."
+
+msgid "opportunities"
+msgstr "الفرص"
+
+msgid "An opportunity is a deal you are working to win."
+msgstr "الفرصة هي صفقة تعمل على الفوز بها."
+
+msgid "Add a new opportunity here. A short form opens."
+msgstr "أضف فرصة جديدة من هنا. سيُفتح نموذج قصير."
+
+msgid "Inside an Opportunity"
+msgstr "داخل الفرصة"
 
 msgid ""
-"All users can now be added to opportunity splits. Users can assign splits to "
-"any active user in the company."
+"The summary, stages and tabs of a deal: activity, related records, notes and"
+" history."
 msgstr ""
-"يمكن الآن إضافة جميع المستخدمين إلى تقسيمات الفرص. يمكن للمستخدمين تعيين "
-"التقسيمات لأي مستخدم نشط في الشركة."
+"الملخص والمراحل والتبويبات الخاصة بالصفقة: النشاط والسجلات المرتبطة "
+"والملاحظات والسجل."
+
+msgid "One deal in full: its value, stage and linked records."
+msgstr "صفقة واحدة بالكامل: قيمتها ومرحلتها والسجلات المرتبطة بها."
 
 msgid ""
-"Only opportunity team members can now be added to splits. Adding other users "
-"has been restricted."
+"Each stage is a step in your sales process. Click one to move the deal "
+"forward."
 msgstr ""
-"يمكن الآن إضافة أعضاء فريق الفرصة فقط إلى التقسيمات. تم تقييد إضافة مستخدمين "
-"آخرين."
+"كل مرحلة هي خطوة في عملية المبيعات لديك. انقر على إحداها لتقدّم الصفقة."
+
+msgid "Contact Roles"
+msgstr "أدوار الاتصال"
+
+msgid "The people involved in the deal and the role each plays."
+msgstr "الأشخاص المشاركون في الصفقة والدور الذي يؤديه كل منهم."
+
+msgid "Colleagues who work on this deal with you."
+msgstr "الزملاء الذين يعملون معك على هذه الصفقة."
+
+msgid "Big Deal Alert"
+msgstr "تنبيه الصفقة الكبيرة"
+
+msgid "Big Deal Alert: {{ instance.name }}"
+msgstr "تنبيه الصفقة الكبيرة: {{ instance.name }}"
+
+msgid ""
+"<p>A big deal has landed in the pipeline!</p><p><strong>{{ instance.name "
+"}}</strong>, owned by {{ instance.owner }}, is worth <strong>{{ "
+"instance.amount }}</strong> and is currently in the <strong>{{ "
+"instance.stage }}</strong> stage.</p>"
+msgstr ""
+"<p>وصلت صفقة كبيرة إلى المسار!</p><p><strong>{{ instance.name }}</strong>، "
+"التي يملكها {{ instance.owner }}، تبلغ قيمتها <strong>{{ instance.amount "
+"}}</strong> وهي حالياً في مرحلة <strong>{{ instance.stage }}</strong>.</p>"
+
+msgid ""
+"Get notified automatically when a high-value opportunity is created. Big "
+"deal alerts are automations, so who can view, add, edit or delete them is "
+"set with the Automation permissions."
+msgstr ""
+"احصل على إشعار تلقائي عند إنشاء فرصة عالية القيمة. تنبيهات الصفقات الكبيرة "
+"هي أتمتة، لذا يتم تحديد من يمكنه عرضها أو إضافتها أو تعديلها أو حذفها عبر "
+"أذونات الأتمتة."
+
+msgid "Edit Big Deal Alert"
+msgstr "تعديل تنبيه الصفقة الكبيرة"
+
+msgid "Create Big Deal Alert"
+msgstr "تنبيه صفقة كبيرة"
+
+msgid "Threshold Value"
+msgstr "قيمة العتبة"
+
+msgid "Alert when the opportunity amount is greater than this value."
+msgstr "نبّه عندما يكون مبلغ الفرصة أكبر من هذه القيمة."
+
+msgid "Enter Threshold Value"
+msgstr "أدخل قيمة العتبة"
+
+msgid "duplicated"
+msgstr "تكرار"
+
+msgid "updated"
+msgstr "تحديث"
+
+msgid "created"
+msgstr "إنشاء"
+
+#, python-format
+msgid "%(model)s %(action)s successfully!"
+msgstr "تم %(action)s %(model)s بنجاح!"
+
+msgid "Change Owner"
+msgstr "تغيير المالك"
+
+msgid "Link Leads"
+msgstr "ربط العملاء المحتملين"
+
+msgid "Duplicate"
+msgstr "تكرار"
+
+msgid "Add Team"
+msgstr "إضافة فريق"
+
+msgid "Add Members"
+msgstr "إضافة أعضاء"
+
+msgid "Manage Opportunity Splits"
+msgstr "إدارة تقسيمات الفرص"
+
+msgid "Add Contact Role"
+msgstr "إضافة دور اتصال"
+
+msgid "Please select a stage"
+msgstr "يرجى اختيار مرحلة"
+
+msgid "Invalid stage selected"
+msgstr "تم اختيار مرحلة غير صالحة"
+
+msgid "Stage not found"
+msgstr "لم يتم العثور على المرحلة"
+
+msgid "Single-Step Form"
+msgstr "نموذج بخطوة واحدة"
+
+msgid "Multi-Step Form"
+msgstr "نموذج متعدد الخطوات"
+
+msgid "Opportunity Information"
+msgstr "معلومات الفرصة"
+
+msgid "Additional Information"
+msgstr "معلومات إضافية"
+
+msgid "You don't have permission to manage splits."
+msgstr "ليس لديك إذن لإدارة التقسيمات."
 
 msgid "Opportunity splits are not enabled."
 msgstr "تقسيم الفرص غير مفعل."
@@ -394,14 +1008,82 @@ msgstr "يجب أن تكون النسبة بين 0 و 100."
 msgid "Cannot assign multiple splits to the same user for one split type."
 msgstr "لا يمكن تعيين تقسيمات متعددة لنفس المستخدم لنوع تقسيم واحد."
 
-msgid "Create Opportunity Team"
-msgstr "إنشاء فريق الفرصة"
+msgid "You don't have permission to delete this split."
+msgstr "ليس لديك إذن لحذف هذا التقسيم."
 
-msgid "Add Members"
-msgstr "إضافة أعضاء"
+msgid "Team Selling is not enabled."
+msgstr "البيع الجماعي غير مفعّل."
 
-msgid "Update Team Member"
-msgstr "تحديث عضو الفريق"
+msgid "Team Selling has not been enabled by your administrator."
+msgstr "لم يتم تفعيل البيع الجماعي من قِبل المسؤول."
+
+msgid "Opportunity Splits are not enabled."
+msgstr "تقسيمات الفرص غير مفعّلة."
+
+msgid "Opportunity Splits have not been enabled by your administrator."
+msgstr "لم يتم تفعيل تقسيمات الفرص من قِبل المسؤول."
+
+msgid "Configure how revenue is split between team members on an opportunity."
+msgstr "اضبط كيفية تقسيم الإيرادات بين أعضاء الفريق في الفرصة."
+
+msgid ""
+"Opportunity Splits has been enabled successfully.Users can now split "
+"opportunities and assign percentages to team members."
+msgstr ""
+"تم تفعيل تقسيمات الفرص بنجاح. يمكن للمستخدمين الآن تقسيم الفرص وتعيين النسب "
+"المئوية لأعضاء الفريق."
+
+msgid ""
+"Opportunity Splits has been disabled. Existing splits will no longer be "
+"visible or accessible."
+msgstr ""
+"تم تعطيل تقسيم الفرص. لن تكون التقسيمات الحالية مرئية أو قابلة للوصول."
+
+msgid ""
+"All users can now be added to opportunity splits. Users can assign splits to"
+" any active user in the company."
+msgstr ""
+"يمكن الآن إضافة جميع المستخدمين إلى تقسيمات الفرص. يمكن للمستخدمين تعيين "
+"التقسيمات لأي مستخدم نشط في الشركة."
+
+msgid ""
+"Only opportunity team members can now be added to splits. Adding other users"
+" has been restricted."
+msgstr ""
+"يمكن الآن إضافة أعضاء فريق الفرصة فقط إلى التقسيمات. تم تقييد إضافة مستخدمين"
+" آخرين."
+
+msgid "You don’t have permission to change split types."
+msgstr "ليس لديك إذن لتغيير أنواع التقسيم."
+
+msgid "Split Type not found."
+msgstr "نوع التقسيم غير موجود."
+
+msgid "Define the stages an opportunity moves through before it closes."
+msgstr "حدد المراحل التي تمر بها الفرصة قبل إغلاقها."
+
+msgid "Is Final Stage"
+msgstr "هل هي المرحلة النهائية"
+
+msgid "Final stage changed successfully."
+msgstr "تم تغيير المرحلة النهائية بنجاح."
+
+msgid "Stage not found."
+msgstr "المرحلة غير موجودة."
+
+msgid "Team is required."
+msgstr "الفريق مطلوب."
+
+msgid "User has already been added to this team."
+msgstr "تمت إضافة المستخدم إلى هذا الفريق بالفعل."
+
+#, python-format
+msgid "%(name)s is already a member of this team."
+msgstr "%(name)s عضو في هذا الفريق بالفعل."
+
+#, python-format
+msgid "You don't have permission to delete this %(model)s."
+msgstr "ليس لديك صلاحية لحذف %(model)s هذا."
 
 msgid ""
 "Cannot delete {user.get_full_name() or user.username} from the opportunity "
@@ -422,8 +1104,8 @@ msgstr "الفريق المختار لا يحتوي على أعضاء افترا
 
 #, python-brace-format
 msgid ""
-"Successfully added {added_count} team member(s) from {selected_team."
-"team_name}."
+"Successfully added {added_count} team member(s) from "
+"{selected_team.team_name}."
 msgstr "تمت إضافة {added_count} عضو فريق من {selected_team.team_name} بنجاح."
 
 #, python-brace-format
@@ -436,319 +1118,72 @@ msgstr "خطأ أثناء إضافة أعضاء الفريق الافتراضي:
 msgid "Add Opportunity Members"
 msgstr "إضافة أعضاء الفرصة"
 
+msgid "Opportunity is required."
+msgstr "الفرصة مطلوبة."
+
+msgid "Duplicate user in submission"
+msgstr "مستخدم مكرر في الإرسال"
+
+#, python-format
+msgid "%(name)s is already a member of this opportunity"
+msgstr "%(name)s عضو في هذه الفرصة بالفعل"
+
+#, python-format
+msgid "User ID %(user_id)s is already a member of this opportunity"
+msgstr "المستخدم ذو المعرّف %(user_id)s عضو في هذه الفرصة بالفعل"
+
+msgid "Team Selling is disabled. Enable it to continue."
+msgstr "البيع الجماعي معطّل. فعّله للمتابعة."
+
+msgid "Team Selling is disabled. Enable it to change access."
+msgstr "البيع الجماعي معطّل. فعّله لتغيير الوصول."
+
+msgid "Access set to All Users."
+msgstr "تم تعيين الوصول لجميع المستخدمين."
+
+msgid "No Matching Results"
+msgstr "لا توجد نتائج مطابقة"
+
+msgid "Nothing Selected Yet"
+msgstr "لم يتم تحديد أي شيء بعد"
+
+msgid "Users With Access"
+msgstr "المستخدمون الذين لديهم حق الوصول"
+
+msgid "Roles With Access"
+msgstr "الأدوار التي لديها حق الوصول"
+
+msgid "Select Roles"
+msgstr "اختر الأدوار"
+
+msgid "Allowed roles updated."
+msgstr "تم تحديث الأدوار المسموح بها."
+
+msgid "Select Users"
+msgstr "اختر المستخدمين"
+
+msgid "Allowed users updated."
+msgstr "تم تحديث المستخدمين المسموح لهم."
+
+msgid "No active company found. Cannot save settings."
+msgstr "لم يتم العثور على شركة نشطة. لا يمكن حفظ الإعدادات."
+
 msgid ""
-"Team Selling has been enabled successfully! Users can now create opportunity "
-"teams and add team members."
+"Team Selling has been enabled successfully. Users can now create opportunity"
+" teams and add team members."
 msgstr ""
-"تم تفعيل بيع الفريق بنجاح! يمكن للمستخدمين الآن إنشاء فرق الفرص وإضافة أعضاء "
-"الفريق."
+"تم تفعيل البيع الجماعي بنجاح. يمكن للمستخدمين الآن إنشاء فرق الفرص وإضافة "
+"أعضاء الفريق."
+
+msgid ""
+"Team Selling has been disabled and all existing opportunity teams and their "
+"members have been deleted. Opportunity Splits, which require Team Selling, "
+"have also been disabled."
+msgstr ""
+"تم تعطيل البيع الجماعي وحذف جميع فرق الفرص الحالية وأعضائها. كما تم تعطيل "
+"تقسيمات الفرص التي تتطلب البيع الجماعي."
 
 msgid ""
 "Team Selling has been disabled and all existing opportunity teams and their "
 "members have been deleted."
 msgstr "تم تعطيل بيع الفريق وتم حذف جميع فرق الفرص وأعضائها الحالية."
-
-msgid "Edit"
-msgstr "تعديل"
-
-msgid "Delete"
-msgstr "حذف"
-
-msgid "Final stage changed successfully."
-msgstr "تم تغيير المرحلة النهائية بنجاح."
-
-msgid "Stage not found."
-msgstr "المرحلة غير موجودة."
-
-msgid "Prospecting"
-msgstr "التنقيب"
-
-msgid "Qualification"
-msgstr "التأهيل"
-
-msgid "Needs Analysis"
-msgstr "تحليل الاحتياجات"
-
-msgid "Value Proposition"
-msgstr "عرض القيمة"
-
-msgid "Id. Decision Makers"
-msgstr "تحديد صناع القرار"
-
-msgid "Perception Analysis"
-msgstr "تحليل الإدراك"
-
-msgid "Proposal/Price Quote"
-msgstr "العرض/عرض السعر"
-
-msgid "Negotiation/Review"
-msgstr "التفاوض/المراجعة"
-
-msgid "Trigger Amount"
-msgstr "مبلغ التفعيل"
-
-msgid "Trigger Probability"
-msgstr "احتمالية التفعيل"
-
-msgid "Is Null"
-msgstr "فارغ"
-
-msgid "Is Not Null"
-msgstr "غير فارغ"
-
-msgid "Notify Emails"
-msgstr "إشعار عبر البريد الإلكتروني"
-
-msgid "Notify CC Emails"
-msgstr "إشعار نسخ إلى البريد الإلكتروني"
-
-msgid "Mail Template"
-msgstr "قالب البريد الإلكتروني"
-
-msgid "Sender Email"
-msgstr "بريد المرسل الإلكتروني"
-
-
-msgid "Trigger"
-msgstr "مبلغ التفعيل"
-
-msgid "Delivery Channel"
-msgstr "قناة التسليم"
-
-msgid "Nothing to show yet. Please add your big deal alerts"
-msgstr "لا يوجد شيء للعرض بعد. الرجاء إضافة تنبيهات الصفقات."
-
-
-msgid "Select Closed Stage"
-msgstr "اختر الفريق"
-
-msgid "Close"
-msgstr "إغلاق"
-
-
-msgid "Please select whether this opportunity is Closed Won or Closed Lost:"
-msgstr "نوع المرحلة - مفتوحة، مغلقة ناجحة، أو مغلقة خاسرة"
-
-msgid "Current stage:"
-msgstr "المرحلة الحالية:"
-
-msgid "Won"
-msgstr "مكسوب"
-
-msgid "Lost"
-msgstr "خسارة"
-
-msgid ""
-"No closed stages are configured for this company. Please configure Closed "
-"Won and Closed Lost stages first."
-msgstr ""
-"لم يتم تكوين مراحل مغلقة لهذه الشركة. يرجى تكوين مرحلتي الفوز المغلق والخسارة المغلقة أولاً."
-
-
-msgid "Update Stage"
-msgstr "إضافة مرحلة"
-
-msgid "Are you sure you want to delete this split?"
-msgstr "هل أنت متأكد من حذف هذا التقسيم؟"
-
-msgid "Delete Split"
-msgstr "حذف التقسيم"
-
-msgid "Cannot delete opportunity owner"
-msgstr "لا يمكن حذف مالك الفرصة"
-
-msgid "Edit All Opportunity Splits"
-msgstr "تعديل جميع تقسيمات الفرص"
-
-msgid "Enable Opportunity split"
-msgstr "تفعيل تقسيم الفرص"
-
-msgid ""
-"When enabled, users can assign splits to any active user in the company,not "
-"just opportunity team members. This allows adding new members while editing "
-"splits."
-msgstr ""
-"عند التفعيل، يمكن للمستخدمين تعيين التقسيمات لأي مستخدم نشط في الشركة، وليس "
-"فقط لأعضاء فريق الفرصة. هذا يسمح بإضافة أعضاء جدد أثناء تعديل التقسيمات."
-
-msgid "split"
-msgstr "تقسيم"
-
-msgid "Quick Tips for Opportunity Splits"
-msgstr "نصائح سريعة لتقسيم الفرص"
-
-msgid ""
-"Enable opportunity splits to distribute revenue and credit among multiple "
-"team members"
-msgstr "تفعيل تقسيم الفرص لتوزيع الإيرادات والنسب بين أعضاء الفريق المتعددين"
-
-msgid ""
-"Configure split fields to track different revenue types (Revenue, Overlay, "
-"Expected Revenue)"
-msgstr ""
-"تكوين حقول التقسيم لتتبع أنواع الإيرادات المختلفة (الإيرادات، التراكب، "
-"الإيرادات المتوقعة)"
-
-msgid ""
-"Set percentage allocations for each team member to ensure proper credit "
-"distribution"
-msgstr "تعيين نسب مئوية لكل عضو فريق لضمان توزيع النسب بشكل صحيح"
-
-msgid ""
-"Choose whether to allow all users or restrict splits to opportunity team "
-"members only"
-msgstr ""
-"اختر ما إذا كنت تريد السماح لجميع المستخدمين أو تقييد التقسيمات لأعضاء فريق "
-"الفرصة فقط"
-
-msgid "Please Activate opporunity team settings"
-msgstr "يرجى تفعيل إعدادات فريق الفرصة"
-
-msgid "Select User"
-msgstr "اختر المستخدم"
-
-msgid "Not in team"
-msgstr "ليس في الفريق"
-
-msgid "Percent"
-msgstr "النسبة المئوية"
-
-msgid "Actions"
-msgstr "الإجراءات"
-
-msgid "Add Row"
-msgstr "إضافة صف"
-
-msgid ""
-"Only opportunity team members can be assigned splits.To allow all users, "
-"enable Let users add members to opportunity teams while editing splits in  "
-"Opportunity Settings"
-msgstr ""
-"يمكن تعيين التقسيمات لأعضاء فريق الفرصة فقط. للسماح لجميع المستخدمين، قم "
-"بتفعيل 'السماح للمستخدمين بإضافة أعضاء إلى فرق الفرص أثناء تعديل التقسيمات' "
-"في إعدادات الفرصة."
-
-msgid "All active users in the company can be assigned splits."
-msgstr "يمكن تعيين التقسيمات لجميع المستخدمين النشطين في الشركة."
-
-#, python-format
-msgid "Total percentage must equal 100%% for this split type."
-msgstr "يجب أن يكون مجموع النسب 100%% لهذا النوع من التقسيم."
-
-msgid "Save"
-msgstr "حفظ"
-
-msgid "Saving..."
-msgstr "جارٍ الحفظ..."
-
-msgid "TOTAL PERCENT"
-msgstr "إجمالي النسبة"
-
-msgid "TOTAL AMOUNT"
-msgstr "إجمالي المبلغ"
-
-msgid "Manage Custom Stages"
-msgstr "إدارة المراحل المخصصة"
-
-msgid "Drag"
-msgstr "سحب"
-
-msgid "Add Stage"
-msgstr "إضافة مرحلة"
-
-msgid " Changes"
-msgstr " التغييرات"
-
-msgid "Cancel"
-msgstr "إلغاء"
-
-msgid "Initialize Database"
-msgstr "تهيئة قاعدة البيانات"
-
-msgid "Get started by using default stages or adding your custom stages."
-msgstr "ابدأ باستخدام المراحل الافتراضية أو إضافة مراحل مخصصة."
-
-msgid "Default Stages"
-msgstr "المراحل الافتراضية"
-
-msgid "Stages"
-msgstr "المراحل"
-
-msgid "Select Opportunity Stages for"
-msgstr "اختر مراحل الفرصة لـ"
-
-msgid "Custom Stages"
-msgstr "المراحل المخصصة"
-
-msgid "Team Selling Setup"
-msgstr "إعداد بيع الفريق"
-
-msgid ""
-"Configure opportunity team settings to enable collaboration among sales team "
-"members"
-msgstr "تكوين إعدادات فريق الفرصة لتمكين التعاون بين أعضاء فريق المبيعات"
-
-msgid "Team Selling is Enabled"
-msgstr "بيع الفريق مفعّل"
-
-msgid "Opportunity teams are available across your system"
-msgstr "فرق الفرص متاحة في نظامك"
-
-msgid "Team Selling is Disabled"
-msgstr "بيع الفريق معطل"
-
-msgid "Enable to start using opportunity teams"
-msgstr "فعّل للبدء باستخدام فرق الفرص"
-
-msgid "About Team Selling"
-msgstr "حول بيع الفريق"
-
-msgid ""
-"Opportunity Teams help multiple users to better collaborate on opportunities "
-"by defining a role for each team member, setting record-level access "
-"individually, and viewing teams in list views and reports."
-msgstr ""
-"تساعد فرق الفرص عدة مستخدمين على التعاون بشكل أفضل في الفرص من خلال تحديد "
-"دور لكل عضو فريق، تعيين صلاحيات وصول على مستوى السجل بشكل فردي، وعرض الفرق "
-"في القوائم والتقارير."
-
-msgid ""
-"When disabled, all existing opportunity teams and their members have been "
-"deleted."
-msgstr "عند التعطيل، تم حذف جميع فرق الفرص الحالية وأعضائها."
-
-msgid ""
-"When enabled, opportunity teams are available throughout the application. "
-"Users may prepare default opportunity teams for speedy setup of new "
-"opportunities."
-msgstr ""
-"عند التفعيل، تتوفر فرق الفرص في كامل التطبيق. يمكن للمستخدمين تحضير فرق فرص "
-"افتراضية لتسهيل إنشاء فرص جديدة بسرعة."
-
-msgid "Change Owner"
-msgstr "تغيير المالك"
-
-msgid "Duplicate"
-msgstr "تكرار"
-
-msgid "Opportunity Information"
-msgstr "معلومات الفرصة"
-
-msgid "Additional Information"
-msgstr "معلومات إضافية"
-
-
-msgid "Closed"
-msgstr "إغلاق"
-
-msgid "Contact Roles"
-msgstr "أدوار الاتصال"
-
-msgid "Add Team"
-msgstr "إضافة فريق"
-
-msgid "Manage Opportunity Splits"
-msgstr "إدارة تقسيمات الفرص"
-
-msgid "Add Contact Role"
-msgstr "إضافة دور اتصال"

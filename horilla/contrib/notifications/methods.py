@@ -5,6 +5,7 @@ This module provides helper methods for creating notifications and limiting cont
 # Notification helper methods
 # First party imports (Horilla)
 from horilla.contrib.core.models import HorillaContentType
+from horilla.db.models import Q
 
 # Local imports
 from .models import Notification
@@ -54,3 +55,26 @@ def create_notification(
         return notification
     except Exception:
         return None
+
+
+def get_user_notifications(user):
+    """
+    Return the user's notifications, leaving out those whose related record is
+    not visible in the active company (the default manager is company-scoped).
+    """
+    queryset = Notification.objects.filter(user=user)
+    linked = queryset.filter(content_type__isnull=False, object_id__isnull=False)
+    hidden = Q()
+    # order_by() drops Meta.ordering (-created_at): with it, DISTINCT ran over
+    # (content_type_id, created_at) and gave one row per notification.
+    content_type_ids = linked.order_by().values_list("content_type_id", flat=True)
+    for content_type_id in content_type_ids.distinct():
+        model = HorillaContentType.objects.get_for_id(content_type_id).model_class()
+        if model is None:
+            continue
+        # A subquery, not ids loaded here: this runs on every page through the
+        # unread_notifications context processor, so it must not grow with the
+        # number of notifications. The default manager is company-scoped.
+        visible = model._default_manager.values("pk")
+        hidden |= Q(content_type_id=content_type_id) & ~Q(object_id__in=visible)
+    return queryset.exclude(hidden) if hidden else queryset

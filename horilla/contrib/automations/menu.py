@@ -21,13 +21,13 @@ class AutomationSettings:
     order = 4
     items = [
         {
-            "label": _("Mail & Notifications"),
+            "label": _("Message Automations"),
             "url": reverse_lazy("automations:automation_view"),
             "hx-target": "#settings-content",
             "hx-push-url": "true",
             "hx-select": "#automation-view",
             "hx-select-oob": "#settings-sidebar",
-            "perm": "automation.view_horillaautomation",
+            "perm": "automations.view_horillaautomation",
             "order": 1,
         },
     ]

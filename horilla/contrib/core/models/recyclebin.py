@@ -5,18 +5,19 @@ retention policies in the Horilla platform.
 
 # Standard library imports
 import json
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 
 # Django imports
 # Third-party imports (Django)
+from django.apps import apps
 from django.conf import settings
-from django.utils import timezone
 
-from horilla.contrib.utils.middlewares import _thread_local
-
-# First party imports (Horilla)
+from horilla.contrib.utils.middlewares import _thread_local, get_active_company
 from horilla.db import models
 from horilla.urls import reverse_lazy
+
+# First party imports (Horilla)
+from horilla.utils import timezone
 from horilla.utils.translation import gettext_lazy as _
 
 # Local imports
@@ -28,7 +29,7 @@ class RecycleBin(models.Model):
     Model to store soft-deleted records with their serialized data.
     """
 
-    model_name = models.CharField(max_length=255)
+    model_name = models.CharField(max_length=255, verbose_name=_("Model Name"))
     record_id = models.CharField(max_length=255)
     data = models.TextField()
     deleted_at = models.DateTimeField(auto_now_add=True, verbose_name=_("Deleted At"))
@@ -38,6 +39,7 @@ class RecycleBin(models.Model):
         null=True,
         blank=True,
         related_name="recycle_delete",
+        verbose_name=_("Deleted By"),
     )
     company = models.ForeignKey(
         "Company",
@@ -61,8 +63,13 @@ class RecycleBin(models.Model):
 
     def get_model_display_name(self):
         """
-        Returns just the model name in a human-readable format
+        Returns the verbose name of the deleted record's model, falling back
+        to a title-cased model name if the model can no longer be resolved
         """
+        try:
+            return str(apps.get_model(self.model_name)._meta.verbose_name).title()
+        except (LookupError, ValueError):
+            pass
         model_part = self.model_name.split(".")[-1]
 
         return "".join(word.title() for word in model_part.split("_"))
@@ -133,7 +140,7 @@ class RecycleBin(models.Model):
         )
         soft_record.serialize_data(instance)
         request = getattr(_thread_local, "request", None)
-        soft_record.company = getattr(request, "active_company", None)
+        soft_record.company = get_active_company(request)
 
         soft_record.save()
         return soft_record
@@ -151,7 +158,7 @@ class RecycleBinPolicy(models.Model):
         verbose_name=_("Company"),
     )
     retention_days = models.PositiveIntegerField(
-        default=30, verbose_name=_("Retention Period (Days)")
+        default=30, verbose_name=_("Retention Period (days)")
     )
     created_at = models.DateTimeField(auto_now_add=True, verbose_name=_("Created At"))
     updated_at = models.DateTimeField(auto_now=True, verbose_name=_("Updated At"))
@@ -168,16 +175,20 @@ class RecycleBinPolicy(models.Model):
     def save(self, *args, **kwargs):
         """Set company from request active_company before saving."""
         request = getattr(_thread_local, "request", None)
-        self.company = getattr(request, "active_company", None)
+        self.company = get_active_company(request)
         super().save(*args, **kwargs)
 
     def __str__(self):
+        if not self.retention_days:
+            return f"{self.company.name} - No expiry"
         return f"{self.company.name} - {self.retention_days} days"
 
     def is_expired(self, deleted_at):
         """
         Check if a deleted_at timestamp exceeds the retention period.
         """
+        if not self.retention_days:
+            return False
 
-        retention_period = timezone.now() - timezone.timedelta(days=self.retention_days)
+        retention_period = timezone.now() - timedelta(days=self.retention_days)
         return deleted_at < retention_period

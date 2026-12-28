@@ -1,19 +1,14 @@
 {% extends "components/modelcontent_layout.html" %}
-{% load static i18n reports_tags horilla_tags %}
+{% load reports_tags %}
 {% block messages %}{% endblock %}
-
 {% block navbar %}
-    <button
-        hidden
-        id="reloadButton"
-        hx-get="{% url 'reports:report_detail' report.pk %}?{{request.GET.urlencode}}"
-        hx-target="#report-content"
-        hx-trigger="click"
-        hx-swap="outerHTML"
-        hx-select="#report-content"
-    >
-        click
-    </button>
+    {# Save/Discard render this page from a POST; reloading that path would 405, so point at the detail URL #}
+    {% if request.method == "POST" %}
+        {% url 'reports:report_detail' report.pk as report_detail_url %}
+        {% reload_button "#report-content" url=report_detail_url %}
+    {% else %}
+        {% reload_button "#report-content" %}
+    {% endif %}
     <div class="bg-white px-5 border-b border-b-dark-50 fixed w-fill-available z-20">
         <div class="flex items-center gap-2 justify-between">
             <div class="flex items-start">
@@ -27,16 +22,19 @@
                     hx-indicator="none"
                     hx-push-url="true"
                 >
-                    <i class="fas fa-arrow-left mr-2"></i>
+                    <i class="fas {% if LANGUAGE_BIDI %}fa-arrow-right{% else %}fa-arrow-left{% endif %} me-2"></i>
                 </button>
                 <div>
                     <h3 class="text-md font-semibold">{{ report.name }}</h3>
                     <p class="text-xs">{% trans "Report:" %} {{ report.module_verbose_name }}</p>
                 </div>
             </div>
-            <div id="nav-actions" class="flex items-center gap-5 h-[70px]">
+            <div id="nav-actions" class="flex items-center gap-1 h-[70px]">
                 <div class="flex items-center">
-                    <button onclick="$('#reloadButton').click()">
+                    <button
+                        onclick="$('#reloadButton').click()"
+                        class="bg-[#f3f4f6] w-6 h-6 md:w-8 md:h-8 flex items-center justify-center rounded transition duration-300 cursor-pointer"
+                    >
                         <img src="{% static 'assets/icons/l5.svg' %}" alt="{% trans 'Refresh' %}" width="17">
                     </button>
                 </div>
@@ -45,12 +43,13 @@
                         <div class="flex items-center">
                             <button
                                 id="saveBtn"
-                                title="Save"
+                                title="{% trans 'Save' %}"
                                 hx-post="{% url 'reports:save_report_changes' report.pk %}"
                                 hx-trigger="click"
                                 hx-target="#mainContent"
                                 hx-swap="outerHTML"
                                 hx-select="#mainContent"
+                                class="bg-[#f3f4f6] w-6 h-6 md:w-8 md:h-8 flex items-center justify-center rounded transition duration-300 cursor-pointer"
                             >
                                 <img
                                     src="{% static 'assets/icons/save.svg' %}"
@@ -62,27 +61,24 @@
                         <div class="flex items-center">
                             <button
                                 id="discardBtn"
-                                class="cursor-pointer"
-                                title="Discard Changes"
+                                title="{% trans 'Discard Changes' %}"
                                 hx-post="{% url 'reports:discard_report_changes' report.pk %}"
                                 hx-trigger="click"
                                 hx-target="#mainContent"
                                 hx-swap="outerHTML"
                                 hx-select="#mainContent"
+                                class="bg-[#f3f4f6] w-6 h-6 md:w-8 md:h-8 flex items-center justify-center rounded transition duration-300 cursor-pointer"
+                                aria-label="{% trans 'Discard Changes' %}"
                             >
-                                <img
-                                    src="{% static 'assets/icons/close.svg' %}"
-                                    alt="{% trans 'Close' %}"
-                                    width="16"
-                                >
+                                <i class="fa-solid fa-rotate-left" aria-hidden="true"></i>
                             </button>
                         </div>
                     {% else %}
                         <div class="flex items-center">
                             <button
                                 id="closeBtn"
-                                title="Close Panel"
-                                class="cursor-pointer"
+                                title="{% trans 'Close Panel' %}"
+                                class="bg-[#f3f4f6] w-6 h-6 md:w-8 md:h-8 flex items-center justify-center rounded transition duration-300 cursor-pointer"
                                 hx-get="{% url 'reports:report_detail' report.pk %}"
                                 hx-target="#mainContent"
                                 hx-swap="outerHTML"
@@ -101,58 +97,55 @@
                     <div class="flex items-center">
                         <button
                             id="toggleBtn"
-                            title="Edit Report"
-                            hx-get="{% url 'reports:report_update' report.pk %}"
-                            hx-target="#panel"
+                            title="{% trans 'Edit Report' %}"
+                            hx-get="{% url 'reports:report_detail' report.pk %}?panel_open=true"
+                            hx-target="#mainContent"
                             hx-swap="outerHTML"
-                            hx-headers='{"HX-Trigger": "togglePanel"}'
+                            hx-select="#mainContent"
+                            class="bg-[#f3f4f6] w-6 h-6 md:w-8 md:h-8 flex items-center justify-center rounded transition duration-300 cursor-pointer"
                         >
-                            <img src="{% static 'assets/icons/pen.svg' %}" alt="{% trans 'Edit' %}" width="16">
+                            <img src="{% static 'assets/icons/edit.svg' %}" alt="{% trans 'Edit' %}" width="16">
                         </button>
                     </div>
                 {% endif %}
-                <div class="flex items-center relative">
-                    <button
-                        id="exportDropdownButton"
-                        data-dropdown-toggle="exportDropdown"
-                        type="button"
-                        class="flex items-center"
-                    >
-                        {% comment %} <i class="fas fa-file-export mr-2"></i> {% endcomment %}
-                        <img
-                            src="{% static 'assets/icons/down.svg' %}"
-                            alt="{% trans 'Actions' %}"
-                            width="15"
-                            class="ml-1"
+                {% if can_export %}
+                    <div class="flex items-center relative">
+                        <button
+                            id="exportDropdownButton"
+                            data-dropdown-toggle="exportDropdown"
+                            type="button"
+                            class="bg-[#f3f4f6] w-6 h-6 md:w-8 md:h-8 flex items-center justify-center rounded transition duration-300 cursor-pointer"
                         >
-                    </button>
-                    <!-- Dropdown menu -->
-                    <div
-                        id="exportDropdown"
-                        class="z-10 hidden bg-white rounded-lg shadow-lg min-w-[160px] absolute top-8 right-0"
-                    >
-                        <ul class="text-sm" aria-labelledby="exportDropdownButton">
-                            <li>
-                                <a
-                                    href="{% url 'reports:report_export' report.pk %}?format=excel"
-                                    class="block px-4 py-2 hover:bg-gray-100 flex items-center"
-                                >
-                                    <i class="fas fa-file-excel text-green-600 mr-2"></i>
-                                    Excel (.xlsx)
-                                </a>
-                            </li>
-                            <li>
-                                <a
-                                    href="{% url 'reports:report_export' report.pk %}?format=csv"
-                                    class="block px-4 py-2 hover:bg-gray-100 flex items-center"
-                                >
-                                    <i class="fas fa-file-csv text-blue-600 mr-2"></i>
-                                    CSV (.csv)
-                                </a>
-                            </li>
-                        </ul>
+                            <i class="fas fa-cog" aria-hidden="true"></i>
+                        </button>
+                        <!-- Dropdown menu -->
+                        <div
+                            id="exportDropdown"
+                            class="z-10 hidden bg-white rounded-lg shadow-lg min-w-[160px] absolute top-8 end-0"
+                        >
+                            <ul class="text-sm" aria-labelledby="exportDropdownButton">
+                                <li>
+                                    <a
+                                        href="{% url 'reports:report_export' report.pk %}?format=excel"
+                                        class="block px-4 py-2 hover:bg-gray-100 flex items-center"
+                                    >
+                                        <i class="fas fa-file-excel text-green-600 me-2"></i>
+                                        Excel (.xlsx)
+                                    </a>
+                                </li>
+                                <li>
+                                    <a
+                                        href="{% url 'reports:report_export' report.pk %}?format=csv"
+                                        class="block px-4 py-2 hover:bg-gray-100 flex items-center"
+                                    >
+                                        <i class="fas fa-file-csv text-blue-600 me-2"></i>
+                                        CSV (.csv)
+                                    </a>
+                                </li>
+                            </ul>
+                        </div>
                     </div>
-                </div>
+                {% endif %}
             </div>
         </div>
     </div>
@@ -161,11 +154,11 @@
 {% block main %}
     <div class="flex p-5 pt-24 min-w-0" id="report-content">
         <div
-            class="h-[calc(100vh_-_205px)] overflow-y-auto custom-scroll overflow-x-hidden sec1 min-w-0 flex-1 flex flex-col"
+            class="h-[calc(100vh_-_185px)] overflow-y-auto custom-scroll overflow-x-hidden sec1 min-w-0 flex-1 flex flex-col"
             style="flex: 1 1 0%"
         >
             {% if has_unsaved_changes %}
-                <div class="bg-primary-300 rounded-lg p-3 mb-3">
+                <div class="bg-primary-300 rounded-lg p-3 mb-3" id="rpt-banner">
                     <div class="flex items-center">
                         <div class="flex-shrink-0">
                             <svg class="h-5 w-5 text-primary-600" viewBox="0 0 20 20" fill="currentColor">
@@ -176,133 +169,308 @@
                                 />
                             </svg>
                         </div>
-                        <div class="ml-3">
+                        <div class="ms-3">
                             <p class="text-sm text-primary-600">
-                                {% trans 'You have unsaved changes. Click' %}
-                                <strong>{% trans 'Save' %}</strong>
-                                {% trans 'to keep your changes or' %}
-                                <strong>{% trans 'Discard' %}</strong>
-                                {% trans 'to revert.' %}
+                                {% trans "You have unsaved changes. Click" %}
+                                <strong>{% trans "Save" %}</strong>
+                                {% trans "to keep your changes or" %}
+                                <strong>{% trans "Discard" %}</strong>
+                                {% trans "to revert." %}
                             </p>
                         </div>
                     </div>
                 </div>
             {% endif %}
-            <div class="flex justify-between items-center mb-3">
-                <ul class="flex gap-3 text-sm items-center">
-                    <li>
-                        <a
-                            href=""
-                            class="bg-[#25c32417] border border-[solid] border-[#25c32429] text-[#21b320] font-medium text-xs px-3 py-1.5 flex items-center justify-center rounded-md"
+            {# What this report is built from: columns, grouping, filters. Click a group to edit it. #}
+            <div id="rpt-summary" class="flex items-start gap-3 mb-3{% if panel_open %} rpt-compact{% endif %}">
+                <div class="rpt-summary-group flex items-stretch gap-2 min-w-0 flex-1">
+                    <div class="rpt-summary-chip flex items-center gap-2 min-w-0 max-w-full bg-white text-[#1f2430] border border-[#e3e5ea] shadow-sm rounded-lg px-2.5 py-1.5 text-xs text-start shrink-0 cursor-default">
+                        <span
+                            class="rpt-summary-label shrink-0 font-bold text-primary-600"
+                        >{% trans "Total Count" %}</span>
+                        <span class="rpt-summary-value min-w-0 font-semibold">{{ total_count }}</span>
+                    </div>
+                    <button
+                        type="button"
+                        class="rpt-summary-chip flex items-center gap-2 min-w-0 max-w-full bg-white text-[#1f2430] border border-[#e3e5ea] shadow-sm rounded-lg px-2.5 py-1.5 text-xs text-start hover:border-primary-600"
+                        data-edit-tab="grouping"
+                        title="{% trans 'Edit Grouping' %}"
+                    >
+                        <span
+                            class="rpt-summary-label shrink-0 font-bold text-primary-600"
+                        >{% trans "Grouping" %}</span>
+                        <span class="rpt-summary-count hidden font-semibold">{{ temp_report|grouping_count }}</span>
+                        <span class="rpt-summary-value min-w-0 whitespace-normal [overflow-wrap:anywhere]">
+                            {% if temp_report.row_groups_list or temp_report.column_groups_list %}
+                                {% if temp_report.row_groups_list %}{% trans "Rows" %}:
+                                    {% for g in temp_report.row_groups_list %}{{ g|get_field_verbose_name:temp_report.model_class }}{% if not forloop.last %},
+                                        {% endif %}{% endfor %}{% endif %}
+                                {% if temp_report.row_groups_list and temp_report.column_groups_list %}
+                                    ·
+                                {% endif %}
+                                {% if temp_report.column_groups_list %}{% trans "Columns" %}:
+                                    {% for g in temp_report.column_groups_list %}{{ g|get_field_verbose_name:temp_report.model_class }}{% if not forloop.last %},
+                                        {% endif %}{% endfor %}{% endif %}
+                            {% else %}
+                                <i class="opacity-70">{% trans "None" %}</i>
+                            {% endif %}
+                        </span>
+                    </button>
+                    {% with filter_count=temp_report|applied_filter_count %}
+                        <button
+                            type="button"
+                            class="rpt-summary-chip flex items-center gap-2 min-w-0 max-w-full bg-white text-[#1f2430] border border-[#e3e5ea] shadow-sm rounded-lg px-2.5 py-1.5 text-xs text-start hover:border-primary-600{% if filter_count > 1 %} group relative{% endif %}"
+                            data-edit-tab="filter"
+                            {% if filter_count <= 1 %}
+                                title="{% trans 'Edit Filters' %}"
+                            {% endif %}
                         >
-                            {% trans 'Total Count' %} - {{ total_count }}
-                        </a>
-                    </li>
-                </ul>
-            </div>
-            <div class="grid grid-cols-12 gap-4 mb-4">
-                {% if columns %}
-                    <div class="col-span-12">
-                        <div class="[box-shadow:0px_0px_20px_0px_rgb(0_0_0_/_5%)] bg-white rounded-lg p-3 h-full">
-                            <h3 class="text-sm font-semibold mb-3">{% trans 'Detail table' %}</h3>
-                            <div id="details-table">{% include 'list_view.html' %}</div>
-                        </div>
+                            <span
+                                class="rpt-summary-label shrink-0 font-bold text-primary-600"
+                            >{% trans "Filters" %}</span>
+                            <span
+                                class="rpt-summary-count{% if filter_count <= 1 %} hidden{% endif %} font-semibold"
+                            >{{ filter_count }}</span>
+                            <span
+                                class="rpt-summary-value min-w-0 whitespace-normal [overflow-wrap:anywhere] flex-wrap gap-1 {% if filter_count > 1 %}hidden group-hover:flex absolute top-full start-0 z-30 mt-1 w-max max-w-[420px] flex-col items-start bg-white border border-[#e3e5ea] rounded-lg p-2 shadow-lg{% else %}flex{% endif %}"
+                            >
+                                {% if temp_report|has_applied_filters %}
+                                    {% for fk, fv in temp_report.filters_dict.items %}{% with t=fv|filter_summary:temp_report %}{% if t %}<span
+                                                    class="rpt-filter-pill inline-block me-1.5 rounded-md px-2 py-px bg-[#25c32417] border border-[#25c32429] text-[#177a16]"
+                                                >{{ t }}</span>{% endif %}{% endwith %}{% endfor %}
+                                {% else %}
+                                    <i class="opacity-70">{% trans "None" %}</i>
+                                {% endif %}
+                            </span>
+                        </button>
+                    {% endwith %}
+                </div>
+                {% if total_count %}
+                    <div
+                        class="flex bg-white rounded-lg p-0.5 flex-shrink-0 ms-auto"
+                        style="box-shadow: 0 1px 3px rgba(0, 0, 0, 0.06)"
+                        role="tablist"
+                    >
+                        <button
+                            type="button"
+                            role="tab"
+                            class="rpt-tab text-sm font-semibold rounded-md px-4 py-1.5"
+                            data-view="pivot"
+                        >
+                            {% trans "Pivot" %}
+                        </button>
+                        {% if columns %}
+                            <button
+                                type="button"
+                                role="tab"
+                                class="rpt-tab text-sm font-semibold rounded-md px-4 py-1.5"
+                                data-view="detail"
+                            >
+                                {% trans "Details" %}
+                            </button>
+                        {% endif %}
+                        <button
+                            type="button"
+                            role="tab"
+                            class="rpt-tab text-sm font-semibold rounded-md px-4 py-1.5"
+                            data-view="chart"
+                        >
+                            {% trans "Chart" %}
+                        </button>
                     </div>
                 {% endif %}
-                <div class="col-span-12">
-                    <div
-                        class="h-full overflow-x-auto custom-scroll [box-shadow:0px_0px_20px_0px_rgb(0_0_0_/_5%)] bg-white rounded-lg z-0 p-4"
-                        id="pivot-table"
-                    >
-                        <h3 class="text-sm font-semibold mb-3">{% trans 'Pivot table' %}</h3>
-                        {% include 'partials/pivot_table.html' %}
-                    </div>
+            </div>
+            {% if not total_count %}
+                <div class="[box-shadow:0px_0px_20px_0px_rgb(0_0_0_/_5%)] bg-white rounded-lg p-3 mb-4">
+                    {% trans "No data available" as no_data_msg %}
+                    {% include "components/empty_state.html" with message=no_data_msg %}
                 </div>
-                <div class="col-span-12 min-w-0">
-                    <div
-                        class="[box-shadow:0px_0px_20px_0px_rgb(0_0_0_/_5%)] bg-white rounded-lg p-3 h-full min-w-0"
-                        id="chart-container"
-                    >
-                        <div class="flex justify-between">
-                            <h3 class="text-sm font-semibold mb-3">{% trans 'Report Chart' %}</h3>
-                            <div class="relative dropdown-wrapper">
-                                <button
-                                    id="dropdownLeftEndButton"
-                                    type="button"
-                                    class="flex w-[30px] justify-end"
-                                >
-                                    <img
-                                        src="{% static 'assets/icons/down.svg' %}"
-                                        alt="{% trans 'Actions' %}"
-                                        width="15"
+            {% else %}
+                <div class="grid grid-cols-12 gap-4 flex-1 min-h-0 grid-rows-[minmax(0,1fr)]" id="rpt-grid">
+                    {% if columns %}
+                        <div class="col-span-12 min-h-0 max-h-full self-start flex flex-col" data-rpt-section="detail">
+                            <div class="[box-shadow:0px_0px_20px_0px_rgb(0_0_0_/_5%)] bg-white rounded-lg p-3 flex flex-col overflow-hidden min-h-0">
+                                <div class="flex items-center gap-3 mb-3">
+                                    <h3 class="text-sm font-semibold">{% trans "Detail Table" %}</h3>
+                                    {% if top_limit_note %}<span class="text-xs text-dark-400">{% blocktrans with shown=top_limit_note.shown total=top_limit_note.total field=top_limit_note.field %}Top {{ shown }} of {{ total }} {{ field }}{% endblocktrans %}</span>{% endif %}
+                                    <span
+                                        id="pivot-filter-badge"
+                                        class="items-center gap-1.5 bg-primary-300 border border-primary-500 text-primary-600 text-xs font-medium px-2.5 py-1 rounded-full"
                                     >
-                                </button>
-                                <div class="dropdown-content absolute z-10 bg-white border-primary-300 rounded-lg [box-shadow:0px_0px_20px_0px_rgb(0_0_0_/_8%)] min-w-[150px] py-2 right-0">
-                                    <ul class="text-sm z-50 relative" aria-labelledby="dropdownLeftEndButton">
-                                        <li>
-                                            <a
-                                                href="#"
-                                                class="block px-3 py-1.5 hover:text-primary-600 transition duration-300 text-[.8rem]"
-                                                hx-get="{% url 'reports:change_chart_type' report.pk %}?total={{total_groups_count}}"
-                                                hx-on:click="openModal();"
-                                                hx-target="#modalBox"
-                                                hx-swap="innerHTML"
-                                            >{% trans 'Change Chart' %}
-                                            </a>
-                                        </li>
-                                        <li>
-                                            <a
-                                                href="#"
-                                                class="block px-3 py-1.5 hover:text-primary-600 transition duration-300 text-[.8rem]"
-                                                onclick="exportChartAsPDF('chart-{{ report.pk }}', 'report_{{ report.pk }}')"
-                                            >{% trans "Export as PDF" %}
-                                            </a>
-                                        </li>
-                                        <li>
-                                            <a
-                                                href="#"
-                                                class="block px-3 py-1.5 hover:text-primary-600 transition duration-300 text-[.8rem]"
-                                                onclick="EChartsConfig.exportChart(window.reportChartInstance_{{ report.pk }}, 'report_{{ report.pk }}', 'png')"
-                                            >{% trans "Export as PNG" %}
-                                            </a>
-                                        </li>
-                                        {% if total_groups_count > 0 %}
-                                            <li>
-                                                <a
-                                                    href="#"
-                                                    class="block px-3 py-1.5 hover:text-primary-600 transition duration-300 text-[.8rem]"
-                                                    hx-get="{% url 'dashboard:report_to_dashboard' %}?report_id={{report.pk}}"
-                                                    hx-on:click="openModal();"
-                                                    hx-target="#modalBox"
-                                                    hx-swap="innerHTML"
-                                                >{% trans "Add to Dashboard" %}
-                                                </a>
-                                            </li>
-                                        {% endif %}
-                                    </ul>
+                                        <i class="fas fa-filter text-primary-600" style="font-size: 10px"></i>
+                                        {% trans "Filtered By Pivot:" %}
+                                        <span id="pivot-filter-badge-label" class="font-semibold"></span>
+                                        <button
+                                            id="pivot-filter-clear"
+                                            class="ms-1 text-primary-600 hover:text-primary-800"
+                                            title="{% trans 'Clear Pivot Filter' %}"
+                                            style="line-height: 1"
+                                        >
+                                            &times;
+                                        </button>
+                                    </span>
+                                    {% if can_add_to_dashboard %}
+                                    <div class="relative dropdown-wrapper ms-auto">
+                                        <button
+                                            id="dropdownDetailButton"
+                                            type="button"
+                                            class="flex items-center justify-center w-6 h-6 rounded-md hover:bg-gray-100 transition-colors relative"
+                                        >
+                                            <i class="fa fa-ellipsis-h" aria-hidden="true"></i>
+                                        </button>
+                                        <div class="dropdown-content absolute z-10 bg-white border-primary-300 rounded-lg [box-shadow:0px_0px_20px_0px_rgb(0_0_0_/_8%)] min-w-[150px] py-2 end-0">
+                                            <ul class="text-sm z-50 relative" aria-labelledby="dropdownDetailButton">
+                                                <li>
+                                                    <a
+                                                        href="#"
+                                                        class="block px-3 py-1.5 hover:text-primary-600 transition duration-300 text-[.8rem]"
+                                                        hx-get="{% url 'dashboard:report_to_dashboard' %}?report_id={{ report.pk }}&component_type=table_data"
+                                                        hx-on:click="openModal();"
+                                                        hx-target="#modalBox"
+                                                        hx-swap="innerHTML"
+                                                    >{% trans "Add to Dashboard" %}
+                                                    </a>
+                                                </li>
+                                            </ul>
+                                        </div>
+                                    </div>
+                                    {% endif %}
+                                </div>
+                                <div id="details-table" class="flex flex-col min-h-0">
+                                    {% include 'list_view.html' %}
                                 </div>
                             </div>
                         </div>
-                        <p class="text-xs mb-2">{% trans 'Record Count:' %} {{ total_count }}</p>
-                        {% if chart_data.error %}
-                            <p class="text-red-500">{{ chart_data.error }}</p>
-                        {% else %}
-                            <div class="flex justify-between items-center min-h-[420px]">
-                                <div
-                                    id="chart-{{ report.pk }}"
-                                    class="w-full min-h-[400px]"
-                                    style="height: 420px"
-                                >
+                    {% endif %}
+                    <div class="col-span-12 min-h-0 h-full" data-rpt-section="pivot">
+                        <div
+                            class="h-full flex flex-col overflow-hidden [box-shadow:0px_0px_20px_0px_rgb(0_0_0_/_5%)] bg-white rounded-lg z-0 p-4"
+                            id="pivot-table"
+                        >
+                            <div class="flex items-center mb-3">
+                                <h3 class="text-sm font-semibold">{% trans "Pivot Table" %}</h3>
+                                    {% if top_limit_note %}<span class="text-xs text-dark-400">{% blocktrans with shown=top_limit_note.shown total=top_limit_note.total field=top_limit_note.field %}Top {{ shown }} of {{ total }} {{ field }}{% endblocktrans %}</span>{% endif %}
+                            </div>
+                            <div
+                                id="pivot-table-wrap"
+                                class="flex-1 min-h-0 overflow-auto custom-scroll"
+                                data-reset-url="{% url 'reports:report_detail_filtered' report.pk %}?{{request.GET.urlencode}}"
+                                data-all-label='{% trans "All" %}'
+                            >
+                                {% include 'partials/pivot_table.html' %}
+                            </div>
+                        </div>
+                    </div>
+                    <div class="col-span-12 min-w-0 min-h-0 h-full" data-rpt-section="chart">
+                        <div
+                            class="[box-shadow:0px_0px_20px_0px_rgb(0_0_0_/_5%)] bg-white rounded-lg p-3 h-full min-w-0 flex flex-col overflow-hidden"
+                            id="chart-container"
+                        >
+                            <div class="flex justify-between">
+                                <h3 class="text-sm font-semibold mb-3">{% trans "Report Chart" %}{% if top_limit_note %}<span class="ml-2 text-xs font-normal text-dark-400">{% blocktrans with shown=top_limit_note.shown total=top_limit_note.total field=top_limit_note.field %}Top {{ shown }} of {{ total }} {{ field }}{% endblocktrans %}</span>{% endif %}</h3>
+                                <div class="flex items-start gap-1">
+                                    <div class="relative dropdown-wrapper">
+                                        <button
+                                            id="dropdownLeftEndButton"
+                                            type="button"
+                                            class="flex items-center justify-center w-6 h-6 rounded-md hover:bg-gray-100 transition-colors relative"
+                                        >
+                                            <i class="fa fa-ellipsis-h" aria-hidden="true"></i>
+                                        </button>
+                                        <div class="dropdown-content absolute z-10 bg-white border-primary-300 rounded-lg [box-shadow:0px_0px_20px_0px_rgb(0_0_0_/_8%)] min-w-[150px] py-2 end-0">
+                                            <ul class="text-sm z-50 relative" aria-labelledby="dropdownLeftEndButton">
+                                                {% if can_edit_report %}
+                                                    <li>
+                                                        {% url 'reports:change_chart_type' report.pk as change_chart_url %}
+                                                        {% hx_anchor _("Change Chart") variant="base" hx_get=change_chart_url|concat:"?total="|concat:total_groups_count hx_on_click="openModal();" hx_target="#modalBox" hx_swap="innerHTML" %}
+                                                    </li>
+                                                {% endif %}
+                                                {% with chart_id=report.pk|stringformat:"s" %}
+                                                    <li>
+                                                        {% hx_anchor _("Export as PDF") variant="base" href="#" hx_on_click="exportChartAsPDF('chart-"|concat:chart_id|concat:"', 'report_"|concat:chart_id|concat:"')" %}
+                                                    </li>
+                                                    <li>
+                                                        {% hx_anchor _("Export as PNG") variant="base" href="#" hx_on_click="EChartsConfig.exportChart(window.reportChartInstance_"|concat:chart_id|concat:", 'report_"|concat:chart_id|concat:"', 'png')" %}
+                                                    </li>
+                                                {% endwith %}
+                                                {% if total_groups_count > 0 and can_add_to_dashboard %}
+                                                    <li>
+                                                        {% url 'dashboard:report_to_dashboard' as report_to_dashboard_url %}
+                                                        {% hx_anchor _("Add to Dashboard") variant="base" href="#" hx_get=report_to_dashboard_url|concat:"?report_id="|concat:report.pk hx_on_click="openModal();" hx_target="#modalBox" hx_swap="innerHTML" %}
+                                                    </li>
+                                                {% endif %}
+                                            </ul>
+                                        </div>
+                                    </div>
                                 </div>
                             </div>
-                        {% endif %}
+                            <p class="text-xs mb-2">{% trans "Record Count:" %} {{ total_count }}</p>
+                            {% if chart_data.error %}
+                                <p class="text-red-500">{{ chart_data.error }}</p>
+                            {% else %}
+                                <div class="flex justify-between items-center flex-1 min-h-0">
+                                    <div
+                                        id="chart-{{ report.pk }}"
+                                        class="w-full h-full min-h-0"
+                                    >
+                                    </div>
+                                </div>
+                            {% endif %}
+                        </div>
                     </div>
                 </div>
-            </div>
+            {% endif %}
         </div>
+        <style>
+            #rpt-summary.rpt-compact [data-edit-tab] .rpt-summary-value {
+                display: none;
+            }
+            #rpt-summary.rpt-compact .rpt-summary-count {
+                display: inline;
+            }
+            #rpt-summary.rpt-compact .rpt-summary-chip {
+                padding: 3px 10px;
+                gap: 6px;
+                font-size: 11px;
+            }
+            #rpt-summary.rpt-compact .rpt-summary-group > .rpt-summary-chip,
+            #rpt-summary.rpt-compact .rpt-summary-group > [data-edit-tab='filter'] {
+                flex: 0 0 auto;
+            }
+            #rpt-summary.rpt-compact .rpt-tab {
+                padding: 5px 12px;
+                font-size: 12px;
+            }
+            .sec1 [data-rpt-section]:not(.rpt-active) {
+                display: none;
+            }
+            .sec1 #details-table > div {
+                display: flex;
+                flex-direction: column;
+                min-height: 0;
+            }
+        </style>
+        <div
+            id="report-detail-config"
+            class="hidden"
+            data-report-id="{{ report.pk }}"
+            data-chart-error="{% if chart_data.error %}true{% endif %}"
+            data-chart-type='{{ chart_data.type|lower|default:"pie" }}'
+            data-label-field='{{ chart_data.label_field|title|default:"Count" }}'
+            data-label-count="{{ chart_data.labels|length|default:0 }}"
+            data-has-multiple-groups='{{ chart_data.has_multiple_groups|yesno:"true,false" }}'
+        >
+            {% if not chart_data.error %}
+                {{ chart_data.labels|default:"[]"|json_script:"report-chart-labels" }}
+                {{ chart_data.data|default:"[]"|json_script:"report-chart-data" }}
+                {{ chart_data.stacked_data|default:"{}"|json_script:"report-chart-stacked-data" }}
+                {{ chart_data.urls|default:"[]"|json_script:"report-chart-urls" }}
+            {% endif %}
+        </div>
+        <script src="{% static 'reports/js/report_view_tabs.js' %}"></script>
         <div
             id="panel"
-            class="transition-all duration-300 overflow-hidden overflow-x-auto {% if panel_open %}w-80{% else %}w-0{% endif %} bg-white [box-shadow:0px_0px_20px_0px_rgb(0_0_0_/_5%)] rounded-lg h-[calc(100vh_-_220px)] ms-4"
+            class="transition-all duration-300 overflow-hidden overflow-x-auto {% if panel_open %}w-80{% else %}w-0{% endif %} bg-white [box-shadow:0px_0px_20px_0px_rgb(0_0_0_/_5%)] rounded-lg h-[calc(100vh_-_200px)] ms-4"
             {% if panel_open %}
                 hx-get="{% url 'reports:report_update' report.pk %}"
                 hx-trigger="load"
@@ -310,242 +478,6 @@
             {% endif %}
         >
         </div>
-        <script>
-            (function() {
-                const REPORT_ID = '{{ report.pk }}';
-                const CHART_CONTAINER_ID = `chart-${REPORT_ID}`;
-                const CHART_INSTANCE_KEY = `reportChartInstance_${REPORT_ID}`;
-
-                let initializationAttempts = 0;
-                const MAX_ATTEMPTS = 10;
-                const RETRY_DELAY = 200;
-
-                // Function to export chart as PDF
-                window.exportChartAsPDF = function(chartId, filename) {
-                    try {
-                        if (!window.jspdf || !window.jspdf.jsPDF) {
-                            console.error('jsPDF library is not loaded.');
-                            alert('Failed to export PDF: jsPDF library is not loaded.');
-                            return;
-                        }
-
-                        const chartInstance = window[`reportChartInstance_${chartId.split('-')[1]}`];
-                        if (!chartInstance || chartInstance.isDisposed()) {
-                            console.error('Chart instance not found or disposed for ID:', chartId);
-                            alert('Failed to export PDF: Chart instance not available.');
-                            return;
-                        }
-
-                        chartInstance.resize();
-
-                        const imgData = chartInstance.getDataURL({
-                            pixelRatio: 2,
-                            backgroundColor: '#fff',
-                            excludeComponents: ['toolbox']
-                        });
-
-                        if (!imgData) {
-                            console.error('Failed to generate chart image data.');
-                            alert('Failed to export PDF: Could not generate chart image.');
-                            return;
-                        }
-
-                        const { jsPDF } = window.jspdf;
-                        const pdf = new jsPDF({
-                            orientation: 'landscape',
-                            unit: 'px',
-                            format: [800, 400]
-                        });
-
-                        const imgProps = pdf.getImageProperties(imgData);
-                        const pdfWidth = pdf.internal.pageSize.getWidth();
-                        const pdfHeight = pdf.internal.pageSize.getHeight();
-                        const imgWidth = 700;
-                        const imgHeight = (imgProps.height * imgWidth) / imgProps.width;
-
-                        const x = (pdfWidth - imgWidth) / 2;
-                        const y = (pdfHeight - imgHeight) / 2;
-
-                        pdf.addImage(imgData, 'PNG', x, y, imgWidth, imgHeight);
-                        pdf.save(`${filename}.pdf`);
-                    } catch (error) {
-                        console.error('Error exporting chart as PDF:', error);
-                        alert('Failed to export PDF: An error occurred.');
-                    }
-                };
-
-                const REPORT_CHART_KEY = 'report-chart-' + REPORT_ID;
-
-                function cleanupChart() {
-                    if (window.chartInstances && window.chartInstances[REPORT_CHART_KEY]) {
-                        delete window.chartInstances[REPORT_CHART_KEY];
-                    }
-                    // Clean up existing chart instance
-                    if (window[CHART_INSTANCE_KEY]) {
-                        try {
-                            if (!window[CHART_INSTANCE_KEY].isDisposed()) {
-                                window[CHART_INSTANCE_KEY].dispose();
-                            }
-                        } catch (e) {
-                            console.warn('Error disposing chart:', e);
-                        }
-                        window[CHART_INSTANCE_KEY] = null;
-                    }
-                }
-
-                function initChart() {
-                    {% if not chart_data.error %}
-                        const chartContainer = document.getElementById(CHART_CONTAINER_ID);
-
-                        // Check if container exists and is visible
-                        if (!chartContainer) {
-                            console.warn(`Chart container #${CHART_CONTAINER_ID} not found. Attempt ${initializationAttempts + 1}/${MAX_ATTEMPTS}`);
-
-                            if (initializationAttempts < MAX_ATTEMPTS) {
-                                initializationAttempts++;
-                                setTimeout(initChart, RETRY_DELAY);
-                            }
-                            return false;
-                        }
-
-                        // Check if required libraries are loaded
-                        if (typeof echarts === 'undefined' || typeof EChartsConfig === 'undefined') {
-                            console.warn(`ECharts or EChartsConfig not loaded. Attempt ${initializationAttempts + 1}/${MAX_ATTEMPTS}`);
-
-                            if (initializationAttempts < MAX_ATTEMPTS) {
-                                initializationAttempts++;
-                                setTimeout(initChart, RETRY_DELAY);
-                            }
-                            return false;
-                        }
-
-                        try {
-                            // Clean up any existing instance
-                            cleanupChart();
-
-                            // Initialize new chart instance
-                            const chartInstance = echarts.init(chartContainer);
-                            window[CHART_INSTANCE_KEY] = chartInstance;
-
-                            const chartConfig = {
-                                type: '{{ chart_data.type|lower|safe|default:"pie" }}',
-                                labels: {{ chart_data.labels|safe|default:"[]" }},
-                                data: {{ chart_data.data|safe|default:"[]" }},
-                                colors: EChartsConfig.getDynamicColors({{ chart_data.labels|length|default:0 }}),
-                                labelField: '{{ chart_data.label_field|title|safe|default:"Count" }}',
-                                stackedData: {{ chart_data.stacked_data|safe|default:"{}" }},
-                                hasMultipleGroups: {{ chart_data.has_multiple_groups|yesno:"true,false" }},
-                                urls : {{ chart_data.urls|safe|default:"[]"}}
-                            };
-
-                            const option = EChartsConfig.getChartOption(chartConfig);
-                            chartInstance.setOption(option, true);
-
-                            if (typeof window.chartInstances === 'undefined') {
-                                window.chartInstances = {};
-                            }
-                            window.chartInstances[REPORT_CHART_KEY] = { instance: chartInstance, config: chartConfig };
-
-                            const chartUrls = {{ chart_data.urls|safe|default:"[]" }};
-                            if (chartConfig.type === 'treemap' || chartConfig.type === 'sankey' ||
-                                chartConfig.type === 'stacked_vertical' || chartConfig.type === 'stacked_horizontal' ||
-                                chartConfig.type === 'heatmap' || (chartConfig.type === 'radar' && chartConfig.stackedData && chartConfig.stackedData.series && chartConfig.stackedData.series.length) ||
-                                (chartUrls && chartUrls.length > 0)) {
-                                EChartsConfig.attachClickHandler(chartInstance, chartUrls || [], chartConfig);
-                            }
-
-                            // Force resize after a short delay
-                            setTimeout(() => {
-                                if (chartInstance && !chartInstance.isDisposed()) {
-                                    chartInstance.resize();
-                                }
-                            }, 100);
-
-                            console.log('Chart initialized successfully');
-                            initializationAttempts = 0; // Reset counter on success
-                            return true;
-
-                        } catch (error) {
-                            console.error('Error initializing chart:', error);
-                            if (initializationAttempts < MAX_ATTEMPTS) {
-                                initializationAttempts++;
-                                setTimeout(initChart, RETRY_DELAY);
-                            }
-                            return false;
-                        }
-                    {% endif %}
-                }
-
-                // Resize chart when container size changes (e.g. when edit panel opens/closes)
-                let resizeTimeout;
-                function scheduleChartResize() {
-                    clearTimeout(resizeTimeout);
-                    resizeTimeout = setTimeout(() => {
-                        const chartInstance = window[CHART_INSTANCE_KEY];
-                        if (chartInstance && !chartInstance.isDisposed()) {
-                            chartInstance.resize();
-                        }
-                    }, 250);
-                }
-                function handleResize() { scheduleChartResize(); }
-
-                window.removeEventListener('resize', handleResize);
-                window.addEventListener('resize', handleResize);
-
-                // When edit panel opens/closes, chart container width changes — observe and resize
-                const chartContainerEl = document.getElementById(CHART_CONTAINER_ID);
-                if (chartContainerEl && typeof ResizeObserver !== 'undefined') {
-                    var resizeObserver = new ResizeObserver(function() { scheduleChartResize(); });
-                    resizeObserver.observe(chartContainerEl);
-                }
-
-                // Initialize chart on page load
-                if (document.readyState === 'loading') {
-                    document.addEventListener('DOMContentLoaded', initChart);
-                } else {
-                    initChart();
-                }
-
-                // Reinitialize chart after HTMX updates
-                document.body.addEventListener('htmx:afterSettle', function(event) {
-                    if (event.target.id === 'report-content' ||
-                        event.target.id === 'mainContent' ||
-                        event.target.id === 'chart-container') {
-
-                        initializationAttempts = 0; // Reset counter
-                        setTimeout(initChart, 150);
-                    }
-                });
-
-                // Handle before swap to clean up
-                document.body.addEventListener('htmx:beforeSwap', function(event) {
-                    if (event.target.id === 'report-content' || event.target.id === 'mainContent') {
-                        cleanupChart();
-                    }
-                });
-
-
-            })();
-
-            // Export dropdown handler
-            document.addEventListener('DOMContentLoaded', function() {
-                const dropdownButton = document.getElementById('exportDropdownButton');
-                const dropdownMenu = document.getElementById('exportDropdown');
-
-                if (dropdownButton && dropdownMenu) {
-                    dropdownButton.addEventListener('click', function(e) {
-                        e.preventDefault();
-                        e.stopPropagation();
-                        dropdownMenu.classList.toggle('hidden');
-                    });
-
-                    document.addEventListener('click', function(e) {
-                        if (!dropdownButton.contains(e.target) && !dropdownMenu.contains(e.target)) {
-                            dropdownMenu.classList.add('hidden');
-                        }
-                    });
-                }
-            });
-        </script>
+        <script src="{% static 'reports/js/report_chart.js' %}"></script>
     </div>
 {% endblock main %}

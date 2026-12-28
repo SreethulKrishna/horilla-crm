@@ -14,11 +14,15 @@ import logging
 from django import forms
 
 from horilla.apps import apps
+from horilla.contrib.generics.forms.widgets import SELECT2_CLASS, HorillaSelect
 
 # First party imports (Horilla)
+from horilla.contrib.generics.related_fields import iter_related_fields
 from horilla.db import models
 from horilla.urls import reverse_lazy
+from horilla.utils.text import select_placeholder
 from horilla.utils.translation import gettext_lazy as _
+from horilla.views.generic import View
 
 logger = logging.getLogger(__name__)
 
@@ -28,10 +32,10 @@ def _condition_field_label(model_field, field_name):
 
 
 def _condition_select_attrs(field_name, row_id, data_placeholder=None):
-    placeholder = data_placeholder or f'Select {field_name.replace("_", " ").title()}'
+    # No data-placeholder: Select2 would treat the empty option as the placeholder
+    # and hide it, leaving no way to clear the row's selection.
     return {
-        "class": "js-example-basic-single headselect",
-        "data-placeholder": placeholder,
+        "class": SELECT2_CLASS,
         "id": f"id_{field_name}_{row_id}",
         "name": f"{field_name}_{row_id}",
     }
@@ -119,10 +123,12 @@ def add_condition_fields(form):
                     choices=form.condition_field_choices[field_name],
                     required=False,
                     label=_condition_field_label(model_field, field_name),
-                    widget=forms.Select(attrs=attrs),
+                    widget=HorillaSelect(attrs=attrs),
                 )
                 if existing_field:
                     form_field.initial = existing_field
+                if field_name in getattr(form, "hidden_fields", []):
+                    form_field.widget = forms.HiddenInput(attrs=attrs)
                 form.fields[field_name] = form_field
             elif field_name == "value":
                 pass
@@ -132,18 +138,16 @@ def add_condition_fields(form):
                 if field_name in form.condition_field_choices:
                     choices = form.condition_field_choices[field_name]
                     is_custom = False
-                    placeholder = f'Select {field_name.replace("_", " ").title()}'
+                    placeholder = select_placeholder(model_field.verbose_name)
                 else:
                     choices = [("", "---------")] + list(model_field.choices)
                     is_custom = True
-                    placeholder = _("Select %(field)s") % {
-                        "field": field_name.replace("_", " ").title()
-                    }
+                    placeholder = select_placeholder(model_field.verbose_name)
                 form_field = forms.ChoiceField(
                     choices=choices,
                     required=False,
                     label=_condition_field_label(model_field, field_name),
-                    widget=forms.Select(
+                    widget=HorillaSelect(
                         attrs=_condition_select_attrs(
                             field_name, row_id, data_placeholder=placeholder
                         )
@@ -151,6 +155,10 @@ def add_condition_fields(form):
                 )
                 if is_custom:
                     form_field.is_custom_field = True
+                if field_name in getattr(form, "hidden_fields", []):
+                    form_field.widget = forms.HiddenInput(
+                        attrs=_condition_select_attrs(field_name, row_id)
+                    )
                 form.fields[field_name] = form_field
             elif isinstance(model_field, models.ForeignKey):
                 related_model = model_field.related_model
@@ -167,22 +175,21 @@ def add_condition_fields(form):
                         str(e),
                     )
                 _attrs = {
-                    "class": "select2-pagination w-full",
                     "data-url": reverse_lazy(
                         "generics:model_select2",
                         kwargs={"app_label": app_label, "model_name": model_name_fk},
                     ),
-                    "data-placeholder": _("Select %(field)s")
-                    % {"field": model_field.verbose_name.title()},
+                    "data-placeholder": select_placeholder(model_field.verbose_name),
                     "data-field-name": field_name,
                     "data-form-class": f"{form.__module__}.{form.__class__.__name__}",
                     **_condition_select_attrs(field_name, row_id),
+                    "class": "select2-pagination w-full",
                 }
                 form_field = forms.ChoiceField(
                     choices=[("", "---------")] + initial_choices,
                     required=False,
                     label=_condition_field_label(model_field, field_name),
-                    widget=forms.Select(attrs=_attrs),
+                    widget=HorillaSelect(attrs=_attrs),
                 )
                 form_field.is_custom_field = True
                 form.fields[field_name] = form_field
@@ -263,37 +270,63 @@ def add_condition_fields(form):
         )
 
 
+def _get_content_type_field_name_from_view(request):
+    """Return the view's declared ``content_type_field`` name, if any."""
+    if not request:
+        return None
+    resolver_match = getattr(request, "resolver_match", None)
+    if not resolver_match or not resolver_match.func:
+        return None
+    view_class = getattr(resolver_match.func, "view_class", None)
+    if not view_class:
+        return None
+    return getattr(view_class, "content_type_field", None)
+
+
+def _get_content_type_field_name_from_model(form):
+    """Guess the content-type-field name from a ForeignKey to HorillaContentType.
+
+    Requires ``form.fields`` to already be built (i.e. after ``super().__init__()``);
+    returns ``None`` harmlessly if called earlier.
+    """
+    if not hasattr(form, "fields"):
+        return None
+    for field_name, field in form.fields.items():
+        if isinstance(field, forms.ModelChoiceField):
+            try:
+                model_field = form._meta.model._meta.get_field(field_name)
+                if (
+                    isinstance(model_field, models.ForeignKey)
+                    and model_field.remote_field.limit_choices_to
+                ):
+                    related_model = model_field.related_model
+                    if related_model and related_model.__name__ == "HorillaContentType":
+                        return field_name
+            except (models.FieldDoesNotExist, AttributeError):
+                continue
+    return None
+
+
+def get_content_type_field_name(form):
+    """Resolve the name of the field that selects the condition builder's target model.
+
+    Checks the view's declared ``content_type_field`` first (works for any field
+    name, e.g. ``model``, ``module``, ``content_type``), then falls back to
+    auto-detecting a ForeignKey to ``HorillaContentType`` on the form's model.
+    """
+    content_type_field_name = _get_content_type_field_name_from_view(
+        getattr(form, "request", None)
+    )
+    if not content_type_field_name:
+        content_type_field_name = _get_content_type_field_name_from_model(form)
+    return content_type_field_name
+
+
 def add_generic_htmx_to_field(form):
     """Add HTMX attributes to ForeignKey fields used as content_type_field for condition fields."""
     if not form.condition_fields:
         return
-    content_type_field_name = None
-    if getattr(form, "request", None) and form.request:
-        view = getattr(form.request, "resolver_match", None)
-        if view and view.func:
-            view_instance = getattr(view.func, "view_class", None)
-            if view_instance:
-                content_type_field_name = getattr(
-                    view_instance, "content_type_field", None
-                )
-    if not content_type_field_name:
-        for field_name, field in form.fields.items():
-            if isinstance(field, forms.ModelChoiceField):
-                try:
-                    model_field = form._meta.model._meta.get_field(field_name)
-                    if (
-                        isinstance(model_field, models.ForeignKey)
-                        and model_field.remote_field.limit_choices_to
-                    ):
-                        related_model = model_field.related_model
-                        if (
-                            related_model
-                            and related_model.__name__ == "HorillaContentType"
-                        ):
-                            content_type_field_name = field_name
-                            break
-                except (models.FieldDoesNotExist, AttributeError):
-                    continue
+    content_type_field_name = get_content_type_field_name(form)
     if not content_type_field_name or content_type_field_name not in form.fields:
         return
     row_id = getattr(form, "row_id", "0")
@@ -338,6 +371,12 @@ def add_generic_htmx_to_field(form):
         f'"row_id": "{row_id}"',
         f'"field_name_pattern": "{field_name_pattern}"',
     ]
+    condition_model = getattr(form, "condition_model", None)
+    if condition_model:
+        condition_model_str = (
+            f"{condition_model._meta.app_label}.{condition_model._meta.model_name}"
+        )
+        hx_vals_parts.append(f'"condition_model": "{condition_model_str}"')
     if hasattr(form.__class__, "htmx_field_filter"):
         filter_config = form.__class__.htmx_field_filter
         if filter_config.get("only_text_fields"):
@@ -381,12 +420,16 @@ def get_model_name_from_request_or_instance(form, kwargs):
         if "initial" in kwargs and "model_name" in kwargs["initial"]:
             model_name = kwargs["initial"]["model_name"]
         else:
-            model_name = (
-                request.GET.get("model_name")
-                or request.POST.get("model_name")
-                or request.GET.get("model")
-                or (request.POST.get("model") if hasattr(request, "POST") else None)
-            )
+            content_type_field_name = _get_content_type_field_name_from_view(request)
+            param_names = ["model_name", "model"]
+            if content_type_field_name and content_type_field_name not in param_names:
+                param_names.append(content_type_field_name)
+            for param_name in param_names:
+                model_name = request.GET.get(param_name) or (
+                    request.POST.get(param_name) if hasattr(request, "POST") else None
+                )
+                if model_name:
+                    break
             if model_name and model_name.isdigit():
                 try:
                     from horilla.contrib.core.models import HorillaContentType
@@ -399,7 +442,8 @@ def get_model_name_from_request_or_instance(form, kwargs):
         if hasattr(instance_obj, "model") and hasattr(instance_obj.model, "model"):
             model_name = instance_obj.model.model
         elif hasattr(instance_obj, "rule") and hasattr(instance_obj.rule, "module"):
-            model_name = instance_obj.rule.module
+            model_name = getattr(instance_obj.rule.module, "model", None)
+
         elif hasattr(instance_obj, "module"):
             module = getattr(instance_obj, "module", None)
             if module and hasattr(module, "model"):
@@ -407,6 +451,310 @@ def get_model_name_from_request_or_instance(form, kwargs):
             elif isinstance(module, str):
                 model_name = module
     return model_name
+
+
+# --- Condition-field extension registry ---------------------------------
+#
+# Lets optional apps contribute "synthetic" condition fields — ones that
+# aren't real model columns (e.g. the custom_fields app's user-defined
+# fields) — to condition builders and rule engines (e.g. assignment rules)
+# without this core/generics module importing those apps by name.
+#
+# An extension implements:
+#   owns(field_name) -> bool
+#   get_choices(model) -> list[(value, label)]
+#   get_label(field_name) -> str | None
+#   get_value(field_name, instance) -> str | None
+#       (None means "can't resolve, treat as no match"; "" means "no value")
+#   get_widget_info(field_name) -> dict | None
+#       Value-widget/operator metadata for condition_widget.py, so a
+#       synthetic field renders something better than a plain text input.
+#       {"widget": "text" | "textarea" | "number" | "select" | "multiselect",
+#        "choices": [(value, label), ...],  # required for select/multiselect
+#        "operator_type": a key into horilla.contrib.generics.filters.OPERATOR_CHOICES}
+#       None means "no widget-specific info, fall back to a text input".
+#
+# Apps register their extension from an auto-imported module, e.g.
+# field_management/extensions/custom_fields_condition_field.py.
+
+_condition_field_extensions = []
+
+
+class ConditionFieldProvider(View):
+    """
+    Extension seam for condition fields that aren't model columns.
+
+    Apps override these methods with an ``_inherit_view`` extension (resolved
+    through :func:`get_condition_field_provider`, the same late-binding
+    pattern as ``ExtraFieldsProvider``). The defaults mean "owns no field".
+    Never dispatched via ``as_view()``. Implements the same interface as a
+    registered extension (see the notes above), plus:
+
+      build_condition_q(model, field_name, operator, value) -> Q | None
+          Filter for queryset-based condition engines (None: can't express it).
+      evaluate_condition(field_name, instance, operator, value) -> bool | None
+          Own the comparison for ``field_name`` (None: use the default text
+          comparison of the resolved value).
+    """
+
+    def owns(self, field_name):
+        """Return True when this provider supplies ``field_name``."""
+        return False
+
+    def get_choices(self, model):
+        """Return extra ``(value, label)`` condition fields for ``model``."""
+        return []
+
+    def get_label(self, field_name):
+        """Return the display label for ``field_name``, or None."""
+        return None
+
+    def get_value(self, field_name, instance):
+        """Return ``field_name``'s value on ``instance`` as text, or None."""
+        return None
+
+    def get_widget_info(self, field_name):
+        """Return value-widget / operator metadata for ``field_name``, or None."""
+        return None
+
+    def build_condition_q(self, model, field_name, operator, value):
+        """Return a ``Q`` for a condition on ``field_name``, or None."""
+        return None
+
+    def evaluate_condition(self, field_name, instance, operator, value):
+        """Return True/False for a condition on ``instance``, or None to use the default text comparison."""
+        return None
+
+
+def get_condition_field_provider():
+    """Return a ConditionFieldProvider with ``_inherit_view`` extensions applied."""
+    from horilla.extension.view.resolve import resolve_view_class
+
+    return resolve_view_class(ConditionFieldProvider)()
+
+
+def _condition_field_sources():
+    """Registered extensions followed by the (extendable) provider."""
+    return [*_condition_field_extensions, get_condition_field_provider()]
+
+
+def register_condition_field_extension(extension):
+    """Register a synthetic condition-field provider (see module docstring above)."""
+    if extension not in _condition_field_extensions:
+        _condition_field_extensions.append(extension)
+
+
+def get_condition_field_extension(field_name):
+    """Return the registered extension that owns ``field_name``, or None."""
+    for extension in _condition_field_sources():
+        try:
+            if extension.owns(field_name):
+                return extension
+        except Exception as e:
+            logger.error(
+                "Error checking condition-field extension %s for %s: %s",
+                extension,
+                field_name,
+                str(e),
+                exc_info=True,
+            )
+    return None
+
+
+def get_condition_field_label(field_name):
+    """Return the display label a registered extension gives ``field_name``, or None."""
+    extension = get_condition_field_extension(field_name)
+    if not extension:
+        return None
+    try:
+        return extension.get_label(field_name)
+    except Exception as e:
+        logger.error(
+            "Error getting condition-field label from %s for %s: %s",
+            extension,
+            field_name,
+            str(e),
+            exc_info=True,
+        )
+        return None
+
+
+def evaluate_extension_condition(field_name, instance, operator, value, compare):
+    """
+    Evaluate a condition on a field contributed by a registered extension.
+
+    ``compare(operator, left, right)`` is the caller's own string comparator,
+    so each rule engine keeps its operator semantics. Returns ``(handled,
+    result)``; ``handled`` is False when no extension owns ``field_name``.
+    """
+    extension = get_condition_field_extension(field_name)
+    if not extension:
+        return False, None
+    result = get_extension_condition_result(field_name, instance, operator, value)
+    if result is not None:
+        return True, result
+    resolved = get_condition_field_value(field_name, instance)
+    if resolved is None:
+        return True, False
+    return True, bool(
+        compare(operator, str(resolved), "" if value is None else str(value))
+    )
+
+
+def get_extension_condition_result(field_name, instance, operator, value):
+    """
+    Return True/False when a registered extension evaluates the condition
+    itself, or None to fall back to the caller's own comparison.
+    """
+    extension = get_condition_field_extension(field_name)
+    evaluator = getattr(extension, "evaluate_condition", None)
+    if evaluator is None:
+        return None
+    try:
+        return evaluator(field_name, instance, operator, value)
+    except Exception as e:
+        logger.error(
+            "Error evaluating condition with %s for %s: %s",
+            extension,
+            field_name,
+            str(e),
+            exc_info=True,
+        )
+        return False
+
+
+def get_extension_condition_q(model, field_name, operator, value):
+    """
+    Return a ``Q`` for a condition on a registered extension's field, or None.
+
+    None means no extension owns ``field_name`` (or it can't express the
+    operator), so the caller should filter on the model column as usual.
+    """
+    extension = get_condition_field_extension(field_name)
+    builder = getattr(extension, "build_condition_q", None)
+    if builder is None:
+        return None
+    try:
+        return builder(model, field_name, operator, value)
+    except Exception as e:
+        logger.error(
+            "Error building condition filter from %s for %s: %s",
+            extension,
+            field_name,
+            str(e),
+            exc_info=True,
+        )
+        return None
+
+
+def get_extension_field_choices_for_model_name(model_name):
+    """Extension (value, label) field pairs for the model named ``model_name``."""
+    if not model_name:
+        return []
+    for app_config in apps.get_app_configs():
+        try:
+            model = apps.get_model(app_config.label, str(model_name).lower())
+        except (LookupError, ValueError):
+            continue
+        return get_extension_field_choices(model)
+    return []
+
+
+def get_condition_field_value(field_name, instance):
+    """Return the resolved value a registered extension gives ``field_name`` on ``instance``, or None."""
+    extension = get_condition_field_extension(field_name)
+    if not extension:
+        return None
+    try:
+        return extension.get_value(field_name, instance)
+    except Exception as e:
+        logger.error(
+            "Error getting condition-field value from %s for %s: %s",
+            extension,
+            field_name,
+            str(e),
+            exc_info=True,
+        )
+        return None
+
+
+def get_condition_field_widget_info(field_name):
+    """Return the value-widget/operator metadata a registered extension gives ``field_name``, or None."""
+    extension = get_condition_field_extension(field_name)
+    if not extension:
+        return None
+    try:
+        return extension.get_widget_info(field_name)
+    except Exception as e:
+        logger.error(
+            "Error getting condition-field widget info from %s for %s: %s",
+            extension,
+            field_name,
+            str(e),
+            exc_info=True,
+        )
+        return None
+
+
+def get_extension_field_choices(model):
+    """Collect extra (choice_value, label) pairs from every registered extension."""
+    choices = []
+    for extension in _condition_field_sources():
+        try:
+            choices.extend(extension.get_choices(model))
+        except Exception as e:
+            logger.error(
+                "Error getting condition-field choices from %s for %s: %s",
+                extension,
+                model,
+                str(e),
+                exc_info=True,
+            )
+    return choices
+
+
+_get_extension_field_choices = get_extension_field_choices
+
+
+# Fields never offered in condition field dropdowns
+CONDITION_EXCLUDED_FIELDS = frozenset(
+    {
+        "id",
+        "pk",
+        "company",
+        "additional_info",
+        "password",
+        "last_login",
+        "date_joined",
+        "groups",
+        "user_permissions",
+        "is_staff",
+    }
+)
+
+# Non-editable audit fields that are still valid in conditions
+AUDIT_FIELDS = ("created_at", "updated_at", "created_by", "updated_by")
+
+
+def get_condition_model_fields(model, exclude=CONDITION_EXCLUDED_FIELDS):
+    """Forward fields of ``model`` usable in conditions (no reverse relations, no excluded, editable or audit)."""
+    return [
+        field
+        for field in list(model._meta.fields) + list(model._meta.many_to_many)
+        if field.name not in exclude
+        and (getattr(field, "editable", True) or field.name in AUDIT_FIELDS)
+    ]
+
+
+def _get_related_field_choices(model, exclude=CONDITION_EXCLUDED_FIELDS):
+    """``(path, label)`` choices for the registered fields behind each relation
+    usable in conditions, e.g. ``owner__department`` -> "Owner - Department"."""
+    allowed_relations = {field.name for field in get_condition_model_fields(model)}
+    return [
+        (path, f"{relation.verbose_name} - {field.verbose_name}")
+        for path, relation, field in iter_related_fields(model)
+        if relation.name in allowed_relations and field.name not in exclude
+    ]
 
 
 def get_model_field_choices(form, model_name):
@@ -425,24 +773,14 @@ def get_model_field_choices(form, model_name):
             except (LookupError, ValueError):
                 continue
         if model:
-            skip = {
-                "id",
-                "pk",
-                "created_at",
-                "updated_at",
-                "created_by",
-                "updated_by",
-                "company",
-                "additional_info",
-            }
-            for field in list(model._meta.fields) + list(model._meta.many_to_many):
-                if field.name in skip or not getattr(field, "editable", True):
-                    continue
+            for field in get_condition_model_fields(model):
                 verbose_name = (
                     getattr(field, "verbose_name", None)
                     or field.name.replace("_", " ").title()
                 )
                 field_choices.append((field.name, verbose_name))
+            field_choices.extend(_get_related_field_choices(model))
+            field_choices.extend(_get_extension_field_choices(model))
     except Exception as e:
         logger.error("Error fetching model %s: %s", model_name, str(e), exc_info=True)
     return field_choices
@@ -542,7 +880,7 @@ def extract_condition_rows(form):
         f"{f}_0" in form.data for f in form.condition_fields
     ):
         row_ids.add("0")
-    for row_id in sorted(row_ids, key=lambda x: int(x)):
+    for row_id in sorted(row_ids, key=int):
         row_data = {}
         has_required_data = True
         for field_name in form.condition_fields:
@@ -605,6 +943,28 @@ def clean_condition_fields(form, cleaned_data):
                 _("Operator is required when a field is selected."),
             )
 
+        # The reverse: an operator or value without a field would be dropped
+        # silently on save, so reject it.
+        orphan_row = False
+        orphan_ids = set()
+        for key in form.data.keys():
+            for prefix in ("operator_", "value_", "value_start_", "value_end_"):
+                if key.startswith(prefix) and key[len(prefix) :].isdigit():
+                    orphan_ids.add(key[len(prefix) :])
+        for row_id in orphan_ids:
+            if form.data.get(f"field_{row_id}", "").strip():
+                continue
+            if any(
+                form.data.get(f"{prefix}{row_id}", "").strip()
+                for prefix in ("operator_", "value_", "value_start_", "value_end_")
+            ):
+                orphan_row = True
+        if orphan_row:
+            form.add_error(
+                None,
+                _("Field is required when an operator or value is given."),
+            )
+
     # Validate submitted "field" values are actual model fields (whitelist check)
     if "field" in form.condition_fields:
         model_name = (
@@ -646,7 +1006,20 @@ def clean_condition_fields(form, cleaned_data):
 
     # Validate that value is provided when field and operator are both set,
     # unless the operator doesn't require a value (e.g. isnull/isnotnull)
-    _NO_VALUE_OPERATORS = {"isnull", "isnotnull", "is_empty", "is_not_empty"}
+    _NO_VALUE_OPERATORS = {
+        "isnull",
+        "isnotnull",
+        "is_empty",
+        "is_not_empty",
+        "today",
+        "yesterday",
+        "this_week",
+        "this_month",
+        "this_year",
+        "this_fiscal_period",
+        "this_fiscal_quarter",
+        "this_fiscal_year",
+    }
     if "field" in form.condition_fields and "value" in form.condition_fields:
         missing_value = False
         seen_row_ids = set()
@@ -659,6 +1032,11 @@ def clean_condition_fields(form, cleaned_data):
                 field_val = form.data.get(f"field_{row_id}", "").strip()
                 operator_val = form.data.get(f"operator_{row_id}", "").strip()
                 value_val = form.data.get(f"value_{row_id}", "").strip()
+                if operator_val == "between" and not value_val:
+                    value_val = (
+                        form.data.get(f"value_start_{row_id}", "").strip()
+                        or form.data.get(f"value_end_{row_id}", "").strip()
+                    )
                 if (
                     field_val
                     and operator_val
@@ -676,6 +1054,11 @@ def clean_condition_fields(form, cleaned_data):
                 if field_val:
                     operator_val = form.data.get(op_key, "").strip()
                     value_val = form.data.get(val_key, "").strip()
+                    if operator_val == "between" and not value_val:
+                        value_val = (
+                            form.data.get("value_start_0", "").strip()
+                            or form.data.get("value_end_0", "").strip()
+                        )
                     if (
                         operator_val
                         and operator_val not in _NO_VALUE_OPERATORS

@@ -76,6 +76,31 @@ urlpatterns = [
         views.GlobalEventKanbanView.as_view(),
         name="global_event_kanban",
     ),
+    path(
+        "activity-chart-tabbed-view/",
+        views.AllActivityChartTabbedView.as_view(),
+        name="activity_chart_tabbed_view",
+    ),
+    path(
+        "global-task-chart/",
+        views.GlobalTaskChartView.as_view(),
+        name="global_task_chart",
+    ),
+    path(
+        "global-meeting-chart/",
+        views.GlobalMeetingChartView.as_view(),
+        name="global_meeting_chart",
+    ),
+    path(
+        "global-call-chart/",
+        views.GlobalCallChartView.as_view(),
+        name="global_call_chart",
+    ),
+    path(
+        "global-event-chart/",
+        views.GlobalEventChartView.as_view(),
+        name="global_event_chart",
+    ),
     path("task-create-form/", views.TaskCreateForm.as_view(), name="task_create_form"),
     path(
         "task-update-form/<int:pk>/",
@@ -163,6 +188,11 @@ urlpatterns = [
         name="activity_details_tab",
     ),
     path(
+        "activity-related-to-tab/<int:pk>/",
+        views.ActivityRelatedToTab.as_view(),
+        name="activity_related_to_tab",
+    ),
+    path(
         "activity-detail-view-tabs/",
         views.ActivityDetailViewTabView.as_view(),
         name="activity_detail_view_tabs",
@@ -191,5 +221,10 @@ urlpatterns = [
         "meeting/remove-email/",
         views.MeetingRemoveEmailView.as_view(),
         name="meeting_remove_email",
+    ),
+    path(
+        "meeting/email-suggestions/",
+        views.MeetingEmailSuggestionsView.as_view(),
+        name="meeting_email_suggestions",
     ),
 ]

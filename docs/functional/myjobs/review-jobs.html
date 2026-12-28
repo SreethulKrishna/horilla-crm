@@ -1,0 +1,297 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light">
+    <head>
+        <meta charset="utf-8">
+        <meta name="viewport" content="width=device-width, initial-scale=1">
+        <title>Review Jobs | Horilla CRM</title>
+        <meta
+            name="description"
+            content="Functional guide to Review Jobs in Horilla CRM: the pending list, the Review Job dialog and Field Review."
+        >
+        <link rel="stylesheet" href="../assets/style.css">
+    </head>
+    <body>
+        <div class="page">
+            <header class="doc-header">
+                <nav class="breadcrumbs" aria-label="Breadcrumb">
+                    <a href="../index.html">Horilla CRM Functional Docs</a>
+                    <span aria-hidden="true">/</span>
+                    <span>My Jobs</span>
+                    <span aria-hidden="true">/</span>
+                    <span aria-current="page">Review Jobs</span>
+                </nav>
+                <p class="eyebrow">My Jobs</p>
+                <h1>Review Jobs</h1>
+                <p class="lead">
+                    Work the field reviews waiting on you, approve or reject each field, and see a record return after
+                    it is resubmitted.
+                </p>
+            </header>
+
+            <main>
+                <section id="overview">
+                    <h2>Overview</h2>
+                    <p>
+                        Go to <strong>My Jobs &rarr; Review Jobs</strong>. The page title is <strong>My Review
+                            Jobs</strong>. It lists the pending review jobs assigned to the signed-in user. A user with
+                        the view or change permission on Review Job sees every pending job of the company and can open
+                        it. A user with the view own permission on Review Job also sees the reviews of the
+                        records they own, each review once, unless they are one of its approvers.
+                    </p>
+                    <p>
+                        The page has two tabs: <strong>Review Jobs</strong> for the jobs still waiting, and
+                        <strong>Review History</strong> for the reviews that are finished.
+                    </p>
+                    <p>
+                        The review jobs assigned to you also appear in a <strong>Pending Reviews</strong> table on
+                        <strong>My Dashboard</strong> on the Home page, with the same <strong>Review</strong> action. It
+                        is left out when nothing is waiting.
+                    </p>
+                    <p>
+                        Creating a process, opening its detail and adding rules are set up under <a
+                            href="../settings/review-process.html"
+                        >Settings &rarr; Process Builder &rarr; Review Process</a>.
+                    </p>
+                </section>
+
+                <section id="review-jobs">
+                    <h2>Review Jobs</h2>
+                    <p>
+                        Each row is a record held for field review. The list only shows jobs that are still pending and
+                        assigned to you.
+                    </p>
+                    <div class="table-wrap">
+                        <table>
+                            <thead>
+                                <tr>
+                                    <th>Column</th>
+                                    <th>Contents</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                <tr>
+                                    <td>Review Process</td>
+                                    <td>The process that caught the record.</td>
+                                </tr>
+                                <tr>
+                                    <td>Record</td>
+                                    <td>The record waiting for review.</td>
+                                </tr>
+                                <tr>
+                                    <td>Status</td>
+                                    <td>Pending while the job is still open.</td>
+                                </tr>
+                                <tr>
+                                    <td>Approvers</td>
+                                    <td>
+                                        Everyone assigned to review this record. A row can list more than one person.
+                                    </td>
+                                </tr>
+                                <tr>
+                                    <td>Actions</td>
+                                    <td><strong>Review</strong> opens the Review Job dialog.</td>
+                                </tr>
+                            </tbody>
+                        </table>
+                    </div>
+                    <figure>
+                        <img
+                            src="../assets/shots/guide-review-jobs.png"
+                            alt="My Review Jobs with pending records, approvers and a Review action"
+                            loading="lazy"
+                        >
+                        <figcaption>Review Jobs. Pending records for the signed-in approver.</figcaption>
+                    </figure>
+                </section>
+
+                <section id="review-job-page">
+                    <h2>Review Job Page</h2>
+                    <p>
+                        Click the first column of a row (the review process) to open the job in a full page. The
+                        header names the record, shows its status, the approvers, the progress and the number of
+                        fields reviewed, and, with more than one approver, a line such as <strong>1 / 2
+                            approved</strong>. The page has two tabs.
+                    </p>
+                    <div class="table-wrap">
+                        <table>
+                            <thead>
+                                <tr>
+                                    <th>Tab</th>
+                                    <th>Contents</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                <tr>
+                                    <td>Details</td>
+                                    <td>
+                                        The fields of the record. A field under review shows its status
+                                        (<strong>Pending</strong>, <strong>Approved</strong> or <strong>Rejected</strong>)
+                                        and a review icon while the job is pending. A field that was edited after it was
+                                        reviewed and waits for a new decision shows its <strong>Previous value</strong>.
+                                    </td>
+                                </tr>
+                                <tr>
+                                    <td>Decision Timeline</td>
+                                    <td>
+                                        Every decision, edit and resubmission of the review, newest first, with the
+                                        reviewer, the field, the decision, the comment and the date. A decision that was
+                                        made on a value that has since been replaced stays in the list and says so.
+                                    </td>
+                                </tr>
+                            </tbody>
+                        </table>
+                    </div>
+                    <p>
+                        An approver decides on a field from the page with the same <strong>Field Review</strong> form
+                        described below. The page opens for an approver of the job, for the owners of the record and for
+                        users with the Review Job permission.
+                    </p>
+                </section>
+                <section id="review-history">
+                    <h2>Review History</h2>
+                    <p>
+                        The <strong>Review History</strong> tab lists reviews where every approver has approved. A
+                        review appears once, however many approvers it had. A user with the Review Job permission sees
+                        every approved review of the company; anyone else sees their own. Click the first column to open
+                        the page and its Decision Timeline.
+                    </p>
+                    <p>
+                        A user with the delete permission on Review Job can delete a history row. Deleting it removes
+                        the review for every approver, and pending jobs are never touched.
+                    </p>
+                </section>
+                <section id="review-job">
+                    <h2>Review Job</h2>
+                    <p>
+                        On a pending job, click <strong>Review</strong>. The dialog title is <strong>Review
+                            Job</strong>. It names the <strong>Process</strong> and the <strong>Record</strong>.
+                    </p>
+                    <p>
+                        When more than one approver is assigned, a line under the title shows how many have finished,
+                        for example <strong>1 / 2 approved</strong>.
+                    </p>
+                    <figure>
+                        <img
+                            src="../assets/shots/guide-review-job.png"
+                            alt="Review Job dialog with record details and fields still pending"
+                            loading="lazy"
+                        >
+                        <figcaption>
+                            Review Job. Record details, then each field still waiting for a decision.
+                        </figcaption>
+                    </figure>
+                    <div class="table-wrap">
+                        <table>
+                            <thead>
+                                <tr>
+                                    <th>Section</th>
+                                    <th>Contents</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                <tr>
+                                    <td>Record Details</td>
+                                    <td>
+                                        A short set of fields from the record, such as email, amount and close date.
+                                    </td>
+                                </tr>
+                                <tr>
+                                    <td>Fields To Review</td>
+                                    <td>
+                                        Each field that the process requires. The row shows the current value, a status
+                                        of <strong>Pending</strong>, <strong>Approved</strong> or <strong
+                                        >Rejected</strong>, and a comment icon.
+                                    </td>
+                                </tr>
+                            </tbody>
+                        </table>
+                    </div>
+                </section>
+
+                <section id="field-review">
+                    <h2>Field Review</h2>
+                    <p>
+                        Click the comment icon on a field. The form title is <strong>Field Review</strong>. It shows the
+                        field name and its current value.
+                    </p>
+                    <figure>
+                        <img
+                            src="../assets/shots/guide-review-field.png"
+                            alt="Field Review form for Amount with a comment and Reject and Approve buttons"
+                            loading="lazy"
+                        >
+                        <figcaption>Field Review. Add a reason, then reject or approve that field.</figcaption>
+                    </figure>
+                    <div class="table-wrap">
+                        <table>
+                            <thead>
+                                <tr>
+                                    <th>Field</th>
+                                    <th>Description</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                <tr>
+                                    <td>Comment</td>
+                                    <td>
+                                        Optional reason for this field. Placeholder: Add reason for this field decision.
+                                    </td>
+                                </tr>
+                                <tr>
+                                    <td>Reject</td>
+                                    <td>Marks this field rejected.</td>
+                                </tr>
+                                <tr>
+                                    <td>Approve</td>
+                                    <td>Marks this field approved.</td>
+                                </tr>
+                            </tbody>
+                        </table>
+                    </div>
+                    <p>
+                        Each field is decided on its own. The job stays on <strong>My Review Jobs</strong> until the
+                        required approvals are in.
+                    </p>
+                </section>
+
+                <section id="approval-rejection-resubmission">
+                    <h2>Approval, Rejection and Resubmission</h2>
+
+                    <h3 id="approved">Approved</h3>
+                    <p>
+                        Once every reviewed field is approved, the record appears in the module's main list view, for
+                        example the Leads list. The owner is notified if <strong>Notify on Approval</strong> is enabled
+                        on the process.
+                    </p>
+
+                    <h3 id="rejected">Rejected</h3>
+                    <p>
+                        A rejected record does not appear in the list view. The owner is notified if <strong>Notify on
+                            Rejection</strong> is enabled, and can correct the data and resubmit the record for review.
+                    </p>
+
+                    <h3 id="resubmission">Resubmission</h3>
+                    <p>
+                        On a rejected field, an approver, a user with the change permission on Review Job, or the record owner
+                        with the change own permission can click the <strong>Edit rejected field</strong> icon on the Details tab,
+                        edit the value in the <strong>New value</strong> box and click <strong>Resubmit</strong>. That
+                        field returns to <strong>Pending</strong> for every approver, the rejection stays in the
+                        Decision Timeline as a decision on the previous value, and the approvers see the <strong>Previous
+                            value</strong>. The approver is notified if <strong>Notify on Resubmission</strong> is
+                        enabled.
+                    </p>
+                    <h3 id="edited-fields">Edited fields</h3>
+                    <p>
+                        When a reviewed field of the record is edited while the review is open, the decisions on the old
+                        value no longer stand: the field goes back to <strong>Pending</strong> for every approver who
+                        had decided it, the edit is added to the Decision Timeline and the approvers are notified.
+                    </p>
+                </section>
+            </main>
+
+            <footer class="doc-footer">
+                <span>Horilla CRM – Functional Documentation</span>
+            </footer>
+        </div>
+    </body>
+</html>

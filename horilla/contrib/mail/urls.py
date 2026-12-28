@@ -58,11 +58,6 @@ urlpatterns = [
         views.HorillaMailFormView.as_view(),
         name="send_mail_draft_view",
     ),
-    path(
-        "field-selection/",
-        views.HorillaMailFieldSelectionView.as_view(),
-        name="field_selection",
-    ),
     path("preview-mail/", views.HorillaMailPreviewView.as_view(), name="preview_mail"),
     path(
         "sent-preview-mail/<int:pk>/",
@@ -187,6 +182,11 @@ urlpatterns = [
         name="outlook_refresh_token",
     ),
     path(
+        "mail-display-name-field/",
+        views.MailDisplayNameFieldView.as_view(),
+        name="mail_display_name_field",
+    ),
+    path(
         "incoming-mail-server/",
         views.IncomingMailServerView.as_view(),
         name="incoming_mail_server_view",
@@ -215,5 +215,83 @@ urlpatterns = [
         "incoming-mail-server/select-type/",
         views.IncomingMailServerTypeSelectionView.as_view(),
         name="incoming_mail_server_type_selection",
+    ),
+    path(
+        "mail-config-detail/<int:pk>/",
+        views.MailConfigDetailView.as_view(),
+        name="mail_config_detail_view",
+    ),
+    # mail history urls
+    path(
+        "mail-history/",
+        views.MailHistoryView.as_view(),
+        name="mail_history_view",
+    ),
+    path(
+        "mail-history-navbar/",
+        views.MailHistoryNavbar.as_view(),
+        name="mail_history_navbar_view",
+    ),
+    path(
+        "mail-history-list/",
+        views.MailHistoryListView.as_view(),
+        name="mail_history_list_view",
+    ),
+    # inbox urls
+    path(
+        "inbox-view/",
+        views.InboxView.as_view(),
+        name="inbox_view",
+    ),
+    path(
+        "inbox-navbar/",
+        views.InboxNavbar.as_view(),
+        name="inbox_navbar_view",
+    ),
+    path(
+        "inbox-list/",
+        views.InboxListView.as_view(),
+        name="inbox_list_view",
+    ),
+    path(
+        "inbox-run-action/<int:pk>/<str:key>/",
+        views.InboxRunActionView.as_view(),
+        name="inbox_run_action_view",
+    ),
+    path(
+        "inbox-preview/<int:pk>/",
+        views.InboxPreviewView.as_view(),
+        name="inbox_preview_view",
+    ),
+    path(
+        "inbox-delete/<int:pk>/",
+        views.InboxDeleteView.as_view(),
+        name="inbox_delete_view",
+    ),
+    # Scheduled exports
+    path(
+        "schedule-modal/",
+        views.ExportScheduleModalView.as_view(),
+        name="schedule_modal",
+    ),
+    path(
+        "schedule-create/",
+        views.ExportScheduleCreateView.as_view(),
+        name="schedule_create",
+    ),
+    path(
+        "schedule-export-list/",
+        views.ScheduleExportListView.as_view(),
+        name="schedule_export_list",
+    ),
+    path(
+        "schedule-export-delete/<int:pk>/",
+        views.ScheduleExportDeleteView.as_view(),
+        name="schedule_export_delete",
+    ),
+    path(
+        "schedule-export-detail-view/<int:pk>/",
+        views.ScheduleExportDetailView.as_view(),
+        name="schedule_export_detail_view",
     ),
 ]

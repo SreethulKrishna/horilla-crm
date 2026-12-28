@@ -1,5 +1,3 @@
-{% load static i18n horilla_tags %}
-
 {% get_user_model_meta as user_meta %}
 <form
     hx-post="{% url 'leads:convert_lead' pk=lead.pk %}?{{request.GET.urlencode}}"
@@ -8,26 +6,10 @@
 >
     {% csrf_token %}
     <div id="sec1" class="sec1">
-        <div class="flex justify-between items-center p-5 pb-0">
-            <h2 class="text-lg font-semibold">{% trans 'Lead Conversion' %}</h2>
-            <button
-                type="button"
-                onclick="closeContentModal()"
-                class="text-gray-500 hover:text-red-500 text-xl cursor-pointer"
-            >
-                <img src="{% static 'assets/icons/close.svg' %}" alt="{% trans 'Close' %}">
-            </button>
-        </div>
-
         <div class="p-5">
-            {% if form.non_field_errors %}
-                <div class="bg-red-50 text-red-500 px-4 py-3 rounded-lg text-sm mb-4">
-                    {% for error in form.non_field_errors %}
-                        {{ error }}<br>
-                    {% endfor %}
-                </div>
-            {% endif %}
-            <h3 class="text-sm text-color-600 mb-2 font-semibold">{% trans 'Account' %}</h3>
+            {% modal_header _('Lead Conversion') on_close="closeContentModal()" %}
+            {% error_box form.non_field_errors size="sm" %}
+            <h3 class="text-sm text-color-600 mb-2 font-semibold">{% trans "Account" %}</h3>
             <div class="radio-group flex gap-6 mb-3">
                 <label class="flex items-center gap-2">
                     <input
@@ -44,7 +26,7 @@
                         hx-include="#id_existing_account"
                     >
                     <span class="custom-radio"></span>
-                    <span>{% trans 'Create New' %}</span>
+                    <span>{% trans "Create New" %}</span>
                 </label>
                 <label class="flex items-center gap-2">
                     <input
@@ -61,14 +43,14 @@
                         hx-include="#id_existing_account"
                     >
                     <span class="custom-radio"></span>
-                    <span>{% trans 'Select Existing' %}</span>
+                    <span>{% trans "Select Existing" %}</span>
                 </label>
             </div>
             <div id="account-field">
                 {% include 'lead_convert_account.html' %}
             </div>
 
-            <h3 class="text-sm text-color-600 mb-2 font-semibold">{% trans 'Contact' %}</h3>
+            <h3 class="text-sm text-color-600 mb-2 font-semibold">{% trans "Contact" %}</h3>
             <div class="radio-group flex gap-6 mb-3">
                 <label class="flex items-center gap-2">
                     <input
@@ -84,7 +66,7 @@
                         hx-swap="innerHTML"
                     >
                     <span class="custom-radio"></span>
-                    <span>{% trans 'Create New' %}</span>
+                    <span>{% trans "Create New" %}</span>
                 </label>
                 <label class="flex items-center gap-2">
                     <input
@@ -100,14 +82,14 @@
                         hx-swap="innerHTML"
                     >
                     <span class="custom-radio"></span>
-                    <span>{% trans 'Select Existing' %}</span>
+                    <span>{% trans "Select Existing" %}</span>
                 </label>
             </div>
             <div id="contact-field">
                 {% include 'lead_convert_contact.html' %}
             </div>
 
-            <h3 class="text-sm text-color-600 mb-2 font-semibold">{% trans 'Opportunity' %}</h3>
+            <h3 class="text-sm text-color-600 mb-2 font-semibold">{% trans "Opportunity" %}</h3>
             <div id="opportunity_action_button" class="radio-group flex gap-6 mb-3">
                 <label class="flex items-center gap-2">
                     <input
@@ -123,7 +105,7 @@
                         hx-swap="innerHTML"
                     >
                     <span class="custom-radio"></span>
-                    <span>{% trans 'Create New' %}</span>
+                    <span>{% trans "Create New" %}</span>
                 </label>
                 <label class="flex items-center gap-2">
                     <input
@@ -142,7 +124,7 @@
                         {% endif %}
                     >
                     <span class="custom-radio"></span>
-                    <span>{% trans 'Select Existing' %}</span>
+                    <span>{% trans "Select Existing" %}</span>
                 </label>
             </div>
             <div id="opportunity-field">
@@ -150,12 +132,12 @@
             </div>
 
             <div class="flex flex-col mb-3">
-                <label for="" class="text-xs text-color-600 mb-2"> {% trans 'Owner' %}</label>
+                <label for="" class="text-xs font-semibold text-color-600 mb-2"> {% trans "Owner" %}</label>
                 <select
                     name="owner"
                     class="select2-pagination w-full text-sm"
-                    data-url="{% url 'generics:model_select2' app_label=user_meta.app_label  model_name=user_meta.model_class_name %}"
-                    data-placeholder="Select owner"
+                    data-url="{% url 'generics:model_select2' app_label=user_meta.app_label  model_name=user_meta.model_class_name %}?form_class=horilla_crm.leads.forms.LeadConversionForm"
+                    data-placeholder="{% trans 'Select Owner' %}"
                     data-field-name="owner"
                 >
                     {% for value, label in form.fields.owner.choices %}
@@ -164,19 +146,10 @@
                         </option>
                     {% endfor %}
                 </select>
-                {% if form.owner.errors %}
-                    <div class="bg-red-50 text-red-500 px-3 py-2 rounded-lg text-sm mb-4 mt-2">
-                        {{ form.owner.errors.0 }}
-                    </div>
-                {% endif %}
+                {% error_box form.owner.errors size="sm" %}
             </div>
-            <div class="flex justify-end p-5 pr-0">
-                <button
-                    type="submit"
-                    class="text-sm px-4 py-2 bg-primary-600 rounded-md hover:bg-primary-800 transition duration-300 text-[white]"
-                >
-                    {% trans 'Convert' %}
-                </button>
+            <div class="flex justify-end p-5 pe-0">
+                {% btn _("Convert") type="submit" %}
             </div>
         </div>
     </div>

@@ -18,6 +18,7 @@ instead of importing each submodule separately.
 This file uses wildcard re-exports:
 
 - `core`
+- `field_selection` (`HorillaFieldSelectionView`)
 - `delete`
 - `helpers.condition_widget`
 - `details`
@@ -35,6 +36,7 @@ This file uses wildcard re-exports:
 - `single_form`
 - `multi_form`
 - `navbar`
+- `inline_edit` (`HorillaInlineEditMixin`, `HorillaInlineEditNavMixin`)
 
 and also exposes:
 
@@ -108,6 +110,26 @@ from horilla_generics import views
 
 path("matrix/", views.HorillaMatrixView.as_view(), name="matrix")
 ```
+
+---
+
+## Insert Fields modal (`field_selection.py`)
+
+`HorillaFieldSelectionView` is the one shared "Insert Fields" modal (`field_selection_modal.html`) used by the mail form, mail templates and notification templates. It lists a model's fields (plus FK and allowed reverse-relation fields), the current user, the company and request attributes as template variables, selected by the `tab_type` GET param (`instance`, `user`, `company`, `request`).
+
+---
+
+## User picker (`helpers/user_picker.py`)
+
+The modal lists users (or another model) with search and a filter panel.
+**Select All** asks the list endpoint for every id matching the current
+search and filters (`all_ids=true`), not only the page on screen. Already
+selected rows are listed first. Boolean and choice filter values use Select2.
+Many-to-many user fields stay on one row; the full set opens in this dialog.
+Short dialogs drop the search box. User and role dialogs (calendar assignees,
+calls, meeting) render people as pills.
+
+The navbar filter-panel toggle is `toggleFilterPanel()` in `static/assets/js/global.js`.
 
 ---
 

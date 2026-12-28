@@ -1,22 +1,24 @@
-{% load i18n %}
-<div class="w-full h-full" id="value-container-{{ row_id }}">
-    {% if operator == 'isnull' or operator == 'isnotnull' %}
-        <!-- For null operators, we don't need a value input -->
-        <div class="flex items-center justify-center gap-8">
+<div class="w-full min-w-0 h-full" id="value-container-{{ row_id }}">
+    {% if operator == 'isnull' or operator == 'isnotnull' or operator == 'today' or operator == 'yesterday' or operator == 'this_week' or operator == 'this_month' or operator == 'this_year' or operator == 'this_fiscal_period' or operator == 'this_fiscal_quarter' or operator == 'this_fiscal_year' %}
+        <!-- For null / relative-date operators, we don't need a value input -->
+        <div class="h-full flex items-center">
             <input type="hidden" name="value" value="">
-            <span class="text-dark-400 w-64">{% trans 'No value needed' %}</span>
+            <span class="no-value-note flex items-center gap-2 w-full h-full min-h-[38px] px-3 text-sm text-dark-400 bg-gray-50 border border-dashed border-dark-50 rounded-md select-none">
+                <svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path stroke-linecap="round" d="M8 12h8"/></svg>
+                {% trans "No value needed" %}
+            </span>
         </div>
     {% elif operator == 'between' %}
         <!-- Between range fields -->
 
         {% if field_info.type == 'date' %}
-            <div class="h-full pt-1 flex gap-2">
+            <div class="h-full flex gap-2">
                 <div class="h-full w-3/6">
                     <input
                         type="date"
                         name="start_value"
                         class="w-full h-full startValue text-color-600 px-2 py-1.5 border border-dark-50 rounded-md focus-visible:outline-0 placeholder:text-[#d3d3d3] placeholder:text-xs text-sm"
-                        placeholder="Start"
+                        placeholder="{% trans 'Start' %}"
                     >
                 </div>
                 <div class="h-full w-3/6">
@@ -24,18 +26,18 @@
                         type="date"
                         name="end_value"
                         class="w-full h-full endValue text-color-600 px-2 py-1.5 border border-dark-50 rounded-md focus-visible:outline-0 placeholder:text-[#d3d3d3] placeholder:text-xs text-sm"
-                        placeholder="End"
+                        placeholder="{% trans 'End' %}"
                     >
                 </div>
             </div>
         {% elif field_info.type == 'datetime' %}
-            <div class="h-full pt-1 flex gap-2">
+            <div class="h-full flex gap-2">
                 <div class="h-full w-3/6">
                     <input
                         type="date"
                         name="start_value"
                         class="w-full h-full startValue text-color-600 px-2 py-1.5 border border-dark-50 rounded-md focus-visible:outline-0 placeholder:text-[#d3d3d3] placeholder:text-xs text-sm"
-                        placeholder="Start"
+                        placeholder="{% trans 'Start' %}"
                     >
                 </div>
                 <div class="h-full w-3/6">
@@ -43,19 +45,19 @@
                         type="date"
                         name="end_value"
                         class="w-full h-full endValue text-color-600 px-2 py-1.5 border border-dark-50 rounded-md focus-visible:outline-0 placeholder:text-[#d3d3d3] placeholder:text-xs text-sm"
-                        placeholder="End"
+                        placeholder="{% trans 'End' %}"
                     >
                 </div>
             </div>
         {% elif field_info.type == 'number' %}
-            <div class="h-full pt-1 flex gap-2">
+            <div class="h-full flex gap-2">
                 <div class="h-full">
                     <input
                         type="number"
                         step="1"
                         name="start_value"
                         class="w-full h-full startValue text-color-600 px-2 py-1.5 border border-dark-50 rounded-md focus-visible:outline-0 placeholder:text-[#d3d3d3] placeholder:text-xs text-sm"
-                        placeholder="Start"
+                        placeholder="{% trans 'Start' %}"
                     >
                 </div>
                 <div class="h-full">
@@ -64,19 +66,19 @@
                         step="1"
                         name="end_value"
                         class="w-full h-full endValue text-color-600 px-2 py-1.5 border border-dark-50 rounded-md focus-visible:outline-0 placeholder:text-[#d3d3d3] placeholder:text-xs text-sm"
-                        placeholder="End"
+                        placeholder="{% trans 'End' %}"
                     >
                 </div>
             </div>
         {% elif field_info.type == 'float' %}
-            <div class="h-full pt-1 flex gap-2">
+            <div class="h-full flex gap-2">
                 <div class="h-full">
                     <input
                         type="number"
                         step="any"
                         name="start_value"
                         class="w-full h-full startValue text-color-600 px-2 py-1.5 border border-dark-50 rounded-md focus-visible:outline-0 placeholder:text-[#d3d3d3] placeholder:text-xs text-sm"
-                        placeholder="Start"
+                        placeholder="{% trans 'Start' %}"
                     >
                 </div>
                 <div class="h-full">
@@ -85,19 +87,19 @@
                         step="any"
                         name="end_value"
                         class="w-full h-full endValue text-color-600 px-2 py-1.5 border border-dark-50 rounded-md focus-visible:outline-0 placeholder:text-[#d3d3d3] placeholder:text-xs text-sm"
-                        placeholder="End"
+                        placeholder="{% trans 'End' %}"
                     >
                 </div>
             </div>
         {% elif field_info.type == 'decimal' %}
-            <div class="h-full pt-1 flex gap-2">
+            <div class="h-full flex gap-2">
                 <div class="h-full">
                     <input
                         type="number"
                         step="any"
                         name="start_value"
                         class="w-full h-full startValue text-color-600 px-2 py-1.5 border border-dark-50 rounded-md focus-visible:outline-0 placeholder:text-[#d3d3d3] placeholder:text-xs text-sm"
-                        placeholder="Start"
+                        placeholder="{% trans 'Start' %}"
                     >
                 </div>
                 <div class="h-full">
@@ -106,18 +108,18 @@
                         step="any"
                         name="end_value"
                         class="w-full h-full endValue text-color-600 px-2 py-1.5 border border-dark-50 rounded-md focus-visible:outline-0 placeholder:text-[#d3d3d3] placeholder:text-xs text-sm"
-                        placeholder="End"
+                        placeholder="{% trans 'End' %}"
                     >
                 </div>
             </div>
         {% else %}
-            <div class="h-full pt-1 flex gap-2">
+            <div class="h-full flex gap-2">
                 <div class="h-full">
                     <input
                         type="text"
                         name="start_value"
                         class="startValue h-full text-color-600 px-2 py-1.5 border border-dark-50 rounded-md focus-visible:outline-0 placeholder:text-[#d3d3d3] placeholder:text-xs text-sm"
-                        placeholder="Start"
+                        placeholder="{% trans 'Start' %}"
                     >
                 </div>
                 <div class="h-full">
@@ -125,7 +127,7 @@
                         type="text"
                         name="end_value"
                         class="endValue h-full text-color-600 px-2 py-1.5 border border-dark-50 rounded-md focus-visible:outline-0 placeholder:text-[#d3d3d3] placeholder:text-xs text-sm"
-                        placeholder="End"
+                        placeholder="{% trans 'End' %}"
                     >
                 </div>
             </div>
@@ -137,26 +139,32 @@
             <label class="flex items-center gap-2">
                 <input hidden type="radio" name="value" value="true">
                 <span class="custom-radio"></span>
-                <span>True</span>
+                <span>{% trans "True" %}</span>
             </label>
             <label class="flex items-center gap-2">
                 <input hidden type="radio" name="value" value="false">
                 <span class="custom-radio"></span>
-                <span>False</span>
+                <span>{% trans "False" %}</span>
             </label>
         </div>
     {% elif field_info.type == 'choice' %}
-        <!-- Choice field uses dropdown -->
-        <select name="value" class="js-example-basic-single w-full">
-            <option value="">{% trans 'Select an option' %}</option>
+        <!-- Choice field uses a multi-select dropdown; selections are joined into
+             the hidden .filterValue input on change (see joinMultiSelectValue in
+             global.js) so the backend still receives exactly one "value" per row. -->
+        <input type="hidden" name="value" class="filterValue" value="">
+        <select class="js-example-basic-multiple w-full filterMultiSelect" multiple>
             {% for choice in field_info.choices %}
                 <option value="{{ choice.value }}">{{ choice.label }}</option>
             {% endfor %}
         </select>
     {% elif field_info.type == 'foreignkey' %}
+        <!-- ForeignKey field uses a Select2 multi-select; selections are joined into
+             the hidden .filterValue input on change (see joinMultiSelectValue in
+             global.js) so the backend still receives exactly one "value" per row. -->
+        <input type="hidden" name="value" class="filterValue" value="">
         <select
-            name="value"
-            class="select2-pagination w-full"
+            class="select2-pagination w-full filterMultiSelect"
+            multiple
             data-url="{% url 'generics:model_select2' field_info.app_label field_info.model %}"
             data-field-name="{{ field_info.name }}"
             {% if filter_class_path %}
@@ -166,10 +174,6 @@
                 data-parent-model="{{ parent_model_path }}"
             {% endif %}
         >
-            <option value="">{% trans 'Select an option' %}</option>
-            {% for choice in field_info.choices %}
-                <option value="{{ choice.value }}">{{ choice.label }}</option>
-            {% endfor %}
         </select>
     {% elif field_info.type == 'multichoice' %}
         <!-- Multi-choice field uses checkboxes -->
@@ -180,7 +184,7 @@
                         type="checkbox"
                         name="value"
                         value="{{ choice.value }}"
-                        class="mr-2"
+                        class="me-2"
                     >
                     <span>{{ choice.label }}</span>
                 </label>
@@ -188,7 +192,7 @@
         </div>
     {% elif field_info.type == 'date' %}
         <!-- Date field -->
-        <div class="h-full pt-1">
+        <div class="h-full">
             <input
                 type="date"
                 name="value"
@@ -197,16 +201,16 @@
         </div>
     {% elif field_info.type == 'datetime' %}
         <!-- Datetime field -->
-        <div class="h-full pt-1">
+        <div class="h-full">
             <input
-                type="datetime-local"
+                type="date"
                 name="value"
                 class="w-full h-full text-color-600 px-2 py-1.5 border border-dark-50 rounded-md focus-visible:outline-0 text-sm"
             >
         </div>
     {% elif field_info.type == 'number' %}
         <!-- Number field -->
-        <div class="h-full pt-1">
+        <div class="h-full">
             <input
                 type="number"
                 step="1"
@@ -216,7 +220,7 @@
         </div>
     {% elif field_info.type == 'float' %}
         <!-- Float field -->
-        <div class="h-full pt-1">
+        <div class="h-full">
             <input
                 type="number"
                 step="any"
@@ -226,7 +230,7 @@
         </div>
     {% elif field_info.type == 'decimal' %}
         <!-- Float field -->
-        <div class="h-full pt-1">
+        <div class="h-full">
             <input
                 type="number"
                 step="any"
@@ -236,12 +240,12 @@
         </div>
     {% else %}
         <!-- Default text field -->
-        <div class="h-full pt-1">
+        <div class="h-full">
             <input
                 type="text"
                 name="value"
                 class="w-full h-full text-color-600 px-2 py-1.5 border border-dark-50 rounded-md focus-visible:outline-0 placeholder:text-[#d3d3d3] placeholder:text-xs text-sm"
-                placeholder="Enter value"
+                placeholder="{% trans 'Enter Value' %}"
             >
         </div>
     {% endif %}

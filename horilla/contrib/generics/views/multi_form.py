@@ -13,16 +13,18 @@ from urllib.parse import urlencode
 from django import forms
 from django.contrib import messages
 from django.core.files.uploadedfile import SimpleUploadedFile
+from django.db import transaction
 from django.utils.dateparse import parse_date, parse_datetime
-from django.views.generic import FormView
 
-from horilla.contrib.utils.middlewares import _thread_local
+from horilla.contrib.utils.middlewares import get_active_company
 
 # First party imports (Horilla)
 from horilla.db import models
-from horilla.http import HttpResponse
 from horilla.urls import reverse
+from horilla.utils.text import title_words
 from horilla.utils.translation import gettext_lazy as _
+from horilla.views.generic import FormView
+from horilla.web import HttpResponse, ScriptResponse
 
 # Local imports
 from ..forms import HorillaMultiStepForm
@@ -51,13 +53,8 @@ class HorillaMultiStepFormView(FormViewCommonMixin, FormView):
     permission_denied_template = "403.html"
     skip_permission_check = False
     view_id = ""
-    single_step_url_name = None
     detail_url_name = None
     save_and_new = True
-
-    def get_single_step_url(self):
-        """Get the URL for single-step form."""
-        return self.get_alternate_form_url("single_step_url_name")
 
     def get_create_url(self):
         """Get the create URL for the form"""
@@ -123,7 +120,47 @@ class HorillaMultiStepFormView(FormViewCommonMixin, FormView):
                     }
 
             return DynamicMultiStepForm
-        return super().get_form_class()
+
+        # Concrete form from the view (form_class=UserFormClass, etc.), not the dynamic branch above.
+        base = super().get_form_class()
+        # No registered form on this view — nothing to compose; do not call resolve_form_class.
+        if base is None:
+            return base
+        # Import here (not at module top): extension forms bootstrap in CoreConfig.ready()
+        # after apps are loaded; a top-level import can run too early or create cycles.
+        from horilla.extension.forms.resolve import resolve_form_class
+
+        # Views keep form_class = Horilla module form at import time; resolve to composed subclass
+        # (e.g. UserFormClassExtended) when an extension app registered _inherit_form.
+        return resolve_form_class(base)
+
+    def _multiwidget_step_map(self, all_step_fields, form_class):
+        """Expand a ``{field_name: step}`` map with PhoneWidget's sub-keys.
+
+        HorillaMultiStepForm keeps MultiValueField-based fields (e.g.
+        PhoneField) as real MultiWidgets even when hidden on later steps, so
+        the browser always posts ``{name}_0``/``{name}_1`` sub-keys rather
+        than a single flattened value. PhoneField is only swapped in on the
+        form instance (not in ``base_fields``), so phone-field names are
+        resolved the same way ``_apply_phone_fields`` does, rather than by
+        inspecting an instantiated field's widget.
+        """
+        phone_fields_attr = form_class.__dict__.get("phone_fields", None)
+        if phone_fields_attr is None:
+            phone_fields_attr = getattr(form_class, "phone_fields", None)
+        if phone_fields_attr is not None and len(phone_fields_attr) == 0:
+            active_names = set()
+        else:
+            active_names = form_class._DEFAULT_PHONE_FIELD_NAMES | set(
+                phone_fields_attr or []
+            )
+
+        expanded = dict(all_step_fields)
+        for field_name, step_num in all_step_fields.items():
+            if field_name in active_names:
+                expanded[f"{field_name}_0"] = step_num
+                expanded[f"{field_name}_1"] = step_num
+        return expanded
 
     def get_initial_step(self):
         """Get the initial step, ensuring it's valid and within bounds."""
@@ -229,6 +266,7 @@ class HorillaMultiStepFormView(FormViewCommonMixin, FormView):
             for step_num, fields_list in form_class.step_fields.items():
                 for field_name in fields_list:
                     all_step_fields[field_name] = step_num
+        all_step_fields = self._multiwidget_step_map(all_step_fields, form_class)
 
         if self.request.method == "POST" and "reset" not in self.request.GET:
             post_data = self.request.POST.copy()
@@ -373,11 +411,15 @@ class HorillaMultiStepFormView(FormViewCommonMixin, FormView):
                         pass
                     form_data[key] = post_data[key]
 
+            try:
+                posted_step = int(post_data.get("step", 1))
+            except (ValueError, TypeError):
+                posted_step = 1
             for field_name in boolean_fields:
                 if (
                     field_name in step_fields
                     and field_name not in post_data
-                    and step == int(post_data.get("step", 1))
+                    and step == posted_step
                 ):
                     form_data[field_name] = False
             for field_name in file_fields:
@@ -452,8 +494,8 @@ class HorillaMultiStepFormView(FormViewCommonMixin, FormView):
         if self.model:
             action = _("Update") if self.object else _("Create")
             verbose = self.model._meta.verbose_name
-            return f"{action} {verbose}"
-        return action
+            return f"{action} {title_words(verbose)}"
+        return ""
 
     def get_context_data(self, **kwargs):
         """Provide context for multi-step forms including navigation and titles."""
@@ -495,21 +537,31 @@ class HorillaMultiStepFormView(FormViewCommonMixin, FormView):
         for field in self.model._meta.fields:
             if isinstance(field, (models.FileField, models.ImageField)):
                 field_name = field.name
+                is_image = isinstance(field, models.ImageField)
                 # Check if file was cleared
                 if form_data.get(f"{field_name}_cleared"):
                     file_field_states[field_name] = {
                         "has_file": False,
                         "filename": None,
                         "is_cleared": True,
+                        "url": "",
                     }
                 elif field_name in files_data or form_data.get(
                     f"{field_name}_new_file"
                 ):
                     filename = form_data.get(f"{field_name}_filename")
+                    url = ""
+                    if is_image and field_name in files_data:
+                        file_data = files_data[field_name]
+                        content_type = file_data.get("content_type", "")
+                        content = file_data.get("content", "")
+                        if content_type and content:
+                            url = f"data:{content_type};base64,{content}"
                     file_field_states[field_name] = {
                         "has_file": True,
                         "filename": filename,
                         "is_new": True,
+                        "url": url,
                     }
                 # Use instance file if exists and not modified
                 elif self.object and hasattr(self.object, field_name):
@@ -519,6 +571,7 @@ class HorillaMultiStepFormView(FormViewCommonMixin, FormView):
                             "has_file": True,
                             "filename": instance_file.name.split("/")[-1],
                             "is_existing": True,
+                            "url": instance_file.url if is_image else "",
                         }
 
         context["file_field_states"] = file_field_states
@@ -529,7 +582,7 @@ class HorillaMultiStepFormView(FormViewCommonMixin, FormView):
                 if field_name in self.fullwidth_fields:
                     field.widget.attrs["fullwidth"] = True
 
-        context["single_step_url"] = self.get_single_step_url()
+        context["form_mode"] = self.resolve_form_mode()
         context["view_id"] = self.view_id or f"{self.model._meta.model_name}-form-view"
 
         context["field_permissions"] = self.get_field_permissions()
@@ -593,10 +646,7 @@ class HorillaMultiStepFormView(FormViewCommonMixin, FormView):
                 for step_num, fields_list in form_class.step_fields.items():
                     for field_name in fields_list:
                         all_step_fields[field_name] = step_num
-
-            current_step_fields = []
-            if hasattr(form_class, "step_fields") and form_class.step_fields:
-                current_step_fields = form_class.step_fields.get(self.total_steps, [])
+            all_step_fields = self._multiwidget_step_map(all_step_fields, form_class)
 
             for key, value in self.request.POST.items():
                 if key not in ["csrfmiddlewaretoken", "step", "previous"]:
@@ -665,12 +715,9 @@ class HorillaMultiStepFormView(FormViewCommonMixin, FormView):
 
             if final_form.is_valid():
                 try:
-
                     instance = final_form.save(commit=False)
-                    instance.company = final_form.cleaned_data.get("company") or (
-                        getattr(_thread_local, "request", None).active_company
-                        if hasattr(_thread_local, "request")
-                        else self.request.user.company
+                    instance.company = (
+                        final_form.cleaned_data.get("company") or get_active_company()
                     )
 
                     # Handle file fields - Django's save(commit=False) doesn't set files on instance
@@ -691,21 +738,22 @@ class HorillaMultiStepFormView(FormViewCommonMixin, FormView):
                                 if file_obj:
                                     setattr(instance, field_name, file_obj)
 
-                    instance.save()
-                    # Call save_m2m to ensure ManyToMany fields are saved
-                    final_form.save_m2m()
-                    self.object = instance
+                    with transaction.atomic():
+                        instance.save()
+                        # Call save_m2m to ensure ManyToMany fields are saved
+                        final_form.save_m2m()
+                        self.object = instance
 
-                    for field in self.model._meta.get_fields():
-                        if (
-                            isinstance(field, models.ManyToManyField)
-                            and field.name in form_data
-                        ):
-                            values = form_data[field.name]
-                            if values:
-                                getattr(instance, field.name).set(values)
-                            else:
-                                getattr(instance, field.name).clear()
+                        for field in self.model._meta.get_fields():
+                            if (
+                                isinstance(field, models.ManyToManyField)
+                                and field.name in form_data
+                            ):
+                                values = form_data[field.name]
+                                if values:
+                                    getattr(instance, field.name).set(values)
+                                else:
+                                    getattr(instance, field.name).clear()
 
                     self.cleanup_session_data()
 
@@ -747,9 +795,7 @@ class HorillaMultiStepFormView(FormViewCommonMixin, FormView):
                         response["HX-Redirect"] = detail_url
                         return response
 
-                    return HttpResponse(
-                        "<script>$('#reloadButton').click();closeModal();</script>"
-                    )
+                    return ScriptResponse(reload=True, close=True)
                 except Exception as e:
                     final_form.add_error(None, e)
 
@@ -851,7 +897,10 @@ class HorillaMultiStepFormView(FormViewCommonMixin, FormView):
         if "reset" in request.GET or ("new" in request.GET and not self.object):
             self.cleanup_session_data()
         elif self.object:
-            step = int(request.GET.get("step", 1))
+            try:
+                step = int(request.GET.get("step", 1))
+            except (ValueError, TypeError):
+                step = 1
             if step == 1 and "previous" not in request.POST:
                 self.cleanup_session_data()
         self.current_step = 1

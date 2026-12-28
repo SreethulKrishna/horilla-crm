@@ -3,34 +3,24 @@
 # Standard library imports
 from urllib.parse import urlencode
 
-# Third-party imports (Django)
-from django.contrib.auth.mixins import LoginRequiredMixin
-from django.utils.functional import cached_property
-
-from horilla.contrib.activity.views import HorillaActivitySectionView
-
-# First-party / Horilla imports
-from horilla.contrib.core.utils import is_owner
+# First party imports (Horilla)
+from horilla.auth.mixins import LoginRequiredMixin
+from horilla.contrib.core.utils import field_readonly_hidden_if, get_allowed_user_ids
 from horilla.contrib.generics.mixins import RecentlyViewedMixin
 from horilla.contrib.generics.views import (
     HorillaCardView,
     HorillaChartView,
-    HorillaDetailSectionView,
-    HorillaDetailTabView,
     HorillaDetailView,
     HorillaGroupByView,
-    HorillaHistorySectionView,
     HorillaKanbanView,
     HorillaListView,
     HorillaNavView,
-    HorillaNotesAttachementSectionView,
-    HorillaRelatedListSectionView,
     HorillaSplitView,
     HorillaView,
 )
 from horilla.contrib.generics.views.timeline import HorillaTimelineView
+from horilla.contrib.utils.middlewares import get_current_request
 from horilla.db.models import Avg, Count, Max, Min, Sum
-from horilla.http import RedirectResponse
 from horilla.urls import reverse_lazy
 from horilla.utils.decorators import (
     htmx_required,
@@ -38,17 +28,118 @@ from horilla.utils.decorators import (
     permission_required,
     permission_required_or_denied,
 )
+from horilla.utils.functional import cached_property
 from horilla.utils.translation import gettext_lazy as _
+from horilla.web import RedirectResponse
 
-# First-party / Horilla apps
+# Local imports
+from horilla_crm.leads.assignment.owner_lock import owner_locked
 from horilla_crm.leads.filters import LeadFilter
 from horilla_crm.leads.models import Lead, LeadStatus
+
+CONVERT_TARGET_ADD_PERMS = (
+    (_("Accounts"), "accounts.add_account", "accounts.add_own_account"),
+    (_("Contacts"), "contacts.add_contact", "contacts.add_own_contact"),
+    (
+        _("Opportunities"),
+        "opportunities.add_opportunity",
+        "opportunities.add_own_opportunity",
+    ),
+)
+
+
+def missing_convert_targets(user):
+    """
+    Labels of the models (Accounts/Contacts/Opportunities) the user can't
+    create, i.e. holds neither the add nor the add-own permission for.
+    """
+    return [
+        label
+        for label, full, own in CONVERT_TARGET_ADD_PERMS
+        if not (user.has_perm(full) or user.has_perm(own))
+    ]
+
+
+def user_can_create_convert_targets(user):
+    """True only if the user can add an Account, a Contact and an Opportunity."""
+    if not user or not user.is_authenticated:
+        return False
+    return not missing_convert_targets(user)
+
+
+def _convert_action_hidden_if(obj):
+    """
+    Hide the Convert action unless the user may convert this lead
+    (convert_lead, or convert_own_lead on a lead they own). Missing
+    Account/Contact/Opportunity add permissions are explained inside the
+    convert modal instead of hiding the button.
+    """
+    request = get_current_request()
+    if not request or not request.user.is_authenticated:
+        return True
+    user = request.user
+    can_convert = user.has_perm("leads.convert_lead") or (
+        getattr(obj, "lead_owner_id", None) is not None
+        and obj.lead_owner_id in get_allowed_user_ids(user)
+        and user.has_perm("leads.convert_own_lead")
+    )
+    return not can_convert
+
+
+_owner_field_readonly_hidden_if = field_readonly_hidden_if(Lead, "lead_owner")
+
+
+def _change_owner_hidden_if(obj):
+    """
+    Hide Change Owner when the owner field is read-only for the user, or when
+    the lead's assignment rule does not let this user change its owner.
+    """
+    if _owner_field_readonly_hidden_if(obj):
+        return True
+    request = get_current_request()
+    user = getattr(request, "user", None)
+    return owner_locked(obj, user)
+
+
+LINK_RECORDS_ACTION = {
+    "permission": "leads.convert_lead",
+    "own_permission": "leads.convert_own_lead",
+    "owner_field": "lead_owner",
+    "action": _("Link Records"),
+    "src": "assets/icons/link-record.svg",
+    "img_class": "w-4 h-4",
+    "attrs": """
+                hx-get="{get_link_records_url}"
+                hx-target="#modalBox"
+                hx-swap="innerHTML"
+                onclick="openModal()"
+                """,
+}
+
+
+def _lead_default_layout(request, default="kanban"):
+    """Converted leads are list-only; every other lead view keeps its default.
+
+    Resolved from the view type rather than written into the URL, so switching
+    the view type back does not carry a stale layout parameter along.
+    """
+    if request.GET.get("view_type") == "converted_lead":
+        return "list"
+    return default
 
 
 class LeadView(LoginRequiredMixin, HorillaView):
     """
     Render the lead page.
     """
+
+    default_layout = "kanban"
+
+    def setup(self, request, *args, **kwargs):
+        super().setup(request, *args, **kwargs)
+        # Instance-level override keeps `default_layout` a plain class attribute
+        # that extensions can read or replace.
+        self.default_layout = _lead_default_layout(request, self.default_layout)
 
     nav_url = reverse_lazy("leads:leads_nav")
     list_url = reverse_lazy("leads:leads_list")
@@ -87,6 +178,14 @@ class LeadView(LoginRequiredMixin, HorillaView):
 class LeadNavbar(LoginRequiredMixin, HorillaNavView):
     """Lead Navbar"""
 
+    default_layout = "kanban"
+
+    def setup(self, request, *args, **kwargs):
+        super().setup(request, *args, **kwargs)
+        # Instance-level override keeps `default_layout` a plain class attribute
+        # that extensions can read or replace.
+        self.default_layout = _lead_default_layout(request, self.default_layout)
+
     search_url = reverse_lazy("leads:leads_list")
     main_url = reverse_lazy("leads:leads_view")
     filterset_class = LeadFilter
@@ -98,10 +197,15 @@ class LeadNavbar(LoginRequiredMixin, HorillaNavView):
     timeline_url = reverse_lazy("leads:leads_timeline")
     model_name = "Lead"
     model_app_label = "leads"
-    exclude_kanban_fields = "lead_owner"
     enable_actions = True
     enable_quick_filters = True
-    column_selector_exclude_fields = ["message_id", "is_convert"]
+    column_selector_exclude_fields = [
+        "message_id",
+        "is_convert",
+        "converted_contact",
+        "converted_opportunity",
+        "converted_at",
+    ]
 
     @cached_property
     def custom_view_type(self):
@@ -118,7 +222,7 @@ class LeadNavbar(LoginRequiredMixin, HorillaNavView):
             "leads.add_own_lead"
         ):
             return {
-                "url": f"""{ reverse_lazy('leads:leads_create')}?new=true""",
+                "url": f"""{reverse_lazy("leads:leads_create_single")}?new=true""",
                 "attrs": {"id": "lead-create"},
             }
         return None
@@ -137,7 +241,14 @@ class LeadListView(LoginRequiredMixin, HorillaListView):
     model = Lead
     view_id = "leads-list"
     filterset_class = LeadFilter
-    export_exclude = ["additional_info", "is_convert", "message_id"]
+    export_exclude = [
+        "additional_info",
+        "is_convert",
+        "message_id",
+        "converted_contact",
+        "converted_opportunity",
+        "converted_at",
+    ]
     search_url = reverse_lazy("leads:leads_list")
     main_url = reverse_lazy("leads:leads_view")
     max_visible_actions = 5
@@ -189,7 +300,7 @@ class LeadListView(LoginRequiredMixin, HorillaListView):
             "leads.add_own_lead"
         ):
             return {
-                "url": f"""{ reverse_lazy('leads:leads_create')}?new=true""",
+                "url": f"""{reverse_lazy("leads:leads_create_single")}?new=true""",
                 "attrs": 'id="lead-create"',
             }
         return None
@@ -217,6 +328,7 @@ class LeadListView(LoginRequiredMixin, HorillaListView):
             "action": "Change Owner",
             "src": "assets/icons/a2.svg",
             "img_class": "w-4 h-4",
+            "hidden_if": _change_owner_hidden_if,
             "attrs": """
                         hx-get="{get_change_owner_url}"
                         hx-target="#modalBox"
@@ -225,32 +337,16 @@ class LeadListView(LoginRequiredMixin, HorillaListView):
                         """,
         },
         {
-            **lead_permission,
             "action": "Convert",
             "src": "assets/icons/a3.svg",
             "img_class": "w-4 h-4",
+            "hidden_if": _convert_action_hidden_if,
             "attrs": """
                         hx-get="{get_lead_convert_url}"
                         hx-target="#contentModalBox"
                         hx-swap="innerHTML"
                         onclick="openContentModal()"
                         """,
-        },
-        {
-            "action": "Delete",
-            "src": "assets/icons/a4.svg",
-            "img_class": "w-4 h-4",
-            "permissions": "leads.delete_lead",
-            "owner_field": "lead_owner",
-            "own_permission": "leads.delete_own_lead",
-            "attrs": """
-                    hx-post="{get_delete_url}"
-                    hx-target="#deleteModeBox"
-                    hx-swap="innerHTML"
-                    hx-trigger="click"
-                    hx-vals='{{"check_dependencies": "true"}}'
-                    onclick="openDeleteModeModal()"
-                """,
         },
         {
             "action": _("Duplicate"),
@@ -266,6 +362,22 @@ class LeadListView(LoginRequiredMixin, HorillaListView):
                             onclick="openModal()"
                             """,
         },
+        {
+            "action": "Delete",
+            "src": "assets/icons/a4.svg",
+            "img_class": "w-4 h-4",
+            "permission": "leads.delete_lead",
+            "owner_field": "lead_owner",
+            "own_permission": "leads.delete_own_lead",
+            "attrs": """
+                    hx-post="{get_delete_url}"
+                    hx-target="#deleteModeBox"
+                    hx-swap="innerHTML"
+                    hx-trigger="click"
+                    hx-vals='{{"check_dependencies": "true"}}'
+                    onclick="openDeleteModeModal()"
+                """,
+        },
     ]
 
     def get_queryset(self):
@@ -273,9 +385,9 @@ class LeadListView(LoginRequiredMixin, HorillaListView):
         view_type = self.request.GET.get("view_type") or self.get_default_view_type()
         if view_type == "converted_lead":
             queryset = queryset.filter(is_convert=True)
-            self.actions = None
+            self.actions = [LINK_RECORDS_ACTION]
             self.no_record_add_button = False
-            self.no_record_msg = "Not found coverted leads"
+            self.no_record_msg = _("Not found coverted leads")
             self.bulk_update_option = False
         else:
             queryset = queryset.filter(is_convert=False)
@@ -292,6 +404,7 @@ class LeadCardView(LoginRequiredMixin, HorillaCardView):
 
     model = Lead
     view_id = "leads-card"
+    show_subtitle = False
     filterset_class = LeadFilter
     search_url = reverse_lazy("leads:leads_list")
     main_url = reverse_lazy("leads:leads_view")
@@ -299,7 +412,6 @@ class LeadCardView(LoginRequiredMixin, HorillaCardView):
     enable_quick_filters = True
     columns = [
         "title",
-        "first_name",
         "email",
         "lead_status",
         "lead_source",
@@ -334,7 +446,7 @@ class LeadCardView(LoginRequiredMixin, HorillaCardView):
             "leads.add_own_lead"
         ):
             return {
-                "url": f"""{ reverse_lazy('leads:leads_create')}?new=true""",
+                "url": f"""{reverse_lazy("leads:leads_create_single")}?new=true""",
                 "attrs": 'id="lead-create"',
             }
         return None
@@ -361,17 +473,16 @@ class LeadKanbanView(LoginRequiredMixin, HorillaKanbanView):
 
     model = Lead
     view_id = "Lead_Kanban"
+    show_subtitle = False
+    group_expand_fields = ("lead_status",)
     filterset_class = LeadFilter
     search_url = reverse_lazy("leads:leads_list")
     main_url = reverse_lazy("leads:leads_view")
     group_by_field = "lead_status"
-    exclude_kanban_fields = "lead_owner"
     columns = [
         "title",
-        "first_name",
         "email",
-        "lead_source",
-        "industry",
+        "contact_number",
         "annual_revenue",
     ]
 
@@ -403,23 +514,58 @@ class LeadKanbanView(LoginRequiredMixin, HorillaKanbanView):
 
         if group_by == "lead_status" and "grouped_items" in context:
             filtered_grouped_items = {}
+            link_columns = []
             num_columns = 0
 
-            for key, group_data in context["grouped_items"].items():
-                is_final_stage = False
-                if key is not None:
-                    try:
-                        lead_status = LeadStatus.objects.get(pk=key)
-                        is_final_stage = lead_status.is_final
-                    except LeadStatus.DoesNotExist:
-                        pass
+            converted_url_params = {"view_type": "converted_lead"}
+            if "section" in self.request.GET:
+                converted_url_params["section"] = self.request.GET.get("section")
+            converted_url = (
+                f"{reverse_lazy('leads:leads_view')}?{urlencode(converted_url_params)}"
+            )
 
-                if not is_final_stage:
-                    filtered_grouped_items[key] = group_data
-                    num_columns += 1
+            convert_drop_url = str(
+                reverse_lazy("leads:convert_lead", kwargs={"pk": 0})
+            ).replace("/0/", "/__id__/")
+            lost_drop_url = str(
+                reverse_lazy("leads:lead_lost_reason", kwargs={"pk": 0})
+            ).replace("/0/", "/__id__/")
+
+            for key, group_data in context["grouped_items"].items():
+                related = group_data.get("related_obj")
+                if related is not None and related.stage_type == "won":
+                    # Converted leads never appear on the board (they are read-only),
+                    # so show the won stage as a pointer to the Converted Lead list
+                    # instead of an empty column.
+                    link_columns.append(
+                        {
+                            "label": group_data.get("label") or related.name,
+                            "count": super()
+                            .get_queryset()
+                            .filter(is_convert=True)
+                            .count(),
+                            "message": _(
+                                "Converted leads are read-only and are listed separately."
+                            ),
+                            "link_label": _("View Converted Leads"),
+                            "url": converted_url,
+                            "drop_url": convert_drop_url,
+                            "drop_target": "#contentModalBox",
+                            "drop_open": "openContentModal",
+                        }
+                    )
+                    continue
+                if related is not None and related.stage_type == "lost":
+                    # Dropping a card on Lost asks for the lost reason first.
+                    group_data["drop_url"] = lost_drop_url
+                    group_data["drop_target"] = "#modalBox"
+                    group_data["drop_open"] = "openModal"
+                filtered_grouped_items[key] = group_data
+                num_columns += 1
 
             context["grouped_items"] = filtered_grouped_items
-            context["num_columns"] = num_columns
+            context["link_columns"] = link_columns
+            context["num_columns"] = num_columns + len(link_columns)
 
         return context
 
@@ -445,12 +591,12 @@ class LeadGroupByView(LoginRequiredMixin, HorillaGroupByView):
 
     model = Lead
     view_id = "leads-group-by"
+    group_expand_fields = ("lead_status",)
     filterset_class = LeadFilter
     search_url = reverse_lazy("leads:leads_list")
     enable_quick_filters = True
     main_url = reverse_lazy("leads:leads_view")
     group_by_field = "lead_status"
-    exclude_kanban_fields = "lead_owner"
     max_visible_actions = 5
 
     columns = [
@@ -464,6 +610,7 @@ class LeadGroupByView(LoginRequiredMixin, HorillaGroupByView):
         "annual_revenue",
     ]
     actions = LeadListView.actions
+    bulk_update_fields = LeadListView.bulk_update_fields
 
     @cached_property
     def col_attrs(self):
@@ -492,19 +639,18 @@ class LeadGroupByView(LoginRequiredMixin, HorillaGroupByView):
         group_by = self.get_group_by_field()
 
         if group_by == "lead_status" and "grouped_items" in context:
-            filtered_grouped_items = {}
-            for key, group_data in context["grouped_items"].items():
-                is_final_stage = False
-                if key is not None:
-                    try:
-                        lead_status = LeadStatus.objects.get(pk=key)
-                        is_final_stage = lead_status.is_final
-                    except LeadStatus.DoesNotExist:
-                        pass
-
-                if not is_final_stage:
-                    filtered_grouped_items[key] = group_data
-
+            # One query for all columns instead of LeadStatus.objects.get per key
+            status_ids = [k for k in context["grouped_items"] if k is not None]
+            final_ids = set(
+                LeadStatus.objects.filter(
+                    pk__in=status_ids, stage_type="won"
+                ).values_list("pk", flat=True)
+            )
+            filtered_grouped_items = {
+                key: group_data
+                for key, group_data in context["grouped_items"].items()
+                if key not in final_ids
+            }
             context["grouped_items"] = filtered_grouped_items
 
         return context
@@ -534,7 +680,11 @@ class LeadChartView(LoginRequiredMixin, HorillaChartView):
     search_url = reverse_lazy("leads:leads_list")
     main_url = reverse_lazy("leads:leads_view")
     group_by_field = "lead_status"
-    exclude_kanban_fields = "lead_owner"
+    exclude_chart_fields = "lead_owner"
+    chart_numeric_metrics = {
+        "no_of_employees": ["avg", "min", "max"],
+        "lead_score": ["avg", "min", "max"],
+    }
 
     def get_queryset(self):
         queryset = super().get_queryset()
@@ -560,7 +710,6 @@ class LeadChartView(LoginRequiredMixin, HorillaChartView):
         # Decide aggregation: metric(value_field) or Count("pk")
         agg_field_name = "_value"
         if value_field:
-
             metric = (value_metric or "sum").lower()
             agg_map = {
                 "sum": Sum,
@@ -592,7 +741,7 @@ class LeadChartView(LoginRequiredMixin, HorillaChartView):
             key = row[group_by]
             if key is not None:
                 try:
-                    if LeadStatus.objects.filter(pk=key, is_final=True).exists():
+                    if LeadStatus.objects.filter(pk=key, stage_type="won").exists():
                         continue
                 except Exception:
                     pass
@@ -623,14 +772,13 @@ class LeadChartView(LoginRequiredMixin, HorillaChartView):
             if pk is None:
                 return False
             try:
-                return LeadStatus.objects.filter(pk=pk, is_final=True).exists()
+                return LeadStatus.objects.filter(pk=pk, stage_type="won").exists()
             except Exception:
                 return False
 
         # Decide aggregation: metric(value_field) or Count("pk")
         agg_field_name = "_value"
         if value_field:
-
             metric = (value_metric or "sum").lower()
             agg_map = {
                 "sum": Sum,
@@ -722,7 +870,7 @@ class LeadChartView(LoginRequiredMixin, HorillaChartView):
             "leads.add_own_lead"
         ):
             return {
-                "url": f"""{reverse_lazy('leads:leads_create')}?new=true""",
+                "url": f"""{reverse_lazy("leads:leads_create_single")}?new=true""",
                 "attrs": {"id": "lead-create"},
             }
         return None
@@ -764,7 +912,7 @@ class LeadSplitView(LoginRequiredMixin, HorillaSplitView):
             queryset = queryset.filter(is_convert=True)
             self.actions = None
             self.no_record_add_button = False
-            self.no_record_msg = "Not found coverted leads"
+            self.no_record_msg = _("Not found coverted leads")
             self.bulk_update_option = False
         else:
             queryset = queryset.filter(is_convert=False)
@@ -821,18 +969,103 @@ class LeadDetailView(RecentlyViewedMixin, LoginRequiredMixin, HorillaDetailView)
         "industry",
         "lead_owner",
     ]
-    excluded_fields = ["is_convert", "message_id"]
+    excluded_fields = [
+        "is_convert",
+        "message_id",
+        "converted_contact",
+        "converted_opportunity",
+        "converted_at",
+    ]
     pipeline_field = "lead_status"
     tab_url = reverse_lazy("leads:lead_detail_view_tabs")
 
     @cached_property
+    def new_button(self):
+        """New button shown in the detail header (same as the list's New)"""
+        user = self.request.user
+        if user.has_perm("leads.add_lead") or user.has_perm("leads.add_own_lead"):
+            return {
+                "url": f"""{reverse_lazy("leads:leads_create_single")}?new=true""",
+                "attrs": {"id": "lead-detail-create"},
+            }
+        return None
+
+    def _current_stage_type(self):
+        """stage_type of the lead's current stage (None when it has none)."""
+        status = getattr(self.get_object(), "lead_status", None)
+        return getattr(status, "stage_type", None)
+
+    def get_pipeline_choices(self):
+        """
+        Pipeline flow for a lead: the open stages in order, then a single
+        "Closed" pill, like opportunities. Convert and Lost are the two ways a
+        lead closes, so they are chosen in a dialog behind that pill. Once the
+        lead is Lost the pill shows that stage in red and the open stages are
+        not shown as completed.
+        """
+        pipeline = super().get_pipeline_choices()
+        if not isinstance(pipeline, list):
+            return pipeline
+
+        current_type = self._current_stage_type()
+        choices, closed_related, lost_current = [], None, None
+        for choice in pipeline:
+            related = choice.get("related_obj")
+            kind = getattr(related, "stage_type", "open")
+            if kind == "open":
+                choice["is_final"] = False
+                if current_type == "lost":
+                    choice["is_completed"] = False
+                choices.append(choice)
+                continue
+            closed_related = closed_related or related
+            if kind == "lost" and choice["is_current"]:
+                lost_current = choice
+
+        if lost_current is not None:
+            lost_current.update(
+                is_completed=False, is_final=True, use_custom_colors=True
+            )
+            choices.append(lost_current)
+        elif closed_related is not None:
+            choices.append(
+                self._make_pipeline_choice(
+                    _("Closed"),
+                    "closed",
+                    False,
+                    False,
+                    related_obj=closed_related,
+                )
+            )
+            choices[-1]["is_final"] = True
+        return choices
+
+    def get_pipeline_custom_colors(self):
+        """Red pill for the Lost stage, like Closed Lost on opportunities."""
+        if self._current_stage_type() == "lost":
+            return {
+                "bg_color": "bg-red-600",
+                "text_color": "text-white",
+                "hover_color": None,
+            }
+        return None
+
+    @cached_property
     def final_stage_action(self):
-        """Final stage action for lead"""
+        """
+        Action of the "Closed" pill: opens the dialog where the lead is
+        converted or marked lost. It is always a truthy dict, so the pipeline
+        template never falls back to its generic hx-post to `update_pipeline`,
+        which would set the stage directly (skipping conversion and the lost
+        reason).
+        """
         return {
-            "hx-get": reverse_lazy("leads:convert_lead", kwargs={"pk": self.object.pk}),
-            "hx-target": "#contentModalBox",
+            "hx-get": reverse_lazy(
+                "leads:close_lead_stage", kwargs={"pk": self.object.pk}
+            ),
+            "hx-target": "#modalBox",
             "hx-swap": "innerHTML",
-            "hx-on:click": "openContentModal();",
+            "onclick": "openModal()",
         }
 
     actions = LeadListView.actions
@@ -842,218 +1075,9 @@ class LeadDetailView(RecentlyViewedMixin, LoginRequiredMixin, HorillaDetailView)
         context = super().get_context_data(**kwargs)
         if obj.is_convert:
             self.pipeline_field = None
-            self.actions = None
+            # A converted lead is read-only; the only thing left is to connect it
+            # to the records it belongs to.
+            self.actions = [LINK_RECORDS_ACTION]
             context["pipeline_field"] = self.pipeline_field
             context["actions"] = self.actions
         return context
-
-
-@method_decorator(
-    permission_required_or_denied(["leads.view_lead", "leads.view_own_lead"]),
-    name="dispatch",
-)
-class LeadsDetailTab(LoginRequiredMixin, HorillaDetailSectionView):
-    """Lead Detail Tab View"""
-
-    model = Lead
-
-    def __init__(self, **kwargs):
-        super().__init__(**kwargs)
-        self.excluded_fields.append("lead_status")
-        self.excluded_fields.append("is_convert")
-        self.excluded_fields.append("lead_owner")
-        self.excluded_fields.append("message_id")
-
-
-@method_decorator(
-    permission_required_or_denied(["leads.view_lead", "leads.view_own_lead"]),
-    name="dispatch",
-)
-class LeadsNotesAndAttachments(LoginRequiredMixin, HorillaNotesAttachementSectionView):
-    """Notes and Attachments Tab View"""
-
-    model = Lead
-
-
-@method_decorator(
-    permission_required_or_denied(["leads.view_lead", "leads.view_own_lead"]),
-    name="dispatch",
-)
-class LeadsDetailViewTabView(LoginRequiredMixin, HorillaDetailTabView):
-    """Lead Detail Tab View"""
-
-    def _prepare_detail_tabs(self):
-        self.object_id = self.request.GET.get("object_id")
-        self.model = Lead
-        if self.object_id:
-            obj = Lead.objects.get(pk=self.object_id)
-            if obj.is_convert:
-                self.tab_class = "h-[calc(_100vh_-_390px_)] overflow-hidden"
-                self.urls = {
-                    "details": "leads:leads_details_tab",
-                    "history": "leads:leads_history_tab_view",
-                }
-            else:
-                self.urls = {
-                    "details": "leads:leads_details_tab",
-                    "activity": "leads:lead_activity_detail_view",
-                    "cadences": "cadences:lead_cadences_tab",
-                    "related_lists": "leads:lead_related_lists",
-                    "notes_attachments": "leads:leads_notes_attachments",
-                    "history": "leads:leads_history_tab_view",
-                }
-        super()._prepare_detail_tabs()
-
-
-@method_decorator(
-    permission_required_or_denied(["leads.view_lead", "leads.view_own_lead"]),
-    name="dispatch",
-)
-class LeadsActivityTabView(LoginRequiredMixin, HorillaActivitySectionView):
-    """
-    Activity Tab View
-    """
-
-    model = Lead
-
-
-@method_decorator(
-    permission_required_or_denied(["leads.view_lead", "leads.view_own_lead"]),
-    name="dispatch",
-)
-@method_decorator(
-    permission_required_or_denied(["leads.view_lead", "leads.view_own_lead"]),
-    name="dispatch",
-)
-class LeadsHistoryTabView(LoginRequiredMixin, HorillaHistorySectionView):
-    """
-    History Tab View
-    """
-
-    model = Lead
-
-
-@method_decorator(
-    permission_required_or_denied(["leads.view_lead", "leads.view_own_lead"]),
-    name="dispatch",
-)
-class LeadRelatedLists(LoginRequiredMixin, HorillaRelatedListSectionView):
-    """Related Lists Tab View"""
-
-    model = Lead
-
-    @cached_property
-    def related_list_config(self):
-        """Related list config for lead"""
-        can_view_members = self.request.user.has_perm(
-            "campaigns.view_campaignmember"
-        ) or self.request.user.has_perm("campaigns.view_own_campaignmember")
-        if not can_view_members:
-            return {"custom_related_lists": {}}
-
-        query_params = {}
-        if "section" in self.request.GET:
-            query_params["section"] = self.request.GET.get("section")
-        query_string = urlencode(query_params)
-        pk = self.request.GET.get("object_id")
-        referrer_url = "leads_detail"
-        col_attrs = [
-            {
-                "campaign_name": {
-                    "style": "cursor:pointer",
-                    "class": "hover:text-primary-600",
-                    "hx-get": (
-                        f"{{get_detail_view_url}}?referrer_app={self.model._meta.app_label}"
-                        f"&referrer_model={self.model._meta.model_name}"
-                        f"&referrer_id={pk}&referrer_url={referrer_url}&{query_string}"
-                    ),
-                    "hx-target": "#mainContent",
-                    "hx-swap": "outerHTML",
-                    "hx-push-url": "true",
-                    "hx-select": "#mainContent",
-                    "permission": "campaigns.view_campaign",
-                    "own_permission": "campaigns.view_own_campaign",
-                    "owner_field": "campaign_owner",
-                }
-            }
-        ]
-
-        config = {
-            "title": Lead._meta.get_field("lead_campaign_members")
-            .related_model._meta.get_field("campaign")
-            .related_model._meta.verbose_name_plural,
-            "columns": [
-                (
-                    Lead._meta.get_field("lead_campaign_members")
-                    .related_model._meta.get_field("campaign")
-                    .related_model._meta.get_field("campaign_name")
-                    .verbose_name,
-                    "campaign_name",
-                ),
-                (
-                    Lead._meta.get_field("lead_campaign_members")
-                    .related_model._meta.get_field("campaign")
-                    .related_model._meta.get_field("status")
-                    .verbose_name,
-                    "get_status_display",
-                ),
-                (
-                    Lead._meta.get_field("lead_campaign_members")
-                    .related_model._meta.get_field("campaign")
-                    .related_model._meta.get_field("start_date")
-                    .verbose_name,
-                    "start_date",
-                ),
-                (
-                    Lead._meta.get_field("lead_campaign_members")
-                    .related_model._meta.get_field("member_status")
-                    .verbose_name,
-                    "members__get_member_status_display",
-                ),
-            ],
-            "col_attrs": col_attrs,
-            "can_add": self.request.user.has_perm("campaigns.add_campaignmember")
-            and (
-                (
-                    is_owner(Lead, pk)
-                    and self.request.user.has_perm("leads.change_own_lead")
-                )
-                or self.request.user.has_perm("leads.change_lead")
-            ),
-            "add_url": reverse_lazy("campaigns:add_to_campaign"),
-            "actions": [
-                {
-                    "action": "edit",
-                    "src": "/assets/icons/edit.svg",
-                    "img_class": "w-4 h-4",
-                    "permission": "campaigns.change_campaignmember",
-                    "own_permission": "campaigns.change_own_campaignmember",
-                    "owner_field": "created_by",
-                    "intermediate_model": "CampaignMember",
-                    "intermediate_field": "campaign",
-                    "parent_field": "lead",
-                    "attrs": """
-                                        hx-get="{get_specific_member_edit_url}"
-                                        hx-target="#modalBox"
-                                        hx-swap="innerHTML"
-                                        onclick="event.stopPropagation();openModal()"
-                                        hx-indicator="#modalBox"
-                                        """,
-                },
-            ],
-        }
-
-        return {
-            "custom_related_lists": {
-                "campaigns": {
-                    "app_label": "campaigns",
-                    "model_name": "Campaign",
-                    "intermediate_model": "CampaignMember",
-                    "intermediate_field": "members",
-                    "related_field": "lead",
-                    "config": config,
-                },
-            },
-        }
-
-    excluded_related_lists = ["lead_campaign_members", "bookings"]

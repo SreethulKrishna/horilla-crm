@@ -6,27 +6,30 @@ from functools import cached_property
 
 # Third-party imports (Django)
 from django.contrib import messages
-from django.contrib.auth.mixins import LoginRequiredMixin
-from django.utils import timezone
-from django.views.generic import FormView, View
 
-# First-party / Horilla imports
+# First party imports (Horilla)
+from horilla.auth.mixins import LoginRequiredMixin
 from horilla.contrib.generics.views import (
     HorillaMultiStepFormView,
     HorillaSingleDeleteView,
     HorillaSingleFormView,
 )
-from horilla.http import HttpResponse
+from horilla.contrib.generics.views.details import (
+    check_child_delete_access,
+    check_record_change_access,
+)
+from horilla.contrib.utils.middlewares import get_active_company
+from horilla.core.exceptions import ValidationError
 from horilla.shortcuts import get_object_or_404, render
 from horilla.urls import reverse_lazy
-from horilla.utils.decorators import (
-    htmx_required,
-    method_decorator,
-    permission_required_or_denied,
-)
+from horilla.utils import timezone
+from horilla.utils.decorators import htmx_required, method_decorator
 from horilla.utils.translation import gettext_lazy as _
+from horilla.views.generic import FormView, View
+from horilla.web import HxTriggerResponse, ScriptResponse
 
-# First-party / Horilla apps
+# Local imports
+from horilla_crm.accounts.models import Account
 from horilla_crm.contacts.forms import (
     ChildContactForm,
     ContactFormClass,
@@ -55,10 +58,24 @@ class ContactFormView(LoginRequiredMixin, HorillaMultiStepFormView):
         "3": _("Additional Information"),
     }
 
-    single_step_url_name = {
-        "create": "contacts:contact_single_create_form",
-        "edit": "contacts:contact_single_update_form",
-    }
+    form_mode = [
+        {
+            "title": _("Single-Step Form"),
+            "url_name": {
+                "create": "contacts:contact_single_create_form",
+                "edit": "contacts:contact_single_update_form",
+            },
+            "active": False,
+        },
+        {
+            "title": _("Multi-Step Form"),
+            "url_name": {
+                "create": "contacts:contact_create_form",
+                "edit": "contacts:contact_update_form",
+            },
+            "active": True,
+        },
+    ]
 
     @cached_property
     def form_url(self):
@@ -78,10 +95,24 @@ class ContactsSingleFormView(LoginRequiredMixin, HorillaSingleFormView):
     full_width_fields = ["description"]
     detail_url_name = "contacts:contact_detail_view"
 
-    multi_step_url_name = {
-        "create": "contacts:contact_create_form",
-        "edit": "contacts:contact_update_form",
-    }
+    form_mode = [
+        {
+            "title": _("Single-Step Form"),
+            "url_name": {
+                "create": "contacts:contact_single_create_form",
+                "edit": "contacts:contact_single_update_form",
+            },
+            "active": True,
+        },
+        {
+            "title": _("Multi-Step Form"),
+            "url_name": {
+                "create": "contacts:contact_create_form",
+                "edit": "contacts:contact_update_form",
+            },
+            "active": False,
+        },
+    ]
 
     @cached_property
     def form_url(self):
@@ -94,8 +125,30 @@ class ContactsSingleFormView(LoginRequiredMixin, HorillaSingleFormView):
         return reverse_lazy("contacts:contact_single_create_form")
 
 
+class RelatedAccountAccessMixin:
+    """
+    Creating a contact from an Account's Related Contacts list also links it to
+    that account, so on top of the normal contact permission the user needs
+    change access on the account (change_account, or change_own_account on a
+    record they own) - the same rule the account's related lists use.
+    """
+
+    def has_permission(self):
+        """Require the contact permission and change access on the account."""
+        if not super().has_permission():
+            return False
+        user = self.request.user
+        account_id = self.request.GET.get("id")
+        if getattr(user, "is_superuser", False) or not account_id:
+            return True
+        account = Account.objects.filter(pk=account_id).first()
+        return account is not None and check_record_change_access(user, account)
+
+
 @method_decorator(htmx_required, name="dispatch")
-class RelatedContactFormView(LoginRequiredMixin, HorillaMultiStepFormView):
+class RelatedContactFormView(
+    LoginRequiredMixin, RelatedAccountAccessMixin, HorillaMultiStepFormView
+):
     """
     Contact form view for create and edit
     """
@@ -111,6 +164,21 @@ class RelatedContactFormView(LoginRequiredMixin, HorillaMultiStepFormView):
         "3": _("Additional Information"),
     }
 
+    form_mode = [
+        {
+            "title": _("Single-Step Form"),
+            "url_name": {
+                "create": "contacts:related_account_contact_single_create_form"
+            },
+            "active": False,
+        },
+        {
+            "title": _("Multi-Step Form"),
+            "url_name": {"create": "contacts:related_account_contact_create_form"},
+            "active": True,
+        },
+    ]
+
     def form_valid(self, form):
         step = self.get_initial_step()
 
@@ -118,11 +186,12 @@ class RelatedContactFormView(LoginRequiredMixin, HorillaMultiStepFormView):
             account_id = self.request.GET.get("id")
             if account_id:
                 set_contact_account_id(
-                    account_id=account_id, company=self.request.active_company
+                    account_id=account_id, company=get_active_company(self.request)
                 )
             super().form_valid(form)
-            return HttpResponse(
-                "<script>htmx.trigger('#tab-contact_relationships-btn','click');closeModal();</script>"
+            return ScriptResponse(
+                extra="htmx.trigger('#tab-contact_relationships-btn','click');",
+                close=True,
             )
 
         return super().form_valid(form)
@@ -135,19 +204,50 @@ class RelatedContactFormView(LoginRequiredMixin, HorillaMultiStepFormView):
             return reverse_lazy("contacts:contact_create_form", kwargs={"pk": pk})
         return reverse_lazy("contacts:contact_update_form")
 
-    def get(self, request, *args, **kwargs):
-        contact_id = self.kwargs.get("pk")
-        if request.user.has_perm("contacts.change_contact") or request.user.has_perm(
-            "contacts.add_contact"
-        ):
-            return super().get(request, *args, **kwargs)
 
-        if contact_id:
-            contact = get_object_or_404(Contact, pk=contact_id)
-            if contact.contact_owner == request.user:
-                return super().get(request, *args, **kwargs)
+@method_decorator(htmx_required, name="dispatch")
+class RelatedContactSingleFormView(
+    LoginRequiredMixin, RelatedAccountAccessMixin, HorillaSingleFormView
+):
+    """Single-step contact form view for creating a contact from an Account's
+    Related Contacts list."""
 
-        return render(request, "403.html")
+    model = Contact
+    form_class = ContactSingleForm
+    full_width_fields = ["description"]
+    save_and_new = False
+
+    form_mode = [
+        {
+            "title": _("Single-Step Form"),
+            "url_name": {
+                "create": "contacts:related_account_contact_single_create_form"
+            },
+            "active": True,
+        },
+        {
+            "title": _("Multi-Step Form"),
+            "url_name": {"create": "contacts:related_account_contact_create_form"},
+            "active": False,
+        },
+    ]
+
+    @cached_property
+    def form_url(self):
+        """Form URL for the related-contact single-step form"""
+        return reverse_lazy("contacts:related_account_contact_single_create_form")
+
+    def form_valid(self, form):
+        account_id = self.request.GET.get("id")
+        if account_id:
+            set_contact_account_id(
+                account_id=account_id, company=get_active_company(self.request)
+            )
+        super().form_valid(form)
+        return ScriptResponse(
+            extra="htmx.trigger('#tab-contact_relationships-btn','click');",
+            close=True,
+        )
 
 
 @method_decorator(htmx_required, name="dispatch")
@@ -170,19 +270,19 @@ class ContactChangeOwnerFormView(LoginRequiredMixin, HorillaSingleFormView):
             return reverse_lazy("contacts:contact_change_owner", kwargs={"pk": pk})
         return None
 
-    def get(self, request, *args, **kwargs):
-        contact_id = self.kwargs.get("pk")
-        if request.user.has_perm("contacts.change_contact") or request.user.has_perm(
+    def has_permission(self):
+        user = self.request.user
+        if user.is_superuser:
+            return True
+        if user.has_perm("contacts.change_contact") or user.has_perm(
             "contacts.add_contact"
         ):
-            return super().get(request, *args, **kwargs)
-
+            return True
+        contact_id = self.kwargs.get("pk")
         if contact_id:
             contact = get_object_or_404(Contact, pk=contact_id)
-            if contact.contact_owner == request.user:
-                return super().get(request, *args, **kwargs)
-
-        return render(request, "403.html")
+            return check_record_change_access(user, contact)
+        return False
 
 
 @method_decorator(htmx_required, name="dispatch")
@@ -199,24 +299,33 @@ class AddRelatedAccountsFormView(LoginRequiredMixin, HorillaSingleFormView):
     hidden_fields = ["contact"]
     save_and_new = False
 
-    def get(self, request, *args, **kwargs):
-        contact_id = request.GET.get("id")
-        if request.user.has_perm(
-            "contacts.change_contactaccountrelationship"
-        ) or request.user.has_perm("contacts.add_contactaccountrelationship"):
-            return super().get(request, *args, **kwargs)
+    def _get_contact(self):
+        pk = self.kwargs.get("pk")
+        contact_id = self.request.GET.get("id")
+
+        if pk:
+            rel = get_object_or_404(ContactAccountRelationship, pk=pk)
+            return rel.contact
 
         if contact_id:
-            contact = get_object_or_404(Contact, pk=contact_id)
-            if contact.contact_owner == request.user:
-                return super().get(request, *args, **kwargs)
+            return get_object_or_404(Contact, pk=contact_id)
 
-        return render(request, "403.html")
+        return None
+
+    def has_permission(self):
+        user = self.request.user
+        if user.is_superuser:
+            return True
+        contact = self._get_contact()
+        if contact:
+            return check_record_change_access(user, contact)
+        return False
 
     def form_valid(self, form):
         super().form_valid(form)
-        return HttpResponse(
-            "<script>htmx.trigger('#tab-account_relationships-btn', 'click');closeModal();</script>"
+        return ScriptResponse(
+            extra="htmx.trigger('#tab-account_relationships-btn', 'click');",
+            close=True,
         )
 
     def get_initial(self):
@@ -251,16 +360,10 @@ class AddChildContactFormView(LoginRequiredMixin, FormView):
     def get(self, request, *args, **kwargs):
         """Authorize access to child-contact form based on ownership or permissions."""
         contact_id = request.GET.get("id")
-        if request.user.has_perm(
-            "contacts.change_contactaccount"
-        ) or request.user.has_perm("contacts.add_contact"):
-            return super().get(request, *args, **kwargs)
-
         if contact_id:
             contact = get_object_or_404(Contact, pk=contact_id)
-            if contact.contact_owner == request.user:
+            if check_record_change_access(request.user, contact):
                 return super().get(request, *args, **kwargs)
-
         return render(request, "403.html")
 
     def get_form_kwargs(self):
@@ -280,7 +383,7 @@ class AddChildContactFormView(LoginRequiredMixin, FormView):
             try:
                 parent_contact = Contact.objects.get(pk=parent_id)
                 initial["parent_contact"] = parent_contact.id
-                company = getattr(self.request, "active_company", None)
+                company = get_active_company(self.request)
                 initial["company"] = company
             except Contact.DoesNotExist:
                 logger.error("Parent contact with ID %s not found", parent_id)
@@ -316,19 +419,15 @@ class AddChildContactFormView(LoginRequiredMixin, FormView):
         """
         Update the selected contact's parent_contact field and return HTMX response.
         """
-
-        if not self.request.user.is_authenticated:
-            messages.error(
-                self.request, _("You must be logged in to perform this action.")
-            )
-            return self.form_invalid(form)
-
         selected_contact = form.cleaned_data["contact"]
         parent_contact = form.cleaned_data.get("parent_contact")
 
         if not parent_contact:
             form.add_error(None, _("No parent contact specified in the request."))
             return self.form_invalid(form)
+
+        if not check_record_change_access(self.request.user, parent_contact):
+            return render(self.request, "403.html")
 
         try:
             if selected_contact.id == parent_contact.id:
@@ -347,17 +446,20 @@ class AddChildContactFormView(LoginRequiredMixin, FormView):
                 messages.success(
                     self.request, _("Child contact assigned successfully.")
                 )
-                result = HttpResponse(
-                    "<script>htmx.trigger('#tab-child_contacts-btn', 'click');closeModal();</script>"
+                result = ScriptResponse(
+                    extra="htmx.trigger('#tab-child_contacts-btn', 'click');",
+                    close=True,
                 )
+        except ValidationError as e:
+            msg = (
+                next(iter(e.message_dict.values()))[0]
+                if hasattr(e, "message_dict")
+                else e.message
+            )
+            form.add_error("contact", msg)
+            result = self.form_invalid(form)
         except ValueError:
             form.add_error(None, _("Invalid parent contact ID format."))
-            result = self.form_invalid(form)
-        except Exception:
-            form.add_error(
-                None,
-                _("An unexpected error occurred while assigning the child contact."),
-            )
             result = self.form_invalid(form)
 
         return result
@@ -381,31 +483,20 @@ class ChildContactDeleteView(LoginRequiredMixin, View):
         """
         child_contact = get_object_or_404(Contact, pk=pk)
 
-        has_permission = (
-            request.user.has_perm("contacts.change_contact")
-            or child_contact.contact_owner == request.user
-            or (
-                child_contact.parent_contact
-                and child_contact.parent_contact.contact_owner == request.user
-            )
-        )
+        parent_contact = child_contact.parent_contact or child_contact
+        has_permission = check_child_delete_access(request.user, parent_contact)
 
         if not has_permission:
             messages.error(
                 request, _("You don't have permission to perform this action.")
             )
-            return HttpResponse(
-                "<script>htmx.trigger('#tab-child_contacts-btn', 'click');</script>",
-                status=403,
-            )
+            return HxTriggerResponse(id="tab-child_contacts-btn", status=403)
 
         parent_contact = child_contact.parent_contact
 
         if not parent_contact:
             messages.warning(request, _("This contact doesn't have a parent contact."))
-            return HttpResponse(
-                "<script>htmx.trigger('#tab-child_contacts-btn', 'click');</script>"
-            )
+            return HxTriggerResponse(id="tab-child_contacts-btn")
 
         try:
             child_contact.parent_contact = None
@@ -420,23 +511,15 @@ class ChildContactDeleteView(LoginRequiredMixin, View):
                 ),
             )
 
-            return HttpResponse(
-                "<script>htmx.trigger('#tab-child_contacts-btn', 'click');</script>"
-            )
+            return HxTriggerResponse(id="tab-child_contacts-btn")
         except Exception:
             messages.error(
                 request, _("An error occurred while removing the child contact.")
             )
-            return HttpResponse(
-                "<script>htmx.trigger('#tab-child_contacts-btn', 'click');</script>",
-            )
+            return HxTriggerResponse(id="tab-child_contacts-btn")
 
 
 @method_decorator(htmx_required, name="dispatch")
-@method_decorator(
-    permission_required_or_denied("contacts.delete_contact", modal=True),
-    name="dispatch",
-)
 class ContactDeleteView(LoginRequiredMixin, HorillaSingleDeleteView):
     """Delete a contact"""
 
@@ -444,23 +527,38 @@ class ContactDeleteView(LoginRequiredMixin, HorillaSingleDeleteView):
 
     def get_post_delete_response(self):
         """Response after a contact is deleted"""
-        return HttpResponse("<script>htmx.trigger('#reloadButton','click');</script>")
+        return HxTriggerResponse()
 
 
 @method_decorator(htmx_required, name="dispatch")
-@method_decorator(
-    permission_required_or_denied(
-        "contacts.delete_contactaccountrelationship", modal=True
-    ),
-    name="dispatch",
-)
 class RelatedContactDeleteView(LoginRequiredMixin, HorillaSingleDeleteView):
     """View for deleting related contact account relationships."""
 
     model = ContactAccountRelationship
+    # Access is decided in dispatch() from the parent record, not from the
+    # child model's own delete permission.
+    check_delete_permission = False
+
+    def dispatch(self, request, *args, **kwargs):
+        """
+        Require delete access on either record the link joins. The same link is
+        listed on the contact's Accounts tab and on the account's Related
+        Contacts tab, and whoever may manage the record they list it on may
+        remove it.
+        """
+        rel = get_object_or_404(ContactAccountRelationship, pk=self.kwargs.get("pk"))
+        if not any(
+            check_child_delete_access(request.user, side)
+            for side in (rel.contact, rel.account)
+            if side is not None
+        ):
+            return render(request, "403.html", {"modal": True})
+        return super().dispatch(request, *args, **kwargs)
 
     def get_post_delete_response(self):
-        return HttpResponse(
-            "<script>htmx.trigger('#tab-account_relationships-btn','click');</script>"
-            "<script>htmx.trigger('#tab-contact_relationships-btn','click');</script>"
+        return ScriptResponse(
+            extra=[
+                "htmx.trigger('#tab-account_relationships-btn','click');",
+                "htmx.trigger('#tab-contact_relationships-btn','click');",
+            ]
         )
